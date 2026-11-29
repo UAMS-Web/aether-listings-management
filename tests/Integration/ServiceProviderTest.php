@@ -23,3 +23,11 @@ it('publishes its config file under the tag the README names', function (): void
     expect(array_map(realpath(...), array_keys($paths)))->toBe([realpath(__DIR__.'/../../config/aether-listings-management.php')])
         ->and(array_values($paths))->toBe([config_path('aether-listings-management.php')]);
 });
+
+it('merges its config file into the application config under its own key', function (): void {
+    // Read the array the add-on's config file returns
+    $file = require __DIR__.'/../../config/aether-listings-management.php';
+
+    // Expect the booted application to hold that array under the add-on's key
+    expect(config('aether-listings-management'))->toBe($file);
+});
