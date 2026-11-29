@@ -74,6 +74,22 @@ jobs:
       # Fails, naming the two entries, when docs/DECISIONS.md is out of order.
       - run: node scripts/check-decision-log-order.mjs
 
+  # A patch a locked `uams-web/patches-*` package declares is applied only when `patches.lock.json`
+  # records it; the chain installs what the lock holds and does not compare the two.
+  patches-registered:
+    name: Declared patches are registered
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Fails, naming the patch, when composer.lock declares one that patches.lock.json lacks.
+      - run: node .claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs
+
   scripts:
     name: Guard-script tests (vitest)
     runs-on: ubuntu-latest
@@ -189,6 +205,7 @@ jobs:
     needs:
       - checks
       - decision-log
+      - patches-registered
       - scripts
       - built-assets
       - parallel-safe

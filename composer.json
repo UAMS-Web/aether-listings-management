@@ -100,6 +100,7 @@
         "stan": "phpstan analyse --no-progress --memory-limit=2G",
         "test:mutate-ignore": "@php scripts/check-mutate-ignore.php",
         "test:parallel-safe": "@php scripts/check-parallel-safe-tests.php",
+    "test:patches-registered": "node .claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs",
         "test:bands": [
             "@php scripts/check-skip-baseline.php --report=junit-parallel.xml --band=parallel",
             "@php scripts/check-slowest-class.php --report=junit-parallel.xml --band=parallel"
@@ -113,6 +114,7 @@
             "@test:scripts",
             "@test:mutate-ignore",
             "@test:parallel-safe",
+      "@test:patches-registered",
             "@test:pint",
             "@test:refactor",
             "@stan",
