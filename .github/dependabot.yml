@@ -39,6 +39,10 @@ updates:
     target-branch: main
     schedule:
       interval: weekly
+    # `pr-body-checks.yml` is a synced copy of a template, and its pin moves with the template in
+    # UAMS-Web/uams-claude-skills; a pull request that edits it by hand fails `Synced files`.
+    ignore:
+      - dependency-name: UAMS-Web/uams-ci-workflows/.github/workflows/pr-body-checks.yml
     groups:
       github-actions-minor-and-patch:
         update-types:
