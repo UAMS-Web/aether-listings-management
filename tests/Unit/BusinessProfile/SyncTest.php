@@ -409,7 +409,7 @@ it('sets no attributes when Google does not name the new listing', function (): 
 it('starts an outcome with no listing name, and an item as not excluded', function (): void {
     $item = new SyncItem('code', Kind::Location, 'main');
 
-    expect((new Outcome($item, Mode::Off, Action::Skip, 'reason'))->listingName)->toBe('')
+    expect(new Outcome($item, Mode::Off, Action::Skip, 'reason')->listingName)->toBe('')
         ->and($item->excluded)->toBeFalse();
 });
 
