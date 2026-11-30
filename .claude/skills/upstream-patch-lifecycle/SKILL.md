@@ -536,10 +536,29 @@ The mutation run needs a coverage driver.
 
   ```json
   "scripts": {
-      "post-install-cmd": ["@php .claude/skills/upstream-patch-lifecycle/scripts/ensure-patches-applied.php"],
-      "post-update-cmd": ["@php .claude/skills/upstream-patch-lifecycle/scripts/ensure-patches-applied.php"]
+      "post-install-cmd": [
+          "Composer\\Config::disableProcessTimeout",
+          "@php .claude/skills/upstream-patch-lifecycle/scripts/ensure-patches-applied.php"
+      ],
+      "post-update-cmd": [
+          "Composer\\Config::disableProcessTimeout",
+          "@php .claude/skills/upstream-patch-lifecycle/scripts/ensure-patches-applied.php"
+      ]
   }
   ```
+
+  **The `Composer\Config::disableProcessTimeout` entry keeps the hook inside Composer's limit**
+  (UAMS-Web/uams-claude-skills#920). Composer ends a script that outlasts `process-timeout`
+  (300 s by default), and the reinstall runs inside the hook, so a run that reinstalls several
+  packages can pass it: observed on `UAMS-Web/aether-redirects#153` (Windows 11, PHP 8.4), where
+  a run reinstalling three packages stopped with `exceeded the timeout of 300 seconds`. The
+  entry lifts the limit for the script after it in the same list, and the script does not bound
+  its own run. Measured on Windows 11 with Composer 2.11.2 and PHP 8.4.27, `composer run-script
+  post-install-cmd` over a script that sleeps 8 s under `COMPOSER_PROCESS_TIMEOUT=3`: without the
+  entry it stops with "The following exception is caused by a process timeout" and exits 1; with
+  the entry it prints the script's output and exits 0. A run past the real 300 s default is not
+  measured, and neither is another platform. A consumer already wired without the entry adds it
+  to both lists.
 
   A correctly patched `vendor/` passes with nothing reinstalled. `--check` reports without
   reinstalling (exit 1 when a patch is missing). It does not check a remote patch url, skips a
