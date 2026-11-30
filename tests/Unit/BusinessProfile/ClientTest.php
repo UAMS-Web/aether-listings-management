@@ -330,8 +330,8 @@ it('sends an empty attribute list when asked to write no attributes', function (
 });
 
 it('marks a rate limit as not daily unless told', function (): void {
-    expect((new RateLimitedException('slow down'))->daily)->toBeFalse()
-        ->and((new RateLimitedException('slow down', true))->daily)->toBeTrue();
+    expect(new RateLimitedException('slow down')->daily)->toBeFalse()
+        ->and(new RateLimitedException('slow down', true)->daily)->toBeTrue();
 });
 
 it('fails a success reply that is not JSON rather than reading it as an empty page', function (): void {
