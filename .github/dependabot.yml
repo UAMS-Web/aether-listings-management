@@ -25,6 +25,12 @@ updates:
     target-branch: main
     schedule:
       interval: weekly
+    # The 6.44 move waits on the host move in UAMS-Web/uams-statamic#1523. Remove this entry when
+    # that move is approved.
+    ignore:
+      - dependency-name: statamic/cms
+        versions:
+          - 6.44.x
     groups:
       composer-minor-and-patch:
         update-types:
