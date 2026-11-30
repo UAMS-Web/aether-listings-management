@@ -14,7 +14,56 @@
         }
     ],
     "dictionaries": ["project-words"],
-    "overrides": [],
+    "overrides": [
+        // Each entry admits words for the files named, never repository-wide. Every word is a name that
+        // cannot be reworded (american-english-prose, first category) or a fixture that must stay as written.
+        {
+            // A credential-shaped regex that the boundary test searches for, and the host of Google's OAuth client ids.
+            "filename": "**/tests/Unit/BusinessProfile/BoundaryTest.php",
+            "words": ["googleusercontent", "GOCSPX"]
+        },
+        {
+            // A fragment of the Google account-management API host, and the U+FFFD code point written in hex.
+            "filename": "**/tests/Unit/BusinessProfile/ClientTest.php",
+            "words": ["accountmanagement", "FFFD"]
+        },
+        {
+            // `notapplicable` is a value of the API's attribute enumeration; `Clinicat` is a fixture name that
+            // contains the word "cat" inside a longer word on purpose.
+            "filename": "**/tests/Unit/BusinessProfile/FieldMapperTest.php",
+            "words": ["notapplicable", "Clinicat"]
+        },
+        {
+            // The vowel set in a regular expression.
+            "filename": "**/src/BusinessProfile/FieldMapper.php",
+            "words": ["aeiou"]
+        },
+        {
+            // `availableVites` is a Statamic method name.
+            "filename": "**/tests/Integration/ViteRegistrationTest.php",
+            "words": ["Vites"]
+        },
+        {
+            // `uniqid` is the PHP function the parallel-safety guidance names.
+            "filename": "**/AGENTS.md",
+            "words": ["uniqid"]
+        },
+        {
+            // PHP-Parser token and Rector constant names the guard script matches by name.
+            "filename": "**/scripts/check-parallel-safe-tests.php",
+            "words": ["ENCAPSED", "NULLSAFE", "VARARG"]
+        },
+        {
+            // A Composer package named in a comment, and a newline escape that abuts a word in a string.
+            "filename": "**/scripts/check-slowest-class.php",
+            "words": ["mitydigital", "sitemapamic", "nparatest"]
+        },
+        {
+            // A product name in a recorded decision.
+            "filename": "**/docs/DECISIONS.md",
+            "words": ["Doximity"]
+        }
+    ],
     // scripts/spell.mjs reads files with --dot so .github/ and .githooks/ are checked, which also makes
     // every other dot-path reachable. Each exclusion below is deliberate.
     // .claude/, .agents/ and .cursor/ hold the files the sync writes: their spelling is checked at

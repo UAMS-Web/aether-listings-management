@@ -16,7 +16,7 @@ labels: development
   After filing: add it to the UAMS-Web project board, set its Status, and assign it.
 -->
 
-<!-- Lede: 1-3 sentences, often opening with provenance (`Follow-up to #N.`). Lead with the
+<!-- Lead: 1-3 sentences, often opening with provenance (`Follow-up to #N.`). Lead with the
      user-visible effect. -->
 
 ## The bug

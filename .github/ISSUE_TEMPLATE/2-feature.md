@@ -18,7 +18,7 @@ labels: development
   .claude/rules/design-decision-forks.md before building.
 -->
 
-<!-- Lede: 1-3 sentences framing the problem and the desired outcome, often opening with
+<!-- Lead: 1-3 sentences framing the problem and the desired outcome, often opening with
      provenance (`Spun off from #N.`). -->
 
 ## Why

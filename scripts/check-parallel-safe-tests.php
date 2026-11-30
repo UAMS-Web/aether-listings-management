@@ -15,7 +15,7 @@ declare(strict_types=1);
  *
  * Five high-signal patterns are checked:
  *
- *   Rule A  -  `Storage::fake(`: reroots a disk to the shared, non-tokenized
+ *   Rule A  -  `Storage::fake(`: moves a disk to a new root to the shared, non-tokenized
  *            `storage/framework/testing/disks/<name>` and `cleanDirectory()`s it,
  *            so a concurrent worker faking the same disk wipes this one's files.
  *   Rule B  -  `storage_path('…framework/testing…')` with no per-run uniqueness
@@ -45,7 +45,7 @@ declare(strict_types=1);
  *            `zend.assertions=-1` compiles the call out, so the narrowing is
  *            configuration-dependent; a bare failure names no cause; and larastan
  *            passes on the suppression rather than on the types. UAMS-Web/uams-statamic-archive#1733 removed the
- *            eleven unqualified narrowings but its `^\s*assert(` search never
+ *            eleven unqualified narrowing calls but its `^\s*assert(` search never
  *            matched the dominant fully-qualified form, and shipped no guard  -
  *            which is exactly why 157 of them survived. Narrow by control flow
  *            instead.
@@ -179,7 +179,7 @@ foreach ($iterator as $fileInfo) {
     // exempt a file from the *parallelism* rules; an `assert()` narrowing is a
     // typing defect that a `serial` group or an allowlist entry does nothing to
     // excuse, so neither may hide one.
-    foreach (scanForAssertNarrowings($contents) as $violation) {
+    foreach (scanForAssertNarrowing($contents) as $violation) {
         $violations[] = ['file' => $relative] + $violation;
     }
 
@@ -211,7 +211,7 @@ foreach ($iterator as $fileInfo) {
 
 /**
  * Symbols declared in more than one file  -  the load-order-dependent redeclare
- * fatals. Keyed identically to $globalSymbols.
+ * fatal errors. Keyed identically to $globalSymbols.
  *
  * @var array<string, list<array{file: string, line: int}>> $duplicateSymbols
  */
@@ -430,7 +430,7 @@ function scanForViolations(string $contents): array
  * Scan a file's PHP tokens for `assert(` / `\assert(` calls (Rule E).
  *
  * Both spellings are one construct, and UAMS-Web/uams-statamic-archive#1733's line-anchored `^\s*assert(`
- * search matched only the first  -  which is how 157 fully-qualified narrowings
+ * search matched only the first  -  which is how 157 fully-qualified narrowing calls
  * survived a sweep that reported the suite clean. Matching on tokens catches
  * both regardless of leading whitespace, wrapping, or a preceding `(`.
  *
@@ -444,7 +444,7 @@ function scanForViolations(string $contents): array
  * @param  string  $contents  The PHP source to scan.
  * @return list<array{line: int, rule: string, snippet: string}>
  */
-function scanForAssertNarrowings(string $contents): array
+function scanForAssertNarrowing(string $contents): array
 {
     $tokens = token_get_all($contents);
     $lines = explode("\n", $contents);

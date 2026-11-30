@@ -55,7 +55,7 @@ declare(strict_types=1);
  *
  * EXIT
  *     0  the costliest class is within both its share ceiling and the backstop
- *     1  it is over either one, or the report is missing, unparseable, or carries no
+ *     1  it is over either one, or the report is missing, unreadable, or carries no
  *        durations  -  a band that produced no usable report has not been verified,
  *        and passing it would reinstate the silence this guard exists to remove.
  */
