@@ -331,7 +331,7 @@ it('sends no provider title without a name', function (): void {
     expect(mapper()->providerItems(personEntry(['full_name_with_credentials' => '']), [locationEntry()], mapperSilos())[0]->fields)->not->toHaveKey('title');
 });
 
-it('excludes a provider who excludes themself, or at a location that excludes its providers when that field is configured', function (): void {
+it('excludes a provider who excludes themselves, or at a location that excludes its providers when that field is configured', function (): void {
     $excludingLocation = locationEntry('excluding', 'Excluding', ['exclude_providers_flag' => true]);
     $plain = mapper()->providerItems(personEntry(), [locationEntry(), $excludingLocation], mapperSilos());
     $configured = mapper(location: ['exclude_providers' => 'exclude_providers_flag'])->providerItems(personEntry(), [locationEntry(), $excludingLocation], mapperSilos());

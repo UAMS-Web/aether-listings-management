@@ -22,7 +22,7 @@ it('maps its namespace to src/ in composer.json', function (): void {
     expect($manifest['autoload']['psr-4'])->toBe(['UAMSWeb\\Aether\\People\\ListingsManagement\\' => 'src/']);
 });
 
-it('autoloads its service provider from src/ServiceProvider.php', function (): void {
+it('loads its service provider through the autoloader from src/ServiceProvider.php', function (): void {
     // Expect the class to load, and to come from the file the mapping implies
     expect(class_exists(ServiceProvider::class))->toBeTrue()
         ->and(new ReflectionClass(ServiceProvider::class)->getFileName())->toBe(realpath(__DIR__.'/../../src/ServiceProvider.php'));

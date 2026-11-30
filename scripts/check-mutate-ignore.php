@@ -174,7 +174,7 @@ foreach ($roots as $root) {
 
         // TOKENIZE rather than scan lines. A line-based reader cannot tell a comment
         // from a STRING that contains one, and this script's own test fixtures are
-        // heredocs full of deliberately-inert annotations -- it reported three of them
+        // heredoc strings full of deliberately-inert annotations -- it reported three of them
         // as findings against itself. Restricting to comment tokens also retires the
         // earlier prose problem by construction: a docblock sentence mentioning the
         // marker is a comment, so it is still inspected, but the marker must open the

@@ -90,6 +90,29 @@ jobs:
       # Fails, naming the patch, when composer.lock declares one that patches.lock.json lacks.
       - run: node .claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs
 
+  # Runs the shared spell check (cspell through scripts/spell.mjs) over prose, comments and strings.
+  spell:
+    name: Spell check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # `@statamic/cms` is a `file:` link into `vendor/statamic/cms`, so `npm ci` needs Composer's
+      # install first.
+      - uses: ./.github/actions/setup
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Node 22 bundles npm 10.9.x, below the `engines.npm` floor that `.npmrc`'s
+      # engine-strict enforces, so `npm ci` refuses to run without this pin.
+      - name: Pin npm to the engines floor
+        run: npm install -g npm@^11.10.0
+
+      - run: npm ci
+      - run: npm run spell
+
   scripts:
     name: Guard-script tests (vitest)
     runs-on: ubuntu-latest
@@ -206,6 +229,7 @@ jobs:
       - checks
       - decision-log
       - patches-registered
+      - spell
       - scripts
       - built-assets
       - parallel-safe
