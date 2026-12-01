@@ -13802,16 +13802,16 @@
         },
         {
             "name": "uams-web/patches-orchestra-testbench-core",
-            "version": "v1.1.0",
+            "version": "v1.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/UAMS-Web/patches-orchestra-testbench-core.git",
-                "reference": "c38baffd1664dcba43d6baf67cc22e038a706472"
+                "reference": "d167895faf79d9e7c793b473b72bc85f31931182"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/UAMS-Web/patches-orchestra-testbench-core/zipball/c38baffd1664dcba43d6baf67cc22e038a706472",
-                "reference": "c38baffd1664dcba43d6baf67cc22e038a706472",
+                "url": "https://api.github.com/repos/UAMS-Web/patches-orchestra-testbench-core/zipball/d167895faf79d9e7c793b473b72bc85f31931182",
+                "reference": "d167895faf79d9e7c793b473b72bc85f31931182",
                 "shasum": ""
             },
             "require": {
@@ -13822,8 +13822,7 @@
             "extra": {
                 "patches": {
                     "orchestra/testbench-core": {
-                        "Give each parallel test worker its own service manifest (temporary; see UAMS-Web/patches-orchestra-testbench-core#1)": "vendor/uams-web/patches-orchestra-testbench-core/patches/testbench-parallel-services-manifest.patch",
-                        "Give each parallel test worker its own package manifest under Pest (temporary; see UAMS-Web/patches-orchestra-testbench-core#5)": "vendor/uams-web/patches-orchestra-testbench-core/patches/testbench-parallel-packages-manifest.patch"
+                        "Give each parallel test worker its own service manifest (temporary; see UAMS-Web/patches-orchestra-testbench-core#1)": "vendor/uams-web/patches-orchestra-testbench-core/patches/testbench-parallel-services-manifest.patch"
                     },
                     "laravel/framework": {
                         "Tolerate a lost facade stub rename on Windows (temporary; see UAMS-Web/patches-orchestra-testbench-core#6)": "vendor/uams-web/patches-orchestra-testbench-core/patches/laravel-facade-stub-rename.patch"
@@ -13843,7 +13842,7 @@
                 "issues": "https://github.com/UAMS-Web/patches-orchestra-testbench-core/issues",
                 "source": "https://github.com/UAMS-Web/patches-orchestra-testbench-core"
             },
-            "time": "2026-11-13T20:06:04+00:00"
+            "time": "2026-12-01T21:57:49+00:00"
         },
         {
             "name": "uams-web/patches-pest-plugin-mutate",
