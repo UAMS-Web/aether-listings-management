@@ -5075,16 +5075,16 @@
         },
         {
             "name": "statamic/cms",
-            "version": "v6.43.2",
+            "version": "v6.43.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/statamic/cms.git",
-                "reference": "9269f2cc1ab7474ba32e0bc96c4ab0b0eb677e3f"
+                "reference": "71387ae6a13659529b135d87b0c5b8eafe2ca7c0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/statamic/cms/zipball/9269f2cc1ab7474ba32e0bc96c4ab0b0eb677e3f",
-                "reference": "9269f2cc1ab7474ba32e0bc96c4ab0b0eb677e3f",
+                "url": "https://api.github.com/repos/statamic/cms/zipball/71387ae6a13659529b135d87b0c5b8eafe2ca7c0",
+                "reference": "71387ae6a13659529b135d87b0c5b8eafe2ca7c0",
                 "shasum": ""
             },
             "require": {
@@ -5183,7 +5183,7 @@
             ],
             "support": {
                 "issues": "https://github.com/statamic/cms/issues",
-                "source": "https://github.com/statamic/cms/tree/v6.43.2"
+                "source": "https://github.com/statamic/cms/tree/v6.43.1"
             },
             "funding": [
                 {
@@ -5191,7 +5191,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-23T21:14:15+00:00"
+            "time": "2026-11-21T17:32:13+00:00",
+            "published-time": "2026-11-21T17:32:22+00:00"
         },
         {
             "name": "statamic/stringy",
