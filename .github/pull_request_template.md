@@ -7,10 +7,10 @@
   prefix, and no internal-process references (no `Wave N`, `Group X`, `Iteration N`, batch or
   merge-order hints). Correct acronym casing; "and", never "&".
 
-  Before opening: in a public repository, open this as a draft and let its remote checks run,
-  then mark it ready once every one is green. Elsewhere, run the repository's spell check if
-  you touched prose or identifiers, and run its gate. Never add an attribution footer or a
-  session link to the body.
+  Before opening: this repository is public, so its remote checks run on a pull request.
+  Open it as a draft, let those checks run, and mark it ready once every one is green. Run
+  locally only what the remote checks do not cover.
+  Never add an attribution footer or a session link to the body.
 
   Closing multiple issues? Repeat the keyword: `Closes #1, Closes #2.` A comma-separated
   list links only the FIRST issue.
@@ -50,17 +50,15 @@ Closes #
 
 ## Test plan
 
-<!-- Mandatory, and always last. `- [x]` = verified locally; `- [ ]` = deferred to CI or review,
-     checked before the merge. Name the command, URL, or observation. An act or
-     observation that can only happen after the merge goes under `## Follow-up`, not here. -->
+<!--
+  Mandatory, and always last. First line: the environment this plan was run on.
+    To `main`: Run on the local environment.
+  `- [x]` = verified here; `- [ ]` = deferred to CI or review. A check that needs another environment goes under `## Follow-up`. Name the
+  command, URL, or observation. Check a box only for a check you actually ran.
+-->
 
-<!-- A gate item belongs here only where no status check is required (a repository without
-     protection, or a private one with remote CI off). Where `gh api
-     repos/<owner>/<repo>/rules/branches/<default>` lists required checks, they are the
-     record and a CI-is-green item is circular. Add an item only for a check they do not
-     run, naming the commit the runner printed. -->
-
-Run on the local environment.
+Run on
 
 <!-- uams-claude-skills:repository-begin -->
+
 <!-- uams-claude-skills:repository-end -->
