@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 The add-on's settings live in one file, `config/aether-listings-management.php`. Statamic merges it into the application's configuration under the handle `aether-listings-management`, so `config('aether-listings-management.silos')` reads a key. To change a setting, publish the file to the site:
 

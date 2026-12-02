@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 ListingsManagement syncs Google Business Profile listings for UAMS Statamic sites. It reads provider and location entries, decides per listing whether to update it, create it or send it to review, and writes only where a silo is live. It is for the developers who wire it into a site and the people who read its activity log.
 

@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 A listing's store code is the key the sync finds it by. The add-on has to produce the codes the existing listings already carry, or it creates a second listing beside each one it fails to recognize.
 

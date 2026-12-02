@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 A silo that has been running as a dry run starts writing to Google when its mode is `live` and the run is on the production host. Writing is the one step the sync cannot take back: it creates listings and overwrites listing fields. Work through these checks first.
 
