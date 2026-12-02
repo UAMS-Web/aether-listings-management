@@ -96,6 +96,7 @@ The test-enforcement rules (every change tested, the paths to cover, self-skippi
 | `Integration` | `tests/Integration/` | a minimal Statamic via Orchestra Testbench (`Statamic\Testing\AddonTestCase`) | yes |
 | `Feature` | `tests/Feature/` | the host application's `Tests\TestCase` | **no** |
 
+- **An `Integration` suite that runs `--parallel` requires `orchestra/pest-plugin-testbench` as a dev dependency**, and `orchestra/testbench-core` 11.6.2 or later. Without the plugin the workers share Testbench's manifest files and collide intermittently; the measurement and its limits are under *Parallel runs* in the [`pest-testing`](../pest-testing/SKILL.md) skill.
 - **A test's base class decides its directory, and the directory decides where it runs.** A
   host-bound test placed in `tests/Unit/` or `tests/Integration/` breaks the standalone gate with
   `Class "Tests\TestCase" not found`; a standalone test placed in `tests/Feature/` never runs
