@@ -25,12 +25,14 @@ updates:
     target-branch: main
     schedule:
       interval: weekly
-    # The 6.44 move waits on the host move in UAMS-Web/uams-statamic#1523. Remove this entry when
-    # that move is approved.
+    # Held, not a policy: the maintainer decided on 2026-12-02 (#123) to stop at `statamic/cms`
+    # 6.43.x until the Statamic Forms 2.0 questions are settled. Updates through 6.43.x still
+    # arrive; 6.44.0 and later are ignored, and an ignored dependency also leaves its group below.
+    # Remove this entry to resume updates.
     ignore:
       - dependency-name: statamic/cms
         versions:
-          - 6.44.x
+          - ">= 6.44.0"
     groups:
       composer-minor-and-patch:
         update-types:
