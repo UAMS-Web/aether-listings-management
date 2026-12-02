@@ -1,6 +1,6 @@
 {
     "name": "uams-web/aether-listings-management",
-    "description": "ListingsManagement: Google Business Profile listing sync for UAMS Statamic sites.",
+    "description": "Aether Listings Management: Google Business Profile listing sync for UAMS Statamic sites.",
     "keywords": [
         "statamic",
         "statamic-addon",
@@ -35,7 +35,7 @@
     },
     "extra": {
         "statamic": {
-            "name": "ListingsManagement",
+            "name": "Aether Listings Management",
             "description": "Google Business Profile listing sync."
         },
         "laravel": {
