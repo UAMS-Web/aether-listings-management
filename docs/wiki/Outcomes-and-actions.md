@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 A run decides one action for each item it is given, in the order it is given, and returns one outcome per item. The site records each outcome in its activity log. This page lists the actions, how a decision is made, and what an outcome carries.
 

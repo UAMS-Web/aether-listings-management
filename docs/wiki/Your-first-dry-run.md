@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 By the end of this page you will have one silo set to `dry-run` and a run that reports what it would write to Google, with nothing written.
 

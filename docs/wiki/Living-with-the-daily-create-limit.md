@@ -1,4 +1,4 @@
-Written against v0.4.1.
+Written against v0.4.2.
 
 Google counts listing creates per day in Pacific time and refuses the rest of the day with an HTTP 429 once its limit is used. On 2026-10-30 it accepted 102 creates of 117 and refused the others. The add-on stops short of that limit and defers the creates it holds back, from v0.4.0 on. Updates are never counted or paused.
 
