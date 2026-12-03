@@ -1,4 +1,4 @@
-Written against v0.4.2.
+Written against v0.4.3.
 
 A listing is sent photos by address: Google fetches each one from its public address. Photos are sent from v0.3.0 on.
 

@@ -1,4 +1,4 @@
-Written against v0.4.2.
+Written against v0.4.3.
 
 Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. It registers no command, route, tag, permission, listener, Control Panel screen or fieldtype. The classes below, all in `BusinessProfile\`, are called by the site.
 
