@@ -1,4 +1,4 @@
-Written against v0.4.2.
+Written against v0.4.3.
 
 `FieldMapper` turns a `people` or `clinical_locations` entry into the listing it asks for. Every value is read through a handle in [`mapping`](Configuration.md#mapping), so the mapper depends on no class of the site's. Its rules follow the WordPress sync's, so listings that sync already keeps up to date get the same store codes and fields.
 

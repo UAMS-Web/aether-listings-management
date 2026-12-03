@@ -1,4 +1,4 @@
-Written against v0.4.2.
+Written against v0.4.3.
 
 A location listing, and each provider listing at that location, carries the location's regular hours and special hours. Both are written from the entry's `regular_hours` and `special_hours` fields, which the add-on reads the way the site reads them for a visitor, so a listing and the page cannot disagree about one stored value.
 
