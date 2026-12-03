@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "68a412168a939bfd64f3e6c04178e407",
+    "content-hash": "09401ab6cef67a39ab5cc5196669f485",
     "packages": [
         {
             "name": "ajthinking/archetype",
@@ -10916,16 +10916,16 @@
         },
         {
             "name": "orchestra/testbench-core",
-            "version": "v11.6.0",
+            "version": "v11.6.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/orchestral/testbench-core.git",
-                "reference": "f139a4ee74638dc24e0b6f657b47226c8ba5ab05"
+                "reference": "cf3a2a4f9c96dacd6bbfa25db18103a9082a9a96"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/orchestral/testbench-core/zipball/f139a4ee74638dc24e0b6f657b47226c8ba5ab05",
-                "reference": "f139a4ee74638dc24e0b6f657b47226c8ba5ab05",
+                "url": "https://api.github.com/repos/orchestral/testbench-core/zipball/cf3a2a4f9c96dacd6bbfa25db18103a9082a9a96",
+                "reference": "cf3a2a4f9c96dacd6bbfa25db18103a9082a9a96",
                 "shasum": ""
             },
             "require": {
@@ -11005,7 +11005,8 @@
                 "issues": "https://github.com/orchestral/testbench/issues",
                 "source": "https://github.com/orchestral/testbench-core"
             },
-            "time": "2026-10-07T23:31:28+00:00"
+            "time": "2026-12-01T15:21:01+00:00",
+            "published-time": "2026-12-01T15:35:49+00:00"
         },
         {
             "name": "orchestra/workbench",
@@ -13797,28 +13798,25 @@
         },
         {
             "name": "uams-web/patches-orchestra-testbench-core",
-            "version": "v1.2.0",
+            "version": "v1.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/UAMS-Web/patches-orchestra-testbench-core.git",
-                "reference": "d167895faf79d9e7c793b473b72bc85f31931182"
+                "reference": "0a4214bd3aa6e57863c9549de066600ac96a869d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/UAMS-Web/patches-orchestra-testbench-core/zipball/d167895faf79d9e7c793b473b72bc85f31931182",
-                "reference": "d167895faf79d9e7c793b473b72bc85f31931182",
+                "url": "https://api.github.com/repos/UAMS-Web/patches-orchestra-testbench-core/zipball/0a4214bd3aa6e57863c9549de066600ac96a869d",
+                "reference": "0a4214bd3aa6e57863c9549de066600ac96a869d",
                 "shasum": ""
             },
             "require": {
                 "laravel/framework": "^13.42.0",
-                "orchestra/testbench-core": "11.6.0"
+                "orchestra/testbench-core": "11.6.2"
             },
             "type": "library",
             "extra": {
                 "patches": {
-                    "orchestra/testbench-core": {
-                        "Give each parallel test worker its own service manifest (temporary; see UAMS-Web/patches-orchestra-testbench-core#1)": "vendor/uams-web/patches-orchestra-testbench-core/patches/testbench-parallel-services-manifest.patch"
-                    },
                     "laravel/framework": {
                         "Tolerate a lost facade stub rename on Windows (temporary; see UAMS-Web/patches-orchestra-testbench-core#6)": "vendor/uams-web/patches-orchestra-testbench-core/patches/laravel-facade-stub-rename.patch"
                     }
@@ -13837,7 +13835,7 @@
                 "issues": "https://github.com/UAMS-Web/patches-orchestra-testbench-core/issues",
                 "source": "https://github.com/UAMS-Web/patches-orchestra-testbench-core"
             },
-            "time": "2026-12-01T21:57:49+00:00"
+            "time": "2026-12-03T14:59:05+00:00"
         },
         {
             "name": "uams-web/patches-pest-plugin-mutate",
