@@ -79,9 +79,10 @@ follow for the command, and this section is corrected.
    given it prepares the manifest change and stops.
 7. **Session.** After the sync's pull request merges, check what it delivered against the README's
    section 3: the rules and skills, the generated section of `AGENTS.md`, and
-   `.github/workflows/synced-checks.yml`, which carries the synced-files and mutation-instrument
-   jobs. Nothing is restored by hand: the template's `ci.yml` leaves those two jobs out on
-   purpose, and copying either into it makes two jobs report under one name.
+   `.github/workflows/synced-checks.yml`, which carries the mutation-instrument and registered-patches jobs. Nothing is
+   restored by hand: the synced-files check runs in the shared chain the template's `ci.yml`
+   calls, which has no mutation-instrument job, and a copy of a job that already runs elsewhere
+   runs the same check twice.
 8. **Session.** Run the add-on's own gate once, from a clean clone, before the first feature is
    written. A skeleton that does not pass its own gate has a placeholder left over.
 9. **Human.** The steps the settings command leaves for a person (the wiki's first page, the tags,
@@ -149,9 +150,12 @@ change travels in only one direction at a time and has to be carried on purpose.
   whose starting revision predates the change needs it carried forward; one that started after
   does not. File a ticket in each add-on that needs it, naming the template pull request.
   **Session.**
-- **A file that moves into the sync leaves the template.** Once a file is delivered by the sync, a
-  copy in the template is a second source that drifts. Remove it from the template in the same
-  change, rather than updating it there.
+- **A file that moves into the sync leaves the template's own files.** The template is a sync
+  target (`statamic-addon-template` in `shared/manifest.json`), so the copy the sync delivers there
+  is kept current by the sync and stays. A copy the template maintains itself, at another path, is a
+  second source that drifts: remove it from the template in the same change as the move, rather
+  than updating it there. A file the sync only creates (a `create` seed) belongs to the repository
+  once it exists, so the template's own copy of one is not removed.
 - **Human.** Creating a repository, changing the template repository's settings, and publishing a
   repository are not session steps.
 
@@ -288,13 +292,13 @@ A reading of any of these is dated: it describes the repository at the moment it
 
 ## Where this skill is delivered
 
-This skill is routed to the `statamic-package` profile, so every add-on receives it. Two other
-kinds of repository do not, and the reason is recorded here so the omission is not mistaken for an
-oversight:
+This skill is routed to the `statamic-package` profile, so every add-on that is a sync target
+receives it, and so does the template repository. A newly generated add-on starts with the
+template's copy and gets no updates to it until it is added to the manifest. One other kind of
+repository does not receive it, and the reason is recorded here so the omission is not mistaken
+for an oversight:
 
 - **Host sites (the `statamic-app` profile) do not receive it.** The work in section 2 starts in a
   host, but the steps that matter run on the add-on's side, and a host's session finds the
   extraction in the tickets of the epic that moves the code. A host that wants the skill adds the
   profile to its manifest entry.
-- **The template repository is not a sync target.** It carries no synced skills, so the skill is
-  read from an add-on or from this repository.
