@@ -1,5 +1,3 @@
-Written against v0.4.3.
-
 One entry per outcome reason, as it appears in the activity log: the message, its cause, and the fix. Each reason is the text of an outcome's `reason`.
 
 - [A live silo only reports a dry run](#a-live-silo-only-reports-a-dry-run)
