@@ -1,5 +1,3 @@
-Written against v0.4.3.
-
 By the end of this page you will have one silo set to `dry-run` and a run that reports what it would write to Google, with nothing written.
 
 It assumes the add-on is installed (see [Installation (README)](https://github.com/UAMS-Web/aether-listings-management#installation)) in a Statamic site that has provider and location entries, and that you have a Google OAuth client and a refresh token granted for the Business Profile scope.

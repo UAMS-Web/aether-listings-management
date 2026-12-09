@@ -1,5 +1,3 @@
-Written against v0.4.3.
-
 `FieldMapper` turns a `people` or `clinical_locations` entry into the listing it asks for. Every value is read through a handle in [`mapping`](Configuration.md#mapping), so the mapper depends on no class of the site's. Its rules follow the WordPress sync's, so listings that sync already keeps up to date get the same store codes and fields.
 
 The caller hands the mapper an `EntryData`: the entry's slug, title, absolute URL and field values, with a child location's parent attached. Relationship values arrive already resolved: a brand organization as its slug, a category term as an array with its `gcid` and `title`, an image as its public address.
