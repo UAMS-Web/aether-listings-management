@@ -6,7 +6,10 @@ namespace UAMSWeb\Aether\People\ListingsManagement;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Gate;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
+use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
@@ -14,6 +17,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionSettings;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 
 /**
  * Service provider for the add-on.
@@ -92,6 +96,11 @@ class ServiceProvider extends AddonServiceProvider
         if ($reviews) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
+            Gate::policy(StoredReview::class, ReviewPolicy::class);
+
+            // A permission name asked about a review would be answered from the role alone,
+            // with no regard to the user's scope, so it is refused: ask the policy's ability
+            Gate::before(static fn (mixed $user, string $ability, array $arguments): ?bool => array_key_exists($ability, Permissions::review()) && ($arguments[0] ?? null) instanceof StoredReview ? false : null);
         }
 
         if ($performance) {
@@ -99,6 +108,7 @@ class ServiceProvider extends AddonServiceProvider
             $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
         }
 
+        Permissions::register($reviews, $performance);
         $this->registerSettingsBlueprint(RetentionSettings::blueprint());
     }
 

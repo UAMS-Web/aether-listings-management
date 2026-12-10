@@ -2,7 +2,7 @@ Aether Listings Management syncs Google Business Profile listings for UAMS Stata
 
 This wiki holds the guides, the reference and troubleshooting. The [README](https://github.com/UAMS-Web/aether-listings-management#readme) keeps the overview, the requirements and installation.
 
-**What the add-on ships.** A Business Profile client and sync, and one configuration file. It registers no route, tag, permission or fieldtype. The site calls it, reads each entry into plain data, and records the outcomes. Its one command, an hourly purge of expired Google data, is skipped until a storage switch has been on; the [data retention](Configuration.md) settings come with those switches. [Classes](Classes.md) lists every class and what calls it.
+**What the add-on ships.** A Business Profile client and sync, and one configuration file. It registers no route, tag or fieldtype, and permissions only for the storage features that are switched on. The site calls it, reads each entry into plain data, and records the outcomes. Its one command, an hourly purge of expired Google data, is skipped until a storage switch has been on; the [data retention](Configuration.md) settings come with those switches. [Classes](Classes.md) lists every class and what calls it.
 
 ## Getting started
 
