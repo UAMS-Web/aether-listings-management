@@ -195,6 +195,7 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Counting from the last fetch, which keeps a refreshed copy indefinitely. Counting from the data's own date, which never stores a review older than the window. Capping the day count at 30.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#182`.
+
 ## 2026-12-10: The lowest-version compatibility resolve does not block on security advisories (UAMS-Web/aether-listings-management#193)
 
 **Decision.** The `composer update statamic/cms --prefer-lowest` step of the compatibility job runs with `--no-security-blocking`. Every other install and advisory check is unchanged, and nothing the add-on ships changes. The same applies to `UAMS-Web/statamic-addon-template` and the add-ons that carry the step.
