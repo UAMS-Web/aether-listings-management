@@ -25,7 +25,7 @@ No credential or account group identifier belongs in the file shipped with the a
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.
 
-Changing the limit is a site administration task. The settings page, and a direct save to it, are open to super users and to roles with **Configure Addons** (`configure addons`) or this add-on's **edit settings** permission (`edit uams-web/aether-listings-management settings`). Permissions over entries, reviews or reports do not grant it.
+Changing the limit takes a site-wide administrator permission, read as Statamic's standard check on add-on settings. The settings page, and a direct save to it, are open to super users and to roles with **Configure Addons** (`configure addons`) or this add-on's **edit settings** permission (`edit uams-web/aether-listings-management settings`). Permissions over entries, reviews or reports do not grant it.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
