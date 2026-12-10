@@ -153,13 +153,23 @@ final readonly class Silos
      */
     public function owner(string $account): ?string
     {
+        return $this->owners($account)[0] ?? null;
+    }
+
+    /**
+     * The distinct silos that claim an account group.
+     *
+     * @return list<string>
+     */
+    public function owners(string $account): array
+    {
+        $owners = [];
         foreach ($this->silos as $name => $silo) {
-            if (in_array($account, $silo['accounts'], true)) {
-                // A numeric silo name is an integer key; the caller is promised a string
-                return (string) $name;
+            if ($account !== '' && in_array($account, $silo['accounts'], true)) {
+                $owners[] = (string) $name;
             }
         }
 
-        return null;
+        return $owners;
     }
 }

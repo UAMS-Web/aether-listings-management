@@ -135,7 +135,7 @@ final readonly class FieldMapper
             self::locationStoreCode($location),
             Kind::Location,
             $this->silo($location, $silos),
-            $location->isOn($handles['exclude'] ?? null) || ($location->parent instanceof EntryData && $location->parent->isOn($handles['exclude'] ?? null)),
+            $this->locationExcluded($location),
             $fields + $categories + $this->website($location, self::locationStoreCode($location), Kind::Location) + $this->hours($location),
             $this->attributes($source),
             $unresolved,
@@ -183,7 +183,7 @@ final readonly class FieldMapper
                 $storeCode,
                 Kind::Provider,
                 $this->silo($location, $silos),
-                $person->isOn($handles['exclude'] ?? null) || $location->isOn($locationHandles['exclude_providers'] ?? null),
+                $this->providerExcluded($person, $location),
                 $fields + $categories + $this->website($person, $storeCode, Kind::Provider) + $this->hours($location),
                 [],
                 $unresolved,
@@ -192,6 +192,21 @@ final readonly class FieldMapper
         }
 
         return $items;
+    }
+
+    /** Whether the location or its parent excludes the location listing. */
+    public function locationExcluded(EntryData $location): bool
+    {
+        $handle = $this->handles('location')['exclude'] ?? null;
+
+        return $location->isOn($handle) || $location->parent?->isOn($handle) === true;
+    }
+
+    /** Whether the provider or this location excludes the provider listing. */
+    public function providerExcluded(EntryData $person, EntryData $location): bool
+    {
+        return $person->isOn($this->handles('provider')['exclude'] ?? null)
+            || $location->isOn($this->handles('location')['exclude_providers'] ?? null);
     }
 
     /**

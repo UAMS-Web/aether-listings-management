@@ -218,6 +218,33 @@ final class Client
     }
 
     /**
+     * Read a location's store code without downloading its profile fields.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function listingIdentity(string $name): array
+    {
+        return $this->request('GET', self::INFO_URL.'/'.$name, ['readMask' => 'name,storeCode']);
+    }
+
+    /**
+     * Read the exact store code matches visible in one account.
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    public function listingIdentitiesForStoreCode(string $account, string $storeCode): array
+    {
+        $listings = $this->pages(self::INFO_URL.'/'.$account.'/locations', [
+            'readMask' => 'name,storeCode',
+            'pageSize' => 100,
+            'filter' => 'storeCode='.json_encode($storeCode, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ], 'locations');
+
+        // Google filters can match without regard to case. Store codes in the sync compare exactly.
+        return array_values(array_filter($listings, static fn (array $listing): bool => ($listing['storeCode'] ?? null) === $storeCode));
+    }
+
+    /**
      * Google's categories for the United States, for turning a display name into a resource name.
      *
      * @return array<string, string> Display name => `categories/gcid:...`.
