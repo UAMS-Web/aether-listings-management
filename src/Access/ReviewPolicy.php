@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Access;
+
+use Illuminate\Auth\Access\Response;
+use Statamic\Contracts\Auth\User as StatamicUser;
+use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+
+/**
+ * What a user may do with reviews: the permission for the action, `view reviews`
+ * with it, and the review's listing in the user's scope.
+ *
+ * Every page and request that shows or changes a review asks here, through
+ * Laravel's gate: `Gate::authorize('sendReply', $review)`.
+ */
+final readonly class ReviewPolicy
+{
+    public function __construct(private Access $access) {}
+
+    /**
+     * See reviews at all: the pages, the list and the counts.
+     */
+    public function viewAny(mixed $user): Response
+    {
+        return $this->decide($user, ['view reviews']);
+    }
+
+    /**
+     * Edit the reply templates, which belong to no listing.
+     */
+    public function manageTemplates(mixed $user): Response
+    {
+        return $this->decide($user, ['view reviews', 'manage review reply templates']);
+    }
+
+    /**
+     * See one review.
+     */
+    public function view(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews'], $review);
+    }
+
+    /**
+     * Write or edit a draft reply.
+     */
+    public function draftReply(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'create review replies'], $review);
+    }
+
+    /**
+     * Approve a submitted reply.
+     */
+    public function approveReply(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'approve review replies'], $review);
+    }
+
+    /**
+     * Send an approved reply to Google.
+     */
+    public function sendReply(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'send review replies'], $review);
+    }
+
+    /**
+     * Write a reply and send it in one step, with no approval in between.
+     */
+    public function replyDirectly(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'create review replies', 'send review replies'], $review);
+    }
+
+    /**
+     * Mark a review as looked at.
+     */
+    public function acknowledge(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'acknowledge reviews'], $review);
+    }
+
+    /**
+     * Mark a review as needing a reply, or clear the mark.
+     */
+    public function flag(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'flag reviews as needing a reply'], $review);
+    }
+
+    /**
+     * @param  mixed  $user  The signed-in user, as Laravel's gate holds it.
+     * @param  list<string>  $permissions  Every permission the action takes.
+     * @param  ?StoredReview  $review  The review acted on, or null for reviews as a whole.
+     */
+    private function decide(mixed $user, array $permissions, ?StoredReview $review = null): Response
+    {
+        $user = User::fromUser($user);
+
+        if (! $user instanceof StatamicUser) {
+            return Response::deny();
+        }
+
+        if (! $user->isSuper() && ! array_all($permissions, static fn (string $permission): bool => (bool) $user->hasPermission($permission))) {
+            return Response::deny();
+        }
+
+        if ($this->access->isUnconfigured($user)) {
+            return Response::deny(Access::UNCONFIGURED);
+        }
+
+        if ($review instanceof StoredReview && ! $this->access->covers($user, $review->locationEntryId, $review->providerEntryId)) {
+            return Response::deny();
+        }
+
+        return Response::allow();
+    }
+}

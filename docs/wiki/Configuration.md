@@ -21,6 +21,33 @@ No credential or account group identifier belongs in the file shipped with the a
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
 | `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
 
+| `access.unscoped` | boolean | `BUSINESS_PROFILE_ACCESS_UNSCOPED`, else `false` | Shows every listing to everyone holding the permission. See [Review and statistics access](#review-and-statistics-access). |
+
+## Review and statistics access
+
+Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
+
+| Permission | Allows |
+| --- | --- |
+| `view reviews` | See reviews. The six below it need it. |
+| `create review replies` | Write and edit a draft reply. |
+| `approve review replies` | Approve a submitted reply. |
+| `send review replies` | Send an approved reply to Google. A reply written and sent in one step needs this and `create review replies`. |
+| `acknowledge reviews` | Mark a review as looked at. |
+| `flag reviews as needing a reply` | Flag a review, or clear the flag. |
+| `manage review reply templates` | Edit the reply templates. |
+| `view performance metrics` | See listing statistics, without seeing reviews. |
+| `export performance metrics` | Export listing statistics. |
+
+A permission says what a user may do. Which listings it applies to is the user's scope, which the site supplies by binding `Access\EntryScope`: the ids of the `people` and `clinical_locations` entries a user may act on. A review is in scope when either of its entries is.
+
+- Super users are never limited. With a scope bound, neither are holders of **Configure Collections**.
+- **With no scope bound, only super users see anything.** Others are told that scoping is not configured.
+- A review tied to no entry is visible only to users who are not limited.
+- Setting `access.unscoped` makes the permission alone govern. **This is an exposure to choose deliberately**: review text can describe care, and everyone holding `view reviews` then sees all of it. It is for a site with no organization model.
+
+The add-on has no review or statistics screens yet; the permissions and the scope are what those screens are held to.
+
 ## Data retention
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.

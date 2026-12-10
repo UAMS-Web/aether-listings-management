@@ -35,6 +35,17 @@ return [
     ],
 
     /*
+    | Who sees which listings. A user sees the reviews and statistics of the
+    | entries the host's `EntryScope` gives them, and with no scope bound only a
+    | super user sees any. Setting `unscoped` shows every listing to everyone
+    | holding the permission: for a site with no organization model, and an
+    | exposure to choose deliberately.
+    */
+    'access' => [
+        'unscoped' => env('BUSINESS_PROFILE_ACCESS_UNSCOPED', false),
+    ],
+
+    /*
     | The OAuth client and refresh token the sync signs in to Google with. All
     | three come from the environment; with any one missing, nothing is synced.
     */

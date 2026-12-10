@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
+use Statamic\Facades\Permission;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -39,4 +40,10 @@ it('still purges the reviews stored before their switch was turned off', functio
     expect(app()->bound(ReviewStore::class))->toBeFalse()
         ->and(Artisan::call('listings-management:purge'))->toBe(0)
         ->and(Artisan::output())->toContain('Review versions purged: 1');
+});
+
+it('registers the statistics permissions and no review ones', function (): void {
+    Permission::boot();
+
+    expect(Permission::all()->keys()->all())->toContain('view performance metrics', 'export performance metrics')->not->toContain('view reviews', 'send review replies');
 });

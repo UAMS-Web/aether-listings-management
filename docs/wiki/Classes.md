@@ -31,6 +31,19 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
 | `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
 
+## Access
+
+These are in `Access\`. See [Review and statistics access](Configuration.md#review-and-statistics-access).
+
+| Class | What it is for |
+| --- | --- |
+| `EntryScope` | Version 1 of the interface the site binds: `entryIds($user)` returns the entries a user may act on, or null for no limit, and `allows($user, $entryId)` answers for one. The two must agree. |
+| `InMemoryEntryScope` | A list of entry ids for each user, for tests. |
+| `Access` | Applies the scope: `covers()` for one listing, `limit()` for a query, `isUnconfigured()` for the message to show. |
+| `ReviewPolicy` | The gate's answers for a `StoredReview`: `viewAny`, `view`, `draftReply`, `approveReply`, `sendReply`, `replyDirectly`, `acknowledge`, `flag` and `manageTemplates`. Registered while reviews are on. |
+| `ReviewQuery` | `visibleTo($user)`: the latest version of each review the user may see. Every review list, search, count and export starts from it. |
+| `Permissions` | Internal: registers the permissions. |
+
 ## Storage
 
 These are in `Storage\`. The provider binds the database stores only while the matching switch is on, and the settings reader always, each only where the site has not bound its own. See [Data retention](Configuration.md#data-retention).

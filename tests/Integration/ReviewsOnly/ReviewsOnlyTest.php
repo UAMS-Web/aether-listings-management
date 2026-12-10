@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
+use Statamic\Facades\Permission;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 
@@ -23,4 +24,10 @@ it('creates and purges only the review storage', function (): void {
 
     expect(Artisan::call('listings-management:purge'))->toBe(0)
         ->and(Artisan::output())->toContain('Review versions purged: 0')->not->toContain('Daily metrics purged: 0');
+});
+
+it('registers the review permissions and no statistics ones', function (): void {
+    Permission::boot();
+
+    expect(Permission::all()->keys()->all())->toContain('view reviews')->not->toContain('view performance metrics', 'export performance metrics');
 });

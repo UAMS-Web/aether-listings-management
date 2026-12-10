@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Contracts\Addons\SettingsRepository;
 use Statamic\Facades\Addon;
+use Statamic\Facades\Permission;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
@@ -95,3 +96,9 @@ it('still expires what was stored before the switches were turned off, by the sa
         new DatabaseMetricStore(new FixedRetention)->save(new DailyMetric('locations/1', 'CALL_CLICKS', '2026-01-01', 1), $at);
     }],
 ]);
+
+it('registers no permission', function (): void {
+    Permission::boot();
+
+    expect(Permission::all()->keys()->all())->not->toContain('view reviews', 'view performance metrics', 'export performance metrics');
+});
