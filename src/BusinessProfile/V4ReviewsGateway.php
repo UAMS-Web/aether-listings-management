@@ -103,7 +103,9 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
         ];
 
         // An empty token, as a last page returns, asks for the first page
-        return (string) $pageToken === '' ? $paging : $paging + ['pageToken' => (string) $pageToken];
+        $pageToken ??= '';
+
+        return $pageToken === '' ? $paging : $paging + ['pageToken' => $pageToken];
     }
 
     /**
