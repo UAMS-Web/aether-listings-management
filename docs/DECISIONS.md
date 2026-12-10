@@ -88,7 +88,7 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 
 ## 2026-12-09: Review and metric data is stored and used inside the application (UAMS-Web/aether-listings-management#169)
 
-**Decision.** The epic's storage design stands: reviews, review snapshots and daily metrics are stored and used inside the application, and rollups and period comparisons over UAMS's own listings are allowed. Google's Business Profile API policy restricts use of API content outside the application, and bars combining data across businesses. Retention is configurable and a purge job ships with the storage.
+**Decision.** The epic's storage design stands: reviews, review snapshots and daily metrics are stored and used inside the application, and totals and period comparisons over UAMS's own listings are allowed. Google's Business Profile API policy restricts use of API content outside the application, and bars combining data across businesses. Retention is configurable and a purge job ships with the storage.
 
 **Why.** The policy bars storing API content "for use outside of your Business Profile project", and the project is the approved Cloud project behind UAMS's own application and its own listings. The dashboards and exports serve UAMS's own listings inside that application.
 
