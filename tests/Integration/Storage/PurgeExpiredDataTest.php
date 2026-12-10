@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
+use Statamic\Contracts\Addons\SettingsRepository;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeSettingsRepository;
+
+/**
+ * The scheduled purge, over the database stores and the saved settings.
+ *
+ * @command  vendor/bin/pest tests/Integration/Storage/PurgeExpiredDataTest.php
+ */
+beforeEach(function (): void {
+    Artisan::call('migrate');
+
+    $written = new DateTimeImmutable('2025-01-01 00:00:00 UTC');
+    $fetched = new DateTimeImmutable('2026-01-01 00:00:00 UTC');
+    app(ReviewStore::class)->save(new StoredReview('locations/1', 'r1', 5, $written, $written), $fetched);
+    app(MetricStore::class)->save(new DailyMetric('locations/1', 'CALL_CLICKS', '2025-01-01', 3), $fetched);
+});
+
+it('creates every table when both switches are on', function (): void {
+    expect(Schema::hasTable('listings_review_versions'))->toBeTrue()
+        ->and(Schema::hasTable('listings_review_states'))->toBeTrue()
+        ->and(Schema::hasTable('listings_daily_metrics'))->toBeTrue()
+        ->and(Schema::hasTable('listings_purged_copies'))->toBeTrue();
+});
+
+it('deletes data stored longer than the default 30 days', function (): void {
+    $this->travelTo('2026-02-01 00:00:00 UTC');
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Review versions purged: 1')->toContain('Daily metrics purged: 1');
+
+    expect(app(ReviewStore::class)->find('locations/1', 'r1'))->toBeNull();
+});
+
+it('keeps data inside the limit', function (): void {
+    $this->travelTo('2026-01-20 00:00:00 UTC');
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Review versions purged: 0')->toContain('Daily metrics purged: 0');
+});
+
+it('deletes nothing with the limit off', function (): void {
+    app()->instance(SettingsRepository::class, new FakeSettingsRepository(['limit_retention' => false]));
+    $this->travelTo('2030-01-01 00:00:00 UTC');
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Retention is not limited; nothing was purged.')->not->toContain('Review versions purged: 0');
+
+    expect(app(ReviewStore::class)->find('locations/1', 'r1'))->not->toBeNull();
+});
+
+it('runs hourly without overlapping itself', function (): void {
+    $events = array_values(array_filter(app(Schedule::class)->events(), fn (Event $event): bool => str_contains((string) $event->command, 'listings-management:purge')));
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->expression)->toBe('0 * * * *')
+        ->and($events[0]->withoutOverlapping)->toBeTrue();
+});

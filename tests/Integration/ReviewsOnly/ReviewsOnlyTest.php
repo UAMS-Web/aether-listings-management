@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+
+/**
+ * Only the review switch on: only the review storage exists.
+ *
+ * @command  vendor/bin/pest tests/Integration/ReviewsOnly/ReviewsOnlyTest.php
+ */
+it('creates and purges only the review storage', function (): void {
+    Artisan::call('migrate');
+
+    expect(Schema::hasTable('listings_review_versions'))->toBeTrue()
+        ->and(Schema::hasTable('listings_purged_copies'))->toBeTrue()
+        ->and(Schema::hasTable('listings_daily_metrics'))->toBeFalse()
+        ->and(app()->bound(ReviewStore::class))->toBeTrue()
+        ->and(app()->bound(MetricStore::class))->toBeFalse();
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Review versions purged: 0')->not->toContain('Daily metrics purged: 0');
+});

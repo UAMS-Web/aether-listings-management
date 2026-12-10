@@ -185,3 +185,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Adding a held count or a post title to `Outcome`, which would carry a WordPress concept the add-on has no use for.
 
 **Companion.** `UAMS-Web/aether-listings-management#177`, `UAMS-Web/aether-listings-management#178`, `UAMS-Web/aether-listings-management#179`.
+
+## 2026-12-10: Google data is kept 30 days by default, counted from when a copy was first stored (UAMS-Web/aether-listings-management#182)
+
+**Decision.** Two add-on settings limit how long data fetched from the Business Profile APIs is stored: a toggle, on by default, and a day count, 30 by default with no upper limit. The days count from when a copy was first stored, and fetching it again does not restart the count. A copy is one version of a review (told apart by its update time) or one metric value for a location, metric and day. A reply, a changed reviewer name or photo, or a revised value updates the copy and keeps its date. A purged copy is not stored again while the limit is on; a one-way hash recognizes it. Audit rows are the add-on's own records and are not covered. This replaces the default recorded for `UAMS-Web/aether-listings-management#169`, where nothing was purged unless a window was set; the rest of that decision stands.
+
+**Why.** The policy page says stored content must be stored temporarily for no more than 30 calendar days. Counting from first storage keeps every copy inside the window, and updating a copy without moving its date means no field outlives it.
+
+**Rejected.** Counting from the last fetch, which keeps a refreshed copy indefinitely. Counting from the data's own date, which never stores a review older than the window. Capping the day count at 30.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#182`.

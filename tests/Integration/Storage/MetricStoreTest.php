@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryMetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
+
+/**
+ * What every metric store does, run against the in-memory and database stores.
+ *
+ * @command  vendor/bin/pest tests/Integration/Storage/MetricStoreTest.php
+ */
+/**
+ * Build the store under test.
+ *
+ * @param  string  $class  The store's class name.
+ * @param  FixedRetention  $retention  The limit it applies.
+ */
+function metricStore(string $class, FixedRetention $retention): MetricStore
+{
+    $store = new $class($retention);
+    if (! $store instanceof MetricStore) {
+        throw new RuntimeException("{$class} is not a metric store.");
+    }
+
+    return $store;
+}
+
+beforeEach(function (): void {
+    Artisan::call('migrate');
+});
+
+dataset('metric stores', [
+    'in memory' => [InMemoryMetricStore::class],
+    'database' => [DatabaseMetricStore::class],
+]);
+
+function day(string $day): DateTimeImmutable
+{
+    return new DateTimeImmutable($day, new DateTimeZone('UTC'));
+}
+
+function metric(string $date = '2026-01-02', int $value = 7, string $metric = 'CALL_CLICKS', string $location = 'locations/1'): DailyMetric
+{
+    return new DailyMetric($location, $metric, $date, $value);
+}
+
+it('returns one location and metric over a range of days, oldest first', function (string $class): void {
+    $store = metricStore($class, new FixedRetention);
+
+    foreach ([
+        metric('2026-01-03'),
+        metric('2026-01-01'),
+        metric('2026-01-02'),
+        metric('2025-12-31'),
+        metric('2026-01-04'),
+        metric(metric: 'WEBSITE_CLICKS'),
+        metric(location: 'locations/2'),
+    ] as $row) {
+        expect($store->save($row, day('2026-01-05')))->toBeTrue();
+    }
+
+    expect($store->between('locations/1', 'CALL_CLICKS', '2026-01-01', '2026-01-03'))
+        ->toEqual([metric('2026-01-01'), metric('2026-01-02'), metric('2026-01-03')]);
+})->with('metric stores');
+
+it('replaces a revised value and keeps the date it was first stored', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+    $store->save(metric(value: 7), day('2026-01-03'));
+    $store->save(metric(value: 9), day('2026-01-20'));
+
+    expect($store->between('locations/1', 'CALL_CLICKS', '2026-01-02', '2026-01-02'))->toEqual([metric(value: 9)])
+        ->and($store->purge(day('2026-02-02')))->toBe(1);
+})->with('metric stores');
+
+it('purges what was first stored the limit ago and refuses it afterwards', function (string $class): void {
+    $retention = new FixedRetention(30);
+    $store = metricStore($class, $retention);
+    $store->save(metric('2026-01-01'), day('2026-01-01 00:00:00'));
+    $store->save(metric('2026-01-02'), day('2026-01-01 00:00:01'));
+
+    expect($store->purge(day('2026-01-31 00:00:00')))->toBe(1)
+        ->and($store->between('locations/1', 'CALL_CLICKS', '2026-01-01', '2026-01-02'))->toEqual([metric('2026-01-02')])
+        ->and($store->save(metric('2026-01-01', value: 8), day('2026-02-01')))->toBeFalse()
+        ->and($store->save(metric('2026-01-03'), day('2026-02-01')))->toBeTrue();
+
+    $retention->limit = null;
+
+    expect($store->save(metric('2026-01-01'), day('2026-02-01')))->toBeTrue()
+        ->and($store->purge(day('2030-01-01')))->toBe(0);
+})->with('metric stores');
+
+it('is bound to the database store when performance is on', function (): void {
+    expect(app(MetricStore::class))->toBeInstanceOf(DatabaseMetricStore::class);
+});

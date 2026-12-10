@@ -22,6 +22,19 @@ declare(strict_types=1);
 return [
 
     /*
+    | The review and performance features, each off until switched on. Switching
+    | one on loads its database tables (run `php artisan migrate`), adds the
+    | retention settings to the add-on's Control Panel settings and schedules the
+    | hourly purge that applies them.
+    */
+    'reviews' => [
+        'enabled' => env('BUSINESS_PROFILE_REVIEWS_ENABLED', false),
+    ],
+    'performance' => [
+        'enabled' => env('BUSINESS_PROFILE_PERFORMANCE_ENABLED', false),
+    ],
+
+    /*
     | The OAuth client and refresh token the sync signs in to Google with. All
     | three come from the environment; with any one missing, nothing is synced.
     */
