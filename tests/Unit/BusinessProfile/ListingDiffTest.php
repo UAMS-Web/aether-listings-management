@@ -162,6 +162,12 @@ it('compares city and state without surrounding space', function (): void {
     expect(ListingDiff::changedFields(diffFields(), $live))->toBe([]);
 });
 
+it('compares a website address ignoring the space around it, and reports another address', function (): void {
+    expect(ListingDiff::changedFields(['websiteUri' => ' https://example.test/clinic/ '], ['websiteUri' => 'https://example.test/clinic/']))->toBe([])
+        ->and(ListingDiff::changedFields(['websiteUri' => 'https://example.test/clinic/'], ['websiteUri' => ' https://example.test/clinic/ ']))->toBe([])
+        ->and(ListingDiff::changedFields(['websiteUri' => 'https://example.test/a/'], ['websiteUri' => 'https://example.test/b/']))->toBe(['websiteUri' => 'https://example.test/a/']);
+});
+
 it('never reports a pin, which only a create sends', function (): void {
     // A pin that differs by a meter or by a city
     $moved = array_replace(diffFields(), ['latlng' => ['latitude' => 35.5, 'longitude' => -92.33]]);
