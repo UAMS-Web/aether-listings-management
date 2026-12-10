@@ -31,7 +31,7 @@ final readonly class Credentials
     /**
      * Read an OAuth client's settings without requiring a host config object.
      */
-    public static function fromConfig(mixed $settings): self
+    public static function fromConfig(#[SensitiveParameter] mixed $settings): self
     {
         $values = Values::arr($settings);
 

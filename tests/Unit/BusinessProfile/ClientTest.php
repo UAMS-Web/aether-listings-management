@@ -491,3 +491,9 @@ it('reads credential settings and rejects incomplete configuration', function ()
         ->and(Credentials::fromConfig(null)->isComplete())->toBeFalse()
         ->and(Credentials::fromConfig(['refresh_token' => ['test-refresh']] + $settings)->isComplete())->toBeFalse();
 });
+
+it('marks the full Google credential settings as sensitive for PHP error traces', function (): void {
+    $settings = new ReflectionParameter([Credentials::class, 'fromConfig'], 0);
+
+    expect($settings->getAttributes(SensitiveParameter::class))->toHaveCount(1);
+});
