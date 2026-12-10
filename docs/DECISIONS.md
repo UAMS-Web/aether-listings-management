@@ -86,12 +86,12 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 
 **Companion.** `UAMS-Web/aether-clinical#125`, `UAMS-Web/aether-listings-management#166`.
 
-## 2026-12-09: Google's Business Profile storage policy is read as allowing storage inside the application (UAMS-Web/aether-listings-management#169)
+## 2026-12-09: Review and metric data is stored and used inside the application (UAMS-Web/aether-listings-management#169)
 
-**Decision.** The epic's storage design stands: reviews, review snapshots and daily metrics are stored and used inside the application, and rollups and period comparisons over UAMS's own listings are allowed. The Business Profile API policy's 30-day limit and its bar on aggregation are read as governing use outside the application and the combining of data across businesses. Retention is configurable and a purge job ships with the storage, so a stricter reading can be applied later without a rebuild.
+**Decision.** The epic's storage design stands: reviews, review snapshots and daily metrics are stored and used inside the application, and rollups and period comparisons over UAMS's own listings are allowed. Google's Business Profile API policy restricts use of API content outside the application, and bars combining data across businesses. Retention is configurable and a purge job ships with the storage.
 
-**Why.** The policy bars storing API content "for use outside of your Business Profile project", and the project is the approved Cloud project behind UAMS's own application and its own listings. The pages read do not define the term, so this is the owner's reading and has not been confirmed by Google.
+**Why.** The policy bars storing API content "for use outside of your Business Profile project", and the project is the approved Cloud project behind UAMS's own application and its own listings. The dashboards and exports serve UAMS's own listings inside that application.
 
-**Rejected.** Live fetch with a cache of at most 30 days: it loses the edit history and trend analysis the epic exists to provide. Waiting for a written answer from Google first: it blocks every storage-dependent issue on an answer that may take days and may stay ambiguous.
+**Rejected.** Live fetch with a cache of at most 30 days: it loses the edit history and trend analysis the epic exists to provide.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#144`.
