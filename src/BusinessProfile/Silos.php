@@ -14,8 +14,11 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  */
 final readonly class Silos
 {
+    /** The brand a listing title leads with when its silo names none. */
+    public const string DEFAULT_TITLE_BRAND = 'UAMS Health';
+
     /**
-     * @param  array<array-key, array{brand: ?string, accounts: array{provider: string, location: string}}>  $silos  Silo name (an integer key when the name is numeric) => the brand it serves (null for the default brand) and its two account groups.
+     * @param  array<array-key, array{brand: ?string, title_brand?: string, location_prefix?: ?string, accounts: array{provider: string, location: string}}>  $silos  Silo name (an integer key when the name is numeric) => the brand it serves (null for the default brand), the brand its provider titles lead with, the prefix its location titles take (null for the default, empty for none) and its two account groups.
      * @param  array<array-key, string>  $modes  Silo name => configured mode; a silo with none is off.
      * @param  bool  $isProduction  Whether this is the production host.
      */
@@ -44,8 +47,13 @@ final readonly class Silos
             $accounts = Values::arr($silo['accounts'] ?? null);
             $brand = Values::str($silo['brand'] ?? null);
 
+            // A location prefix that is set and empty means none; one that is not set means the default
+            $prefix = $silo['location_prefix'] ?? null;
+
             $parsed[$name] = [
                 'brand' => $brand === '' ? null : $brand,
+                'title_brand' => trim(Values::str($silo['title_brand'] ?? null)),
+                'location_prefix' => $prefix === null ? null : trim(Values::str($prefix)),
                 'accounts' => [
                     'provider' => Values::str($accounts['provider'] ?? null),
                     'location' => Values::str($accounts['location'] ?? null),
@@ -79,6 +87,32 @@ final readonly class Silos
         }
 
         return null;
+    }
+
+    /**
+     * The brand a silo's provider listing titles lead with.
+     *
+     * @param  ?string  $silo  The silo name, or null for a location with no silo.
+     * @return string The silo's `title_brand`, or `UAMS Health` when it has none, it is blank or the silo is unknown.
+     */
+    public function titleBrand(?string $silo): string
+    {
+        $brand = $silo === null ? '' : ($this->silos[$silo]['title_brand'] ?? '');
+
+        return $brand === '' ? self::DEFAULT_TITLE_BRAND : $brand;
+    }
+
+    /**
+     * The prefix a location's own listing title takes when the location asks for one.
+     *
+     * A silo whose `location_prefix` is set and empty never prefixes a location.
+     *
+     * @param  ?string  $silo  The silo name, or null for a location with no silo.
+     * @return string The silo's `location_prefix`, which may be empty; `UAMS Health` for an unknown silo, none, or a silo that does not set one.
+     */
+    public function locationPrefix(?string $silo): string
+    {
+        return $silo === null ? self::DEFAULT_TITLE_BRAND : ($this->silos[$silo]['location_prefix'] ?? self::DEFAULT_TITLE_BRAND);
     }
 
     /**
