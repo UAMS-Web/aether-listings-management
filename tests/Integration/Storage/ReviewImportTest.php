@@ -7,6 +7,7 @@ use Illuminate\Queue\Attributes\MaxExceptions;
 use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
@@ -666,4 +667,37 @@ test('a listing whose count matches has an empty note', function (): void {
     runImport();
 
     expect(runImport(['--report' => true]))->toMatch('#locations/1 +\| done +\| 1 +\| 1 +\| 1 +\| 0 +\| 0 +\| +\|#');
+});
+
+test('a token Google turns down is exchanged again on the next call', function (): void {
+    $this->google->page('locations/1', [googleReview('a')]);
+    $this->google->pages['locations/1?'] = new HttpResponse(401, '');
+    reviewImport()->plan();
+
+    expect(fn (): bool => reviewImport()->read(1, now()->toDateTimeImmutable()))->toThrow(UnavailableException::class)
+        ->and(fn (): bool => reviewImport()->read(1, now()->toDateTimeImmutable()))->toThrow(UnavailableException::class)
+        ->and(count($this->google->transport->requests) - count($this->google->transport->apiRequests()))->toBe(2);
+});
+
+test('a fresh run that finds nothing because of a refusal does not carry the old import on', function (): void {
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2');
+    reviewImport()->plan();
+    reviewImport()->read(1, now()->toDateTimeImmutable());
+
+    $this->google->accounts = ['accounts/1' => FakeTransport::json(['error' => ['message' => 'No access']], 403)];
+    Queue::fake();
+
+    expect(runImport(['--fresh' => true], exit: 1))->not->toContain('The import is queued.')
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'pending', 'seen' => 1]);
+    Queue::assertNothingPushed();
+});
+
+test('a lock left behind does not stop a queue that runs the job at once', function (): void {
+    $this->google->page('locations/1', [googleReview('a')]);
+    $guard = (new ImportReviews)->middleware()[0];
+    Cache::lock($guard->getLockKey(new ImportReviews), 900)->get();
+
+    runImport();
+
+    expect(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
 });

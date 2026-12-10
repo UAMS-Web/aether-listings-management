@@ -58,7 +58,7 @@ The command lists the listings and queues the reading, so a queue worker has to 
 - `--fresh` starts again. So does running the command once the last import has finished.
 - `--report` shows each listing's counts and queues nothing: Google's total, the distinct reviews seen, those retained, those skipped because their version was purged (see [Data retention](#data-retention)), and those that cannot be stored because Google gives no star rating or time.
 - A listing Google refuses, such as an unverified one, is recorded with the reason and the rest are read. A listing whose count differs from Google's is marked `count differs`, and both are logged as warnings when the import finishes.
-- An account group whose listings are refused is named and the others are imported; run `--fresh` once the cause is fixed. A rate limit, a dropped connection or a failed sign-in while listing them stops the run and leaves the last import in place, as does a refusal of every account group.
+- An account group whose listings are refused is named and the others are imported; run `--fresh` once the cause is fixed. A rate limit, a dropped connection or a failed sign-in while listing them stops the run and leaves the last import in place, as does a run where an account group is refused and no listing is found.
 
 A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
 

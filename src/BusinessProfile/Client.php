@@ -152,6 +152,11 @@ final class Client
             throw new RateLimitedException($failure, $response->status === 429 && preg_match('/per[\s-]?day|daily/i', $message) === 1);
         }
 
+        // A token Google turns down is not used again, so the next call exchanges a new one
+        if ($response->status === 401) {
+            $this->token = null;
+        }
+
         // No connection, or a token Google no longer takes, says nothing about what was asked for
         if (in_array($response->status, [0, 401], true)) {
             throw new UnavailableException($failure);

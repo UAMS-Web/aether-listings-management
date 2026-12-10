@@ -59,6 +59,11 @@ final class ImportListingReviews extends Command
             }
 
             $this->info(sprintf('Listings to import: %d. Left out as not synced: %d.', $plan->listings, $plan->unmatched));
+
+            // The last import was kept, and this run does not carry it on
+            if ($plan->listings === 0 && $plan->refused !== []) {
+                return self::FAILURE;
+            }
         } else {
             $this->info('Carrying on the unfinished import.');
         }

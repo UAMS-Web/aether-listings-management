@@ -58,10 +58,17 @@ final class ImportReviews implements ShouldQueue
     /**
      * Keep two workers from reading at once, so the pace of reads holds.
      *
+     * A queue that runs the job at once cannot put a blocked job back, so there is
+     * no guard there: a lock left by a killed run would skip the read in silence.
+     *
      * @return list<WithoutOverlapping>
      */
     public function middleware(): array
     {
+        if ($this->job instanceof SyncJob) {
+            return [];
+        }
+
         return [(new WithoutOverlapping)->releaseAfter(60)->expireAfter(900)];
     }
 
