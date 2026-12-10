@@ -41,13 +41,13 @@ final class Permissions
             Permission::group('listings_management', 'Google Business Profile', static function () use ($reviews, $performance): void {
                 if ($reviews) {
                     $labels = self::review();
-                    $actions = array_diff_key($labels, ['view reviews' => '']);
+                    $actions = array_slice($labels, 1);
 
                     // Nested, so the role editor offers each only with `view reviews`
                     Permission::register('view reviews')->label($labels['view reviews'])->children(array_map(
                         static fn (string $name, string $label) => Permission::make($name)->label($label),
                         array_keys($actions),
-                        array_values($actions),
+                        $actions,
                     ));
                 }
 
