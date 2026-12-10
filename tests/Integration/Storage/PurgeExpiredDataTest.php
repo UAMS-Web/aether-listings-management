@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Contracts\Addons\SettingsRepository;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
@@ -70,8 +72,12 @@ it('runs hourly without overlapping itself', function (): void {
 });
 
 it('purges the other store when one fails, and reports the failure', function (): void {
+    Exceptions::fake();
     Schema::drop('listings_review_versions');
 
     expect(Artisan::call('listings-management:purge'))->toBe(1)
         ->and(Artisan::output())->toContain('Review versions could not be purged')->toContain('Daily metrics purged: 1');
+
+    // The host's log hears of it too, not only the command's output
+    Exceptions::assertReported(QueryException::class);
 });

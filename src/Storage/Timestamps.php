@@ -14,6 +14,9 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
  */
 final class Timestamps
 {
+    /** A thousand years: older than any stored copy, and still a date a column holds. */
+    private const int MOST_DAYS = 365_000;
+
     /**
      * A time as a column value, or null for no time.
      *
@@ -65,7 +68,7 @@ final class Timestamps
         $utc = DateTimeImmutable::createFromInterface($now)->setTimezone(new DateTimeZone('UTC'));
 
         // A count past the earliest date a column holds would wrap round to purge everything
-        $days = min($days, (int) $utc->diff(new DateTimeImmutable('1000-01-01', new DateTimeZone('UTC')))->days);
+        $days = min($days, self::MOST_DAYS);
 
         return self::text($utc->modify("-{$days} days"));
     }
