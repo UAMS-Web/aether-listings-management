@@ -26,13 +26,25 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedExceptio
  * A second run of the command may queue a second job. The overlap guard keeps
  * them from reading at once, and each carries on from the same saved places.
  */
-#[Backoff(60)]
-#[MaxExceptions(5)]
-#[Timeout(300)]
-#[Tries(0)]
+#[Backoff(ImportReviews::RETRY_AFTER)]
+#[MaxExceptions(ImportReviews::FAILURES)]
+#[Timeout(ImportReviews::TIMEOUT)]
+#[Tries(ImportReviews::TRIES)]
 final class ImportReviews implements ShouldQueue
 {
     use Queueable;
+
+    /** The seconds before a failed run is tried again. */
+    public const int RETRY_AFTER = 60;
+
+    /** The failures after which the job is given up. */
+    public const int FAILURES = 5;
+
+    /** The seconds one run may take, the pauses between retries included. */
+    public const int TIMEOUT = 300;
+
+    /** No limit on tries. */
+    public const int TRIES = 0;
 
     /** The pages read before the job hands the worker back. */
     public const int PAGES = 5;
@@ -57,9 +69,7 @@ final class ImportReviews implements ShouldQueue
     {
         try {
             // A queue that runs a job at once cannot take it back, so the whole import is read here
-            do {
-                $more = $import->read(self::PAGES, now()->toDateTimeImmutable());
-            } while ($more && $this->job instanceof SyncJob);
+            $more = $import->read($this->job instanceof SyncJob ? PHP_INT_MAX : self::PAGES, now()->toDateTimeImmutable());
         } catch (RateLimitedException $rateLimitedException) {
             // A queue that runs a job at once cannot wait either, so the caller is told
             if ($this->job instanceof SyncJob) {

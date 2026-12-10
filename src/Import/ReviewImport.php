@@ -76,9 +76,6 @@ final readonly class ReviewImport
      */
     public function plan(): Plan
     {
-        // A failed sign-in is a failure of the run, not of every account group
-        $this->client->accessToken();
-
         $rows = [];
         $unmatched = 0;
         $refused = [];
@@ -144,8 +141,6 @@ final readonly class ReviewImport
      */
     public function read(int $pages, DateTimeImmutable $now): bool
     {
-        $this->client->accessToken();
-
         while ($pages > 0) {
             $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('id')->first();
 
@@ -198,10 +193,11 @@ final readonly class ReviewImport
         $row = $record->getAttributes();
         $account = Values::str($row['account'] ?? null);
         $listing = Values::str($row['listing'] ?? null);
+        // Null or empty asks for the first page
         $token = Values::str($row['page_token'] ?? null);
 
         try {
-            $page = $this->reviews->page($account, $listing, $token === '' ? null : $token);
+            $page = $this->reviews->page($account, $listing, $token);
         } catch (RateLimitedException|UnavailableException $passing) {
             throw $passing;
         } catch (ApiException $apiException) {
@@ -226,6 +222,8 @@ final readonly class ReviewImport
             );
         }
 
+        // PHP adds a numeric string and an integer the same way
+        // @pest-mutate-ignore: RemoveIntegerCast
         $read = (int) Values::str($row['pages'] ?? null) + 1;
 
         $record->forceFill($this->counts($id) + [
@@ -321,6 +319,8 @@ final readonly class ReviewImport
             }
         }
 
+        // The caller only walks the values, whatever their keys
+        // @pest-mutate-ignore: UnwrapArrayValues
         return array_values($accounts);
     }
 
@@ -329,7 +329,7 @@ final readonly class ReviewImport
      */
     private function time(?string $text): ?DateTimeImmutable
     {
-        if ($text === null || $text === '') {
+        if (! $text) {
             return null;
         }
 

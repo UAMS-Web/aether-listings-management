@@ -43,6 +43,8 @@ final readonly class StoredReview
         public ?string $replyPolicyViolation = null,
         public ?string $locationEntryId = null,
         public ?string $providerEntryId = null,
+        // Coverage records no hit on a parameter default's own line
+        // @pest-mutate-ignore: FalseToTrue
         public bool $reviewerAnonymous = false,
     ) {}
 }

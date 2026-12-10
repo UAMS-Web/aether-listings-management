@@ -17,6 +17,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ImportReviews;
+use UAMSWeb\Aether\People\ListingsManagement\Import\ListingResult;
 use UAMSWeb\Aether\People\ListingsManagement\Import\Plan;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
@@ -182,6 +183,55 @@ beforeEach(function (): void {
 
     // The real gateway, on a budget that records its pauses instead of sleeping
     app()->bind(ReviewsGateway::class, static fn (): ReviewsGateway => new V4ReviewsGateway(app(Client::class), $google->gateways->budget()));
+});
+
+// A mutant can stop a listing from ever finishing. These tests read a set
+// number of pages, so they fail on it before a test that reads to the end can hang.
+test('a read of a few pages finishes each listing and says when none is left', function (): void {
+    $this->google->accounts = ['accounts/1' => ['locations/1', 'locations/2']];
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2', total: 2);
+    $this->google->page('locations/1', [googleReview('b')], token: 'p2');
+    $this->google->pages['locations/2?'] = FakeTransport::json(['error' => ['message' => 'No access']], 403);
+    reviewImport()->plan();
+
+    expect(reviewImport()->read(2, now()->toDateTimeImmutable()))->toBeTrue()
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 2])
+        ->and(reviewImport()->read(2, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and(importedCounts()[1])->toMatchArray(['status' => 'failed', 'reason' => 'Google API GET failed (403): No access'])
+        ->and($this->google->tokensRead())->toBe(['', 'p2', ''])
+        ->and(ReviewImportRecord::query()->pluck('page_token')->all())->toBe([null, null]);
+});
+
+test('a list that never ends fails the listing and drops its place', function (): void {
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2');
+    $this->google->page('locations/1', [googleReview('b')], next: 'p2', token: 'p2');
+
+    reviewImport()->plan();
+
+    expect(reviewImport()->read(3, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'failed', 'seen' => 2])
+        ->and(ReviewImportRecord::query()->value('page_token'))->toBeNull()
+        ->and(ReviewImportSeenRecord::query()->count())->toBe(0);
+});
+
+test('the job reads a few pages and puts itself back while there are more', function (): void {
+    foreach (range(0, 5) as $page) {
+        $this->google->page('locations/1', [googleReview('r'.$page)], next: $page === 5 ? '' : 'p'.($page + 1), token: $page === 0 ? '' : 'p'.$page);
+    }
+
+    reviewImport()->plan();
+
+    $job = (new ImportReviews)->withFakeQueueInteractions();
+    $job->handle(reviewImport());
+    $job->assertReleased(0);
+
+    expect($this->google->tokensRead())->toHaveCount(5);
+
+    $last = (new ImportReviews)->withFakeQueueInteractions();
+    $last->handle(reviewImport());
+    $last->assertNotReleased();
+
+    expect(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 6]);
 });
 
 test('the command imports every synced listing and counts what Google counts', function (): void {
@@ -453,26 +503,6 @@ test('the command names what the site has not bound', function (string $contract
     expect(runImport(exit: 1))->toContain('The site has not bound '.$contract.', so nothing can be imported.');
 })->with([Transport::class, ReviewListingLookup::class]);
 
-test('the job reads a few pages and puts itself back while there are more', function (): void {
-    foreach (range(0, ImportReviews::PAGES) as $page) {
-        $this->google->page('locations/1', [googleReview('r'.$page)], next: $page === ImportReviews::PAGES ? '' : 'p'.($page + 1), token: $page === 0 ? '' : 'p'.$page);
-    }
-
-    reviewImport()->plan();
-
-    $job = (new ImportReviews)->withFakeQueueInteractions();
-    $job->handle(reviewImport());
-    $job->assertReleased(0);
-
-    expect($this->google->tokensRead())->toHaveCount(ImportReviews::PAGES);
-
-    $last = (new ImportReviews)->withFakeQueueInteractions();
-    $last->handle(reviewImport());
-    $last->assertNotReleased();
-
-    expect(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => ImportReviews::PAGES + 1]);
-});
-
 test('a queue that runs the job at once reads to the end', function (): void {
     foreach (range(0, ImportReviews::PAGES) as $page) {
         $this->google->page('locations/1', [googleReview('r'.$page)], next: $page === ImportReviews::PAGES ? '' : 'p'.($page + 1), token: $page === 0 ? '' : 'p'.$page);
@@ -513,6 +543,7 @@ test('a job outlasts the read retries and gives up after repeated failures', fun
         ->and($setting(MaxExceptions::class))->toBe(5)
         ->and($setting(Backoff::class))->toBe(60)
         ->and($setting(Timeout::class))->toBe(300)
+        ->and([ImportReviews::PAGES, ImportReviews::SLOW_DOWN, ImportReviews::QUOTA_USED])->toBe([5, 300, 3600])
         ->and($middleware->releaseAfter)->toBe(60)
         ->and($middleware->expiresAfter)->toBe(900);
 });
@@ -596,4 +627,43 @@ test('a queue that runs the job at once reports a read it cannot make', function
 
     expect(runImport())->toContain('Carrying on the unfinished import.', 'The import is queued.')
         ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 2]);
+});
+
+test('a listing counts only its own reviews', function (): void {
+    $this->google->page('locations/1', [googleReview('a')]);
+    reviewImport()->plan();
+    ReviewImportSeenRecord::query()->create(['import_id' => 999, 'review_id' => 'z', 'outcome' => 'retained']);
+
+    reviewImport()->read(1, now()->toDateTimeImmutable());
+
+    expect(importedCounts()[0])->toMatchArray(['seen' => 1, 'retained' => 1]);
+});
+
+test('reviews without an id are told apart by name', function (): void {
+    $this->google->page('locations/1', [
+        googleReview('a', ['reviewId' => '']),
+        googleReview('b', ['reviewId' => '']),
+    ]);
+    reviewImport()->plan();
+
+    reviewImport()->read(1, now()->toDateTimeImmutable());
+
+    expect(importedCounts()[0])->toMatchArray(['seen' => 2, 'unusable' => 2]);
+});
+
+test('only a finished listing with a different count differs', function (string $status, ?int $total, bool $differs): void {
+    expect(new ListingResult('accounts/1', 'locations/1', $status, 1, 1, 0, 0, $total, null)->differs())->toBe($differs);
+})->with([
+    'done, more at Google' => [ListingResult::DONE, 2, true],
+    'done, the same' => [ListingResult::DONE, 1, false],
+    'done, no total' => [ListingResult::DONE, null, false],
+    'still pending' => [ListingResult::PENDING, 2, false],
+    'failed' => [ListingResult::FAILED, 2, false],
+]);
+
+test('a listing whose count matches has an empty note', function (): void {
+    $this->google->page('locations/1', [googleReview('a')], total: 1);
+    runImport();
+
+    expect(runImport(['--report' => true]))->toMatch('#locations/1 +\| done +\| 1 +\| 1 +\| 1 +\| 0 +\| 0 +\| +\|#');
 });
