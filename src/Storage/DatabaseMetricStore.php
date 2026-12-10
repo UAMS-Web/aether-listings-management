@@ -46,11 +46,20 @@ final class DatabaseMetricStore implements MetricStore
         });
     }
 
+    public function zero(string $location, string $metric, string $date): void
+    {
+        // The row stays, empty, so its first stored date still expires it
+        DailyMetricRecord::query()
+            ->where(['location' => $location, 'metric' => $metric, 'date' => $date])
+            ->update(['value' => null]);
+    }
+
     public function between(string $location, string $metric, string $from, string $to): array
     {
         $rows = DailyMetricRecord::query()
             ->where(['location' => $location, 'metric' => $metric])
             ->whereBetween('date', [$from, $to])
+            ->whereNotNull('value')
             ->orderBy('date')
             ->get();
 

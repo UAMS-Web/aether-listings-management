@@ -11,7 +11,7 @@ use DateTimeImmutable;
  */
 final class InMemoryMetricStore implements MetricStore
 {
-    /** @var array<string, array{metric: DailyMetric, storedAt: string}> Rows by their hash. */
+    /** @var array<string, array{metric: DailyMetric, storedAt: string, zero: bool}> Rows by their hash; a zero one holds no figure. */
     private array $rows = [];
 
     /** @var list<string> Hashes of purged rows. */
@@ -31,17 +31,27 @@ final class InMemoryMetricStore implements MetricStore
         $this->rows[$hash] = [
             'metric' => $metric,
             'storedAt' => $this->rows[$hash]['storedAt'] ?? Timestamps::text($now),
+            'zero' => false,
         ];
 
         return true;
+    }
+
+    public function zero(string $location, string $metric, string $date): void
+    {
+        $hash = CopyHash::metric(new DailyMetric($location, $metric, $date, 0));
+
+        if (isset($this->rows[$hash])) {
+            $this->rows[$hash]['zero'] = true;
+        }
     }
 
     public function between(string $location, string $metric, string $from, string $to): array
     {
         $found = [];
 
-        foreach ($this->rows as ['metric' => $row]) {
-            if ($row->location === $location && $row->metric === $metric && $row->date >= $from && $row->date <= $to) {
+        foreach ($this->rows as ['metric' => $row, 'zero' => $zero]) {
+            if (! $zero && $row->location === $location && $row->metric === $metric && $row->date >= $from && $row->date <= $to) {
                 $found[$row->date] = $row;
             }
         }

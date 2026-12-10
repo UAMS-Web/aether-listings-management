@@ -23,6 +23,17 @@ interface MetricStore
     public function save(DailyMetric $metric, DateTimeImmutable $now): bool;
 
     /**
+     * Drop the figure stored for a location, metric and day, which Google now
+     * reports as zero. Does nothing where none is stored. A figure saved again
+     * for that day keeps the date the first one was stored.
+     *
+     * @param  string  $location  The location resource name.
+     * @param  string  $metric  Google's metric name.
+     * @param  string  $date  The day measured, `YYYY-MM-DD`.
+     */
+    public function zero(string $location, string $metric, string $date): void;
+
+    /**
      * One location's figures for one metric over a range of days, oldest first.
      *
      * @param  string  $location  The location resource name.
