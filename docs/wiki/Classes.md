@@ -1,4 +1,4 @@
-Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The classes below, all in `BusinessProfile\`, are called by the site. None of the gateways stores anything. [Storage](#storage) lists what the switches add.
+Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The review switch adds a second, the review import. The classes below, all in `BusinessProfile\`, are called by the site. None of the gateways stores anything. [Storage](#storage) lists what the switches add.
 
 Nothing in them reads Laravel's configuration or touches the network by itself: the site passes in the settings, and a `Transport` it binds sends each request.
 
@@ -64,10 +64,25 @@ These are in `Storage\`. The provider binds the database stores only while the m
 
 `Console\PurgeExpiredData` is the `listings-management:purge` command.
 
+## Review import
+
+See [Importing existing reviews](Configuration.md#importing-existing-reviews).
+
+| Class | What it is for |
+| --- | --- |
+| `Notifications\ReviewListingLookup` | The interface the site binds: `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
+| `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
+| `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
+| `Import\ImportReviews` | The queued job that carries the import on. |
+| `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
+
+`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `Client`, `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+
 ## What the site supplies
 
 - The entries, read into `EntryData`, and the decision of when a run happens (on a save, or by a queue or command of the site's).
 - A `Transport`.
+- For the review import, a `ReviewListingLookup` and a queue worker.
 - A `CreateQuotaStore` that outlives a request, such as the cache.
 - The record of photo addresses already sent, kept from each outcome's `photos_sent`.
 - The activity log, fed by the logger closure passed to `Sync`.

@@ -48,6 +48,20 @@ A permission says what a user may do. Which listings it applies to is the user's
 
 The add-on has no review or statistics screens yet; the permissions and the scope are what those screens are held to.
 
+## Importing existing reviews
+
+With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site supplies two bindings: a `Transport`, and `Notifications\ReviewListingLookup`, which names the location entry, and for a provider's listing the provider entry, of each Google location. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
+
+The command lists the listings and queues the reading, so a queue worker has to be running. The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that. A `sync` queue reads everything inside the command, which fails with Google's message when a read cannot be made; the place is kept.
+
+- Each listing keeps the next page to read. A run that stops, or that Google slows down, carries on from there: the job waits five minutes, or an hour when a day's quota is used up. A dropped connection or a failed sign-in is tried again after a minute, and after five such failures the job stops. Running the command again carries on an unfinished import.
+- `--fresh` starts again. So does running the command once the last import has finished.
+- `--report` shows each listing's counts and queues nothing: Google's total, the distinct reviews seen, those retained, those skipped because their version was purged (see [Data retention](#data-retention)), and those that cannot be stored because Google gives no star rating or time.
+- A listing Google refuses, such as an unverified one, is recorded with the reason and the rest are read. A listing whose count differs from Google's is marked `count differs`, and both are logged as warnings when the import finishes.
+- An account group whose listings are refused is named and the others are imported; run `--fresh` once the cause is fixed. A rate limit, a dropped connection or a failed sign-in while listing them stops the run and leaves the last import in place, as does a run where an account group is refused and no listing is found.
+
+A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
+
 ## Data retention
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.
@@ -65,7 +79,7 @@ Changing the limit takes a site-wide administrator permission, read as Statamic'
 - A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
 - Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
 
-Nothing fetches reviews or metrics yet, so the tables stay empty until the jobs that do are built.
+Reviews are fetched by [the review import](#importing-existing-reviews). Nothing fetches metrics yet.
 
 ## Silos
 

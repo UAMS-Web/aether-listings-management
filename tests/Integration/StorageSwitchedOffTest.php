@@ -34,6 +34,7 @@ it('creates no table, store or settings page for storage', function (): void {
         ->and(Schema::hasTable('listings_purged_copies'))->toBeFalse()
         ->and(app()->bound(ReviewStore::class))->toBeFalse()
         ->and(app()->bound(MetricStore::class))->toBeFalse()
+        ->and(Artisan::all())->not->toHaveKey('listings-management:import-reviews')
         ->and(Addon::get('uams-web/aether-listings-management')->hasSettingsBlueprint())->toBeFalse();
 });
 

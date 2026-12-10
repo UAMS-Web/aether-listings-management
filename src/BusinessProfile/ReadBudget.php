@@ -53,6 +53,7 @@ final class ReadBudget
      * @return array<array-key, mixed>
      *
      * @throws RateLimitedException When the day's quota is used up, or the last retry is refused too.
+     * @throws ApiException When the read itself fails for any other reason.
      */
     public function read(Closure $call): array
     {

@@ -46,6 +46,7 @@ final class DatabaseReviewStore implements ReviewStore
                 'reply_policy_violation' => $review->replyPolicyViolation,
                 'location_entry_id' => $review->locationEntryId,
                 'provider_entry_id' => $review->providerEntryId,
+                'reviewer_anonymous' => $review->reviewerAnonymous,
             ])->save();
 
             // A purged version stays out while there is a limit. Looked up after the insert, so
@@ -178,6 +179,7 @@ final class DatabaseReviewStore implements ReviewStore
             $this->text($row['reply_policy_violation'] ?? null),
             $this->text($row['location_entry_id'] ?? null),
             $this->text($row['provider_entry_id'] ?? null),
+            (bool) ($row['reviewer_anonymous'] ?? null),
         );
     }
 
