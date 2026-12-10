@@ -377,6 +377,32 @@ it('reads at most the page limit, and fails past it', function (): void {
         ->and($transport->apiRequests())->toHaveCount(Client::MAX_PAGES);
 });
 
+it('lists the true or false attributes a listing takes, leaving out deprecated and other types, across pages', function (): void {
+    $transport = new FakeTransport(function (string $method, string $url): ?HttpResponse {
+        if (! str_contains($url, '/v1/attributes?')) {
+            return null;
+        }
+
+        return str_contains($url, 'pageToken=next')
+            ? FakeTransport::json(['attributeMetadata' => [['parent' => 'attributes/wi_fi', 'valueType' => 'BOOL']]])
+            : FakeTransport::json(['attributeMetadata' => [
+                ['parent' => 'attributes/has_restroom', 'valueType' => 'BOOL'],
+                ['parent' => 'attributes/old', 'valueType' => 'BOOL', 'deprecated' => true],
+                ['parent' => 'attributes/url_menu', 'valueType' => 'URL'],
+            ], 'nextPageToken' => 'next']);
+    });
+
+    expect(clientWith($transport)->availableAttributes('locations/5'))->toBe(['has_restroom', 'wi_fi'])
+        ->and($transport->apiRequests()[0]['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/attributes?parent=locations%2F5&pageSize=200');
+});
+
+it('lists the categories of the photos a listing holds through the v4 media endpoint', function (): void {
+    $transport = new FakeTransport(fn (string $method, string $url): ?HttpResponse => str_contains($url, '/media') ? FakeTransport::json(['mediaItems' => [['locationAssociation' => ['category' => 'PROFILE']], ['locationAssociation' => ['category' => 'COVER']], []]]) : null);
+
+    expect(clientWith($transport)->mediaCategories('accounts/5', 'locations/6'))->toBe(['PROFILE', 'COVER', ''])
+        ->and($transport->apiRequests()[0]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/5/locations/6/media?pageSize=100');
+});
+
 it('adds a photo to a listing through the v4 media endpoint, by its address and category', function (): void {
     $transport = new FakeTransport;
 

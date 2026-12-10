@@ -22,6 +22,7 @@ A child location uses its parent's image of each kind unless it overrides that k
 - A photo is identified by its address. The sync records an address once it is sent, so an unchanged image is never sent again, and a changed image, being a new address, is.
 - A photo is only ever added. Nothing Google already holds is replaced or deleted.
 - The same address under two categories is sent once, under the first.
+- Google takes one logo and refuses a second with a 400 that gives no reason. Before sending a logo to an existing listing, the sync reads the categories of the listing's photos, and a `PROFILE` photo means it holds one. The logo is then not sent, its address counts as sent so the next run does not try again, and the address is listed in `photos_present`. A read that fails is not taken as an answer, so the logo is sent as before; a rate limit ends the sending as for any photo. A new listing cannot hold a logo, so its photos are not read.
 - A new listing gets every photo. An existing listing gets the photos whose address was not sent to that listing before.
 - The record belongs to the listing it was made for, so a different listing for the same content starts with none and is sent every photo.
 

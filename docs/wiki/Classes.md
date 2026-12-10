@@ -7,7 +7,7 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `Credentials` | The OAuth client ID, client secret and refresh token. The values are marked sensitive, so a stack trace does not print them. `isComplete()` says whether all three are present. |
 | `Transport` | The one way the client reaches the network: `send(method, url, headers, body)` returns an `HttpResponse`. A request that could not be made is status 0 with the reason as the body. The site binds one backed by its HTTP client. |
 | `HttpResponse` | A status and a raw body. |
-| `Client` | The Google Business Profile client. Signs in with the refresh token, reads account groups, listings, categories and attributes, and writes a listing's fields, a new listing, a listing's attributes and a photo. It never deletes, and never logs or returns a credential. |
+| `Client` | The Google Business Profile client. Signs in with the refresh token, reads account groups, listings, categories, attributes, the attributes a listing accepts and the categories of its photos, and writes a listing's fields, a new listing, a listing's attributes and a photo. It never deletes, and never logs or returns a credential. |
 | `ApiException` | A failed Google call. The message carries the HTTP status and Google's message only. |
 | `RateLimitedException` | A subclass of `ApiException` for HTTP 429 or 503. Its `daily` property is true when Google refused creates for the rest of the day. |
 | `Silos` | The silos and their modes, read from configuration with `Silos::fromConfig()`. Answers which silo serves a brand, which account group holds a kind, which silo owns a group, and the mode a silo actually runs in. |

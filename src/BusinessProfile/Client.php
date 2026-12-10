@@ -274,6 +274,51 @@ final class Client
     }
 
     /**
+     * The true or false attributes Google accepts for a listing, by name without the `attributes/` prefix.
+     *
+     * Which attributes exist depends on the listing's primary category and country,
+     * and Google rejects a whole attribute update that names one the listing does
+     * not take. A deprecated attribute is left out because Google drops an update
+     * to it without saying so.
+     *
+     * @param  string  $listing  The listing's resource name, `locations/123`.
+     * @return list<string>
+     */
+    public function availableAttributes(string $listing): array
+    {
+        $names = [];
+
+        foreach ($this->pages(self::INFO_URL.'/attributes', ['parent' => $listing, 'pageSize' => 200], 'attributeMetadata') as $metadata) {
+            if (($metadata['valueType'] ?? null) === 'BOOL' && empty($metadata['deprecated'])) {
+                $name = Values::str($metadata['parent'] ?? null);
+                $names[] = str_starts_with($name, 'attributes/') ? substr($name, 11) : $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The categories of the photos a listing already holds, through the v4 media endpoint.
+     *
+     * Google files an uploaded logo under `PROFILE`, so a listing that took a logo lists that category.
+     *
+     * @param  string  $account  The account group the listing is in, `accounts/123`.
+     * @param  string  $listing  The listing's resource name, `locations/123`.
+     * @return list<string> One category per photo, in Google's order.
+     */
+    public function mediaCategories(string $account, string $listing): array
+    {
+        $categories = [];
+
+        foreach ($this->pages(self::MEDIA_URL.'/'.$account.'/'.$listing.'/media', ['pageSize' => 100], 'mediaItems') as $item) {
+            $categories[] = Values::str(Values::arr($item['locationAssociation'] ?? null)['category'] ?? null);
+        }
+
+        return $categories;
+    }
+
+    /**
      * Set true or false attributes on a listing. The mask names exactly the attributes sent.
      *
      * @param  string  $listing  The listing's resource name, `locations/123`.
