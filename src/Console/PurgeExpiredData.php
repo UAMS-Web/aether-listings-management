@@ -22,6 +22,24 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 #[Signature('listings-management:purge')]
 final class PurgeExpiredData extends Command
 {
+    /** The tables the purge deletes from. */
+    private const string REVIEWS = 'listings_review_versions';
+
+    private const string METRICS = 'listings_daily_metrics';
+
+    /**
+     * Whether either storage table exists, whatever the switches say. A host with
+     * no database it can reach has none.
+     */
+    public static function hasStoredData(): bool
+    {
+        try {
+            return Schema::hasTable(self::REVIEWS) || Schema::hasTable(self::METRICS);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function handle(RetentionPolicy $retention): int
     {
         if ($retention->days() === null) {
@@ -34,20 +52,20 @@ final class PurgeExpiredData extends Command
         $result = self::SUCCESS;
 
         $stores = [
-            'Review versions' => [ReviewStore::class, DatabaseReviewStore::class, 'listings_review_versions'],
-            'Daily metrics' => [MetricStore::class, DatabaseMetricStore::class, 'listings_daily_metrics'],
+            'Review versions' => [ReviewStore::class, DatabaseReviewStore::class, self::REVIEWS],
+            'Daily metrics' => [MetricStore::class, DatabaseMetricStore::class, self::METRICS],
         ];
 
         foreach ($stores as $label => [$contract, $database, $table]) {
-            $bound = $this->laravel->bound($contract);
-
-            // A feature switched off again keeps its table, and its data is still limited
-            if (! $bound && ! Schema::hasTable($table)) {
-                continue;
-            }
-
             // One store failing must not leave the other's data past the limit
             try {
+                $bound = $this->laravel->bound($contract);
+
+                // A feature switched off again keeps its table, and its data is still limited
+                if (! $bound && ! Schema::hasTable($table)) {
+                    continue;
+                }
+
                 $this->info(sprintf('%s purged: %d', $label, $this->laravel->make($bound ? $contract : $database)->purge($now)));
             } catch (Throwable $exception) {
                 report($exception);

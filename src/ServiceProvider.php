@@ -65,12 +65,28 @@ class ServiceProvider extends AddonServiceProvider
         $reviews = $this->switchedOn('reviews');
         $performance = $this->switchedOn('performance');
 
-        // With both switches off the add-on registers nothing
-        if (! $reviews && ! $performance) {
+        $collecting = $reviews || $performance;
+
+        // The purge outlives the switches: data stored while one was on still expires
+        $this->app->bindIf(RetentionPolicy::class, RetentionSettings::class);
+        $this->commands([PurgeExpiredData::class]);
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($collecting): void {
+            $event = $schedule->command(PurgeExpiredData::class)->hourly()
+                // The lock a killed run leaves behind lapses before the next one
+                ->withoutOverlapping(55);
+
+            // A host that never switched a feature on has nothing to purge. Looked up
+            // only when the purge is due, so booting reaches no database
+            if (! $collecting) {
+                $event->when(PurgeExpiredData::hasStoredData(...));
+            }
+        });
+
+        // With both switches off the add-on registers nothing else
+        if (! $collecting) {
             return;
         }
 
-        $this->app->bindIf(RetentionPolicy::class, RetentionSettings::class);
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations/shared');
 
         if ($reviews) {
@@ -83,14 +99,7 @@ class ServiceProvider extends AddonServiceProvider
             $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
         }
 
-        // The retention settings, and the hourly purge that applies them
         $this->registerSettingsBlueprint(RetentionSettings::blueprint());
-        $this->commands([PurgeExpiredData::class]);
-        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-            $schedule->command(PurgeExpiredData::class)->hourly()
-                // The lock a killed run leaves behind lapses before the next one
-                ->withoutOverlapping(55);
-        });
     }
 
     /**
