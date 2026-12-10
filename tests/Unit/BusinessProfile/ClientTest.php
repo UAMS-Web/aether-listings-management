@@ -452,11 +452,10 @@ it('reads only the resource name and store code for one listing', function (): v
         ->and($request['body'])->toBeNull();
 });
 
-it('checks every filtered listing page for the exact store code', function (): void {
-    $storeCode = 'jane_"west"';
+it('checks every filtered listing page for the exact store code', function (string $storeCode, string $expectedFilter): void {
     $first = ['name' => 'locations/321', 'storeCode' => $storeCode];
     $second = ['name' => 'locations/323', 'storeCode' => $storeCode];
-    $transport = new FakeTransport(static function (string $method, string $url) use ($first, $second, $storeCode): ?HttpResponse {
+    $transport = new FakeTransport(static function (string $method, string $url) use ($first, $second, $storeCode, $expectedFilter): ?HttpResponse {
         if ($method !== 'GET') {
             return null;
         }
@@ -465,7 +464,8 @@ it('checks every filtered listing page for the exact store code', function (): v
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         expect(parse_url($url, PHP_URL_PATH))->toBe('/v1/accounts/43/locations')
             ->and($query['readMask'] ?? null)->toBe('name,storeCode')
-            ->and($query['filter'] ?? null)->toBe('storeCode='.json_encode($storeCode, JSON_THROW_ON_ERROR));
+            ->and($query['pageSize'] ?? null)->toBe('100')
+            ->and($query['filter'] ?? null)->toBe($expectedFilter);
 
         return ($query['pageToken'] ?? null) === 'next'
             ? FakeTransport::json(['locations' => [$second]])
@@ -477,7 +477,10 @@ it('checks every filtered listing page for the exact store code', function (): v
 
     expect(clientWith($transport)->listingIdentitiesForStoreCode('accounts/43', $storeCode))->toBe([$first, $second])
         ->and($transport->apiRequests())->toHaveCount(2);
-});
+})->with([
+    'quoted store code' => ['jane_"west"', 'storeCode="jane_\"west\""'],
+    'accent and slash' => ['café/west', 'storeCode="café/west"'],
+]);
 
 it('reads credential settings and rejects incomplete configuration', function (): void {
     $settings = ['client_id' => 'client-id', 'client_secret' => 'test-secret', 'refresh_token' => 'test-refresh'];
