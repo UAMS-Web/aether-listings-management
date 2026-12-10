@@ -12,7 +12,7 @@ final readonly class Review
     /**
      * @param  string  $name  The review's resource name, `accounts/1/locations/2/reviews/3`.
      * @param  string  $reviewId  The review's ID.
-     * @param  string  $location  The resource name of the listing reviewed.
+     * @param  string  $location  The listing reviewed, `locations/2`.
      * @param  Reviewer  $reviewer  Who wrote it.
      * @param  ?int  $rating  The stars, 1 to 5, or null when Google names none.
      * @param  string  $comment  The text; empty for a rating alone.

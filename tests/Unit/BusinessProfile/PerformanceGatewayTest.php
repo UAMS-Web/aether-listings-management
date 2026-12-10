@@ -22,7 +22,7 @@ function performanceOn(FakeTransport $transport): PerformanceGateway
 }
 
 /**
- * A time series of two days, the second without a value.
+ * A time series of two days, the second with its zero left out.
  *
  * @return array<string, mixed>
  */
@@ -34,12 +34,12 @@ function seriesResource(): array
     ]];
 }
 
-it('reads one metric by day, leaving a day without a value null', function (): void {
+it('reads one metric by day, a day without a value being zero', function (): void {
     $transport = Gateways::answering(FakeTransport::json(['timeSeries' => seriesResource()]));
 
     $values = performanceOn($transport)->daily('locations/2', 'WEBSITE_CLICKS', new DateTimeImmutable('2025-11-30'), new DateTimeImmutable('2026-01-10'));
 
-    expect($values)->toBe(['2026-01-09' => 12, '2026-01-10' => null])
+    expect($values)->toBe(['2026-01-09' => 12, '2026-01-10' => 0])
         ->and($transport->apiRequests()[0]['url'])->toBe('https://businessprofileperformance.googleapis.com/v1/locations/2:getDailyMetricsTimeSeries?dailyMetric=WEBSITE_CLICKS'
             .'&dailyRange.startDate.year=2025&dailyRange.startDate.month=11&dailyRange.startDate.day=30'
             .'&dailyRange.endDate.year=2026&dailyRange.endDate.month=1&dailyRange.endDate.day=10');
@@ -53,7 +53,7 @@ it('reads several metrics in one call, repeating the metric parameter', function
 
     $values = performanceOn($transport)->multiDaily('locations/2', ['CALL_CLICKS', 'WEBSITE_CLICKS'], new DateTimeImmutable('2026-01-09'), new DateTimeImmutable('2026-01-10'));
 
-    expect($values)->toBe(['CALL_CLICKS' => ['2026-01-09' => 12, '2026-01-10' => null], 'WEBSITE_CLICKS' => []])
+    expect($values)->toBe(['CALL_CLICKS' => ['2026-01-09' => 12, '2026-01-10' => 0], 'WEBSITE_CLICKS' => []])
         ->and($transport->apiRequests()[0]['url'])->toBe('https://businessprofileperformance.googleapis.com/v1/locations/2:fetchMultiDailyMetricsTimeSeries?'
             .'dailyRange.startDate.year=2026&dailyRange.startDate.month=1&dailyRange.startDate.day=9'
             .'&dailyRange.endDate.year=2026&dailyRange.endDate.month=1&dailyRange.endDate.day=10'
@@ -96,4 +96,17 @@ it('names a refusal, and retries a refused read on each call', function (Closure
     'daily' => [fn (PerformanceGateway $gateway, DateTimeImmutable $day): array => $gateway->daily('locations/2', 'CALL_CLICKS', $day, $day)],
     'multiDaily' => [fn (PerformanceGateway $gateway, DateTimeImmutable $day): array => $gateway->multiDaily('locations/2', ['CALL_CLICKS'], $day, $day)],
     'searchKeywords' => [fn (PerformanceGateway $gateway, DateTimeImmutable $day): SearchKeywordPage => $gateway->searchKeywords('locations/2', $day, $day)],
+]);
+
+it('fails the call on a point it cannot read', function (array $point): void {
+    $transport = Gateways::answering(FakeTransport::json(['timeSeries' => ['datedValues' => [$point]]]));
+    $day = new DateTimeImmutable('2026-01-01');
+
+    expect(fn (): array => performanceOn($transport)->daily('locations/2', 'CALL_CLICKS', $day, $day))->toThrow(ApiException::class, 'a daily metric point has no full date or no readable value');
+})->with([
+    'no date' => [['value' => '4']],
+    'no year' => [['date' => ['month' => 1, 'day' => 1], 'value' => '4']],
+    'no month' => [['date' => ['year' => 2026, 'day' => 1], 'value' => '4']],
+    'no day' => [['date' => ['year' => 2026, 'month' => 1], 'value' => '4']],
+    'a value that is no number' => [['date' => ['year' => 2026, 'month' => 1, 'day' => 1], 'value' => 'many']],
 ]);

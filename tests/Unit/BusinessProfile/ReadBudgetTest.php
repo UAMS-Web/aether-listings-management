@@ -44,6 +44,23 @@ it('waits for the oldest read to age out of a full minute, and not before it is 
     // The second read, sent at 1010, is now the oldest
     $read();
     expect($waits)->toBe([45, 10]);
+
+    // And the one sent after that last wait was stamped when it went, at 1070
+    $read();
+    expect($waits)->toBe([45, 10, 50]);
+});
+
+it('counts each retry against the minute', function (): void {
+    $now = 1000;
+    $waits = [];
+    $tries = 0;
+
+    pacedBudget(1, $now, $waits)->read(function () use (&$tries): array {
+        return ++$tries === 1 ? throw new RateLimitedException('slow down') : [];
+    });
+
+    // The pause after the refusal, then the rest of the minute the first try holds
+    expect($waits)->toBe([5, 55]);
 });
 
 it('forgets a read exactly a minute old', function (): void {

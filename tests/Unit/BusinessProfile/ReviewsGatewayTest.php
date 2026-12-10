@@ -3,8 +3,6 @@
 declare(strict_types=1);
 
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\InMemoryCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Review;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Reviewer;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewPage;
@@ -53,7 +51,7 @@ it('reads a page of reviews with every field, and the listing totals', function 
     expect($page->reviews)->toEqual([new Review(
         'accounts/1/locations/2/reviews/r1',
         'r1',
-        'accounts/1/locations/2',
+        'locations/2',
         new Reviewer('A Patient', 'https://example.com/a.png', false),
         4,
         'Kind staff',
@@ -85,7 +83,7 @@ it('reads an empty listing, an anonymous author and a bare rating without invent
 });
 
 it('names each star rating', function (string $name, int $stars): void {
-    $review = reviewsOn(Gateways::answering(FakeTransport::json(['starRating' => $name])))->get('accounts/1/locations/2/reviews/r1');
+    $review = reviewsOn(Gateways::answering(FakeTransport::json(['name' => 'accounts/1/locations/2/reviews/r1', 'starRating' => $name])))->get('accounts/1/locations/2/reviews/r1');
 
     expect($review->rating)->toBe($stars);
 })->with([['ONE', 1], ['TWO', 2], ['THREE', 3], ['FOUR', 4], ['FIVE', 5]]);
@@ -101,7 +99,7 @@ it('reads the reviews of several listings in one call, naming each listing', fun
 
     $page = reviewsOn($transport)->batch('accounts/1', ['locations/2', 'locations/9'], 'next', 20, 'rating desc');
 
-    expect($page->reviews[0]->location)->toBe('accounts/1/locations/9')
+    expect($page->reviews[0]->location)->toBe('locations/9')
         ->and($page->reviews[0]->comment)->toBe('Kind staff')
         ->and($page->nextPageToken)->toBe('more')
         ->and($transport->apiRequests()[0]['method'])->toBe('POST')
@@ -114,7 +112,8 @@ it('sends a first batch without a token, and takes up to 50 listings', function 
 
     reviewsOn($transport)->batch('accounts/1', array_fill(0, 50, 'locations/2'));
 
-    expect(json_decode((string) $transport->apiRequests()[0]['body'], true))->not->toHaveKey('pageToken');
+    expect((string) $transport->apiRequests()[0]['body'])->not->toContain('pageToken')
+        ->toContain('"pageSize":50,"orderBy":"updateTime desc"');
 });
 
 it('refuses a batch of no listings or more than 50 without a call', function (int $count): void {
@@ -146,17 +145,14 @@ it('names a refusal, and does not retry it', function (): void {
         ->and($gateways->waits)->toBe([]);
 });
 
-it('backs off a refused read and never touches the create quota', function (): void {
+it('backs off a refused read', function (): void {
     $gateways = new Gateways;
-    $store = new InMemoryCreateQuotaStore;
-    $quota = new CreateQuota($store, 1);
     $transport = Gateways::answering(FakeTransport::json([], 429), FakeTransport::json(['reviews' => [reviewResource()]]));
 
     $page = reviewsOn($transport, $gateways)->page('accounts/1', 'locations/2');
 
     expect($page->reviews)->toHaveCount(1)
-        ->and($gateways->waits)->toBe([5])
-        ->and([$quota->resumeAt(), $quota->isPaused(), $store->created(CreateQuota::day(time()))])->toBe([null, false, 0]);
+        ->and($gateways->waits)->toBe([5]);
 });
 
 it('retries each other read, and neither write', function (Closure $call, int $sent): void {
@@ -170,3 +166,22 @@ it('retries each other read, and neither write', function (Closure $call, int $s
     'updateReply' => [fn (ReviewsGateway $gateway): ReviewReply => $gateway->updateReply('accounts/1/locations/2/reviews/r1', 'x'), 1],
     'deleteReply' => [fn (ReviewsGateway $gateway) => $gateway->deleteReply('accounts/1/locations/2/reviews/r1'), 1],
 ]);
+
+// The reads can only spend or pause the create quota by using it, so none of their code may name it
+it('keeps the read path away from the create quota', function (string $class): void {
+    $file = __DIR__.'/../../../src/BusinessProfile/'.$class.'.php';
+
+    expect(php_strip_whitespace($file))->not->toContain('CreateQuota');
+})->with(['V4ReviewsGateway', 'NotificationsGateway', 'PerformanceGateway', 'ReadBudget', 'Client']);
+
+it('refuses a review that comes without its name', function (): void {
+    $transport = Gateways::answering(FakeTransport::json(['locationReviews' => [['name' => 'accounts/1/locations/9']]]));
+
+    expect(fn (): ReviewPage => reviewsOn($transport)->batch('accounts/1', ['locations/9']))->toThrow(ApiException::class, 'a review came without its name');
+});
+
+it('names the listing of a batch entry from its review when the entry has none', function (): void {
+    $transport = Gateways::answering(FakeTransport::json(['locationReviews' => [['review' => reviewResource()]]]));
+
+    expect(reviewsOn($transport)->batch('accounts/1', ['locations/2'])->reviews[0]->location)->toBe('locations/2');
+});

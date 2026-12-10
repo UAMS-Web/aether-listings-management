@@ -13,8 +13,8 @@ use DateTimeInterface;
  * A listing's daily metrics and monthly search terms, through the Business
  * Profile Performance API. It stores nothing.
  *
- * Metric names are Google's `DailyMetric` values, such as `WEBSITE_CLICKS`. A day
- * Google sends without a value is null, never zero.
+ * Metric names are Google's `DailyMetric` values, such as `WEBSITE_CLICKS`. Google
+ * leaves a day's value out when it is zero, so a day without one reads as zero.
  */
 final readonly class PerformanceGateway
 {
@@ -34,7 +34,7 @@ final readonly class PerformanceGateway
      * One metric of a listing for each day of a range, both ends included.
      *
      * @param  string  $listing  The listing, `locations/456`.
-     * @return array<string, ?int> `YYYY-MM-DD` => value.
+     * @return array<string, int> `YYYY-MM-DD` => value.
      */
     public function daily(string $listing, string $metric, DateTimeInterface $from, DateTimeInterface $to): array
     {
@@ -49,7 +49,7 @@ final readonly class PerformanceGateway
      *
      * @param  string  $listing  The listing, `locations/456`.
      * @param  list<string>  $metrics  The metrics to read.
-     * @return array<string, array<string, ?int>> Metric => `YYYY-MM-DD` => value, for the metrics Google returns.
+     * @return array<string, array<string, int>> Metric => `YYYY-MM-DD` => value, for the metrics Google returns.
      */
     public function multiDaily(string $listing, array $metrics, DateTimeInterface $from, DateTimeInterface $to): array
     {
@@ -121,7 +121,9 @@ final readonly class PerformanceGateway
      * A time series as values by day.
      *
      * @param  array<array-key, mixed>  $series  The `TimeSeries` object.
-     * @return array<string, ?int>
+     * @return array<string, int>
+     *
+     * @throws ApiException When a point has no full date, or a value that is not a number.
      */
     private function series(array $series): array
     {
@@ -129,8 +131,17 @@ final readonly class PerformanceGateway
 
         foreach (Values::arrays($series['datedValues'] ?? null) as $point) {
             $date = Values::arr($point['date'] ?? null);
-            $day = sprintf('%04d-%02d-%02d', $this->number($date['year'] ?? null), $this->number($date['month'] ?? null), $this->number($date['day'] ?? null));
-            $values[$day] = $this->number($point['value'] ?? null);
+            $year = $this->number($date['year'] ?? null);
+            $month = $this->number($date['month'] ?? null);
+            $day = $this->number($date['day'] ?? null);
+            $value = array_key_exists('value', $point) ? $this->number($point['value']) : 0;
+
+            // A point that cannot be read fails the call rather than being stored as a day or a count it is not
+            if ($year === null || $month === null || $day === null || $value === null) {
+                throw new ApiException('Google API GET failed: a daily metric point has no full date or no readable value');
+            }
+
+            $values[sprintf('%04d-%02d-%02d', $year, $month, $day)] = $value;
         }
 
         return $values;

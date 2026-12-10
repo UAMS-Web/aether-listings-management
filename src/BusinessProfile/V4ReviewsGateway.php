@@ -48,8 +48,15 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
             throw new InvalidArgumentException('A batch takes 1 to '.self::MAX_BATCH.' listings, not '.count($listings).'.');
         }
 
+        // Built one at a time, so a filtered list is still sent as a JSON array
+        $names = [];
+
+        foreach ($listings as $listing) {
+            $names[] = $account.'/'.$listing;
+        }
+
         $body = [
-            'locationNames' => array_map(static fn (string $listing): string => $account.'/'.$listing, $listings),
+            'locationNames' => $names,
             'pageSize' => $this->size($pageSize),
             'orderBy' => $orderBy,
         ] + ($pageToken !== '' ? ['pageToken' => $pageToken] : []);
@@ -91,17 +98,24 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
      *
      * @param  array<array-key, mixed>  $data  The `Review` resource.
      * @param  string  $location  The listing's name; read from the review's own name when empty.
+     *
+     * @throws ApiException When the resource has no name, so a blank review is never returned.
      */
     private function review(array $data, string $location = ''): Review
     {
         $name = Values::str($data['name'] ?? null);
+
+        if ($name === '') {
+            throw new ApiException('Google API read failed: a review came without its name');
+        }
+
         $reviewer = Values::arr($data['reviewer'] ?? null);
         $reply = Values::arr($data['reviewReply'] ?? null);
 
         return new Review(
             $name,
             Values::str($data['reviewId'] ?? null),
-            $location !== '' ? $location : explode('/reviews/', $name)[0],
+            $this->listing($location !== '' ? $location : explode('/reviews/', $name)[0]),
             new Reviewer(
                 $this->text($reviewer['displayName'] ?? null),
                 $this->text($reviewer['profilePhotoUrl'] ?? null),
@@ -113,6 +127,16 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
             $this->text($data['updateTime'] ?? null),
             $reply === [] ? null : $this->reply($reply),
         );
+    }
+
+    /**
+     * A listing's name without its account, `locations/456`, as the other calls take it.
+     */
+    private function listing(string $name): string
+    {
+        $at = strpos($name, 'locations/');
+
+        return $at === false ? $name : substr($name, $at);
     }
 
     /**

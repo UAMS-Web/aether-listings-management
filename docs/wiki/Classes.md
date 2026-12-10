@@ -28,7 +28,7 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `Values` | Narrowing for values read from decoded JSON and entry data. Internal. |
 | `ReviewsGateway`, `V4ReviewsGateway` | Read a listing's reviews a page at a time, the reviews of up to 50 listings in one call or one review, and post or delete a reply. Returns `Review`, `Reviewer`, `ReviewReply` and `ReviewPage`. |
 | `NotificationsGateway` | Read and set an account's `NotificationSetting`: the Pub/Sub topic and the notification types. |
-| `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). A day Google sends without a value is null. |
+| `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
 | `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
 
 ## Storage
