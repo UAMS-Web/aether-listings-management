@@ -195,3 +195,10 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Counting from the last fetch, which keeps a refreshed copy indefinitely. Counting from the data's own date, which never stores a review older than the window. Capping the day count at 30.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#182`.
+## 2026-12-10: The lowest-version compatibility resolve does not block on security advisories (UAMS-Web/aether-listings-management#193)
+
+**Decision.** The `composer update statamic/cms --prefer-lowest` step of the compatibility job runs with `--no-security-blocking`. Every other install and advisory check is unchanged, and nothing the add-on ships changes. The same applies to `UAMS-Web/statamic-addon-template` and the add-ons that carry the step.
+
+**Why.** The job tests the oldest versions the add-on allows, in a throwaway runner, and old versions keep collecting advisories. Two `laravel/framework` advisory ranges also match every release, so the step could not resolve at all.
+
+**Rejected.** Ignoring those two advisory IDs, which breaks again on the next such advisory and leaves entries to remove. Waiting for the ranges to be corrected, which blocks every pull request with no known date.
