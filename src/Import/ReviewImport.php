@@ -6,17 +6,13 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Import;
 
 use DateTimeImmutable;
 use Exception;
-use Illuminate\Support\Facades\Log;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReadBudget;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Review;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
-use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportSeenRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -39,20 +35,14 @@ final readonly class ReviewImport
     private const string UNUSABLE = 'unusable';
 
     /**
-     * @param  Client  $client  Lists each account group's listings.
+     * @param  SyncedListings  $listings  Which listings the site syncs.
      * @param  ReviewsGateway  $reviews  Reads the reviews.
-     * @param  ReviewListingLookup  $lookup  Says which listings the site syncs, and their entries.
      * @param  ReviewStore  $store  Where the reviews are kept.
-     * @param  Silos  $silos  Names the account groups.
-     * @param  ReadBudget  $budget  The pace of the listing reads; the gateway keeps its own.
      */
     public function __construct(
-        private Client $client,
+        private SyncedListings $listings,
         private ReviewsGateway $reviews,
-        private ReviewListingLookup $lookup,
         private ReviewStore $store,
-        private Silos $silos,
-        private ReadBudget $budget = new ReadBudget,
     ) {}
 
     /**
@@ -76,41 +66,9 @@ final readonly class ReviewImport
      */
     public function plan(): Plan
     {
-        $rows = [];
-        $unmatched = 0;
-        $refused = [];
-
-        foreach ($this->accounts() as $account) {
-            try {
-                $listings = $this->budget->read(fn (): array => $this->client->listings($account));
-            } catch (RateLimitedException|UnavailableException $passing) {
-                throw $passing;
-            } catch (ApiException $apiException) {
-                $refused[$account] = $apiException->getMessage();
-                Log::warning('The review import could not read the listings of '.$account.': '.$apiException->getMessage());
-
-                continue;
-            }
-
-            foreach ($listings as $listing) {
-                $name = Values::str(Values::arr($listing)['name'] ?? null);
-                $entries = $name === '' ? null : $this->lookup->entriesFor($account.'/'.$name);
-
-                if ($entries === null) {
-                    $unmatched++;
-
-                    continue;
-                }
-
-                $rows[$name] = [
-                    'account' => $account,
-                    'listing' => $name,
-                    'location_entry_id' => $entries['locationEntryId'],
-                    'provider_entry_id' => $entries['providerEntryId'],
-                    'status' => ListingResult::PENDING,
-                ];
-            }
-        }
+        $synced = $this->listings->all();
+        $refused = $synced['refused'];
+        $rows = array_map(static fn (array $listing): array => $listing + ['status' => ListingResult::PENDING], $synced['listings']);
 
         // The old import goes and the new one arrives together, unless nothing could be listed at all
         if ($rows !== [] || $refused === []) {
@@ -124,7 +82,7 @@ final readonly class ReviewImport
             });
         }
 
-        return new Plan(count($rows), $unmatched, $refused);
+        return new Plan(count($rows), $synced['unmatched'], $refused);
     }
 
     /**
@@ -300,28 +258,6 @@ final readonly class ReviewImport
         $unusable = $count(self::UNUSABLE);
 
         return ['seen' => $retained + $skipped + $unusable, 'retained' => $retained, 'skipped' => $skipped, 'unusable' => $unusable];
-    }
-
-    /**
-     * The account groups of every silo, each once.
-     *
-     * @return list<string>
-     */
-    private function accounts(): array
-    {
-        $accounts = [];
-
-        foreach ($this->silos->silos as $silo) {
-            foreach ($silo['accounts'] as $account) {
-                if ($account !== '') {
-                    $accounts[$account] = $account;
-                }
-            }
-        }
-
-        // The caller only walks the values, whatever their keys
-        // @pest-mutate-ignore: UnwrapArrayValues
-        return array_values($accounts);
     }
 
     /**

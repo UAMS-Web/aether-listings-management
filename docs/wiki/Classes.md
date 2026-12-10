@@ -78,11 +78,24 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 
 `Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `Client`, `ReviewsGateway` and `ReviewImport`, each only where the site has not.
 
+## Performance metrics
+
+See [Performance metrics](Configuration.md#performance-metrics).
+
+| Class | What it is for |
+| --- | --- |
+| `Performance\MetricSync` | `plan()` marks every synced listing to be read, `read()` reads and stores a number of them, and `results()` says where each stands. |
+| `Performance\MetricPlan` | What a plan found. |
+| `Performance\SyncMetrics` | The queued job that carries the run on. |
+| `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
+
+`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `Client`, `SyncedListings`, `PerformanceGateway` and `MetricSync`, each only where the site has not.
+
 ## What the site supplies
 
 - The entries, read into `EntryData`, and the decision of when a run happens (on a save, or by a queue or command of the site's).
 - A `Transport`.
-- For the review import, a `ReviewListingLookup` and a queue worker.
+- For the review import and the metrics run, a `ReviewListingLookup` and a queue worker.
 - A `CreateQuotaStore` that outlives a request, such as the cache.
 - The record of photo addresses already sent, kept from each outcome's `photos_sent`.
 - The activity log, fed by the logger closure passed to `Sync`.

@@ -613,7 +613,7 @@ test('account groups that cannot be reached or are all refused keep the last imp
     expect(runImport(['--fresh' => true], exit: 1))->toContain('Listings to import: 0.')
         ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
 
-    $log->shouldHaveReceived('warning')->with('The review import could not read the listings of accounts/1: Google API GET failed (403): No access')->once();
+    $log->shouldHaveReceived('warning')->with('The listings of accounts/1 could not be read: Google API GET failed (403): No access')->once();
 });
 
 test('a queue that runs the job at once reports a read it cannot make', function (): void {
