@@ -123,3 +123,19 @@ it('treats only the configured production host as production, and no host when n
     'none configured and no host' => ['', '', false],
     'only spaces configured' => ['', '  ', false],
 ]);
+
+it('finds all the silos claiming a shared group in either order', function (bool $reverse): void {
+    $configuration = [
+        'main' => ['brand' => null, 'accounts' => ['provider' => 'accounts/55', 'location' => 'accounts/55']],
+        'partner' => ['brand' => 'partner', 'accounts' => ['provider' => 'accounts/66', 'location' => 'accounts/55']],
+        'incomplete' => ['accounts' => []],
+    ];
+    $silos = Silos::fromConfig($reverse ? array_reverse($configuration, true) : $configuration, [], true);
+    $order = $reverse ? ['partner', 'main'] : ['main', 'partner'];
+
+    expect($silos->owners('accounts/55'))->toBe($order)
+        ->and($silos->owner('accounts/55'))->toBe($order[0])
+        ->and($silos->owners('accounts/66'))->toBe(['partner'])
+        ->and($silos->owners(''))->toBe([])
+        ->and($silos->owners('accounts/99'))->toBe([]);
+})->with([false, true]);
