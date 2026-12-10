@@ -9,8 +9,8 @@ use DateTimeImmutable;
 /**
  * Which of a listing's fields and attributes differ from what the content says.
  *
- * Values are compared after normalization (phone digits only, coordinates to
- * five places, categories by resource name in any order, hours as periods in
+ * Values are compared after normalization (phone digits only, white space in a
+ * title or description collapsed, categories by resource name in any order, hours as periods in
  * any order, special hours from today on), so a formatting difference is not a
  * change. Only the fields the sync owns are ever compared or written; photos,
  * posts and questions belong to people.
@@ -21,9 +21,19 @@ final class ListingDiff
     public const array OWNED_FIELDS = ['title', 'storefrontAddress', 'latlng', 'phoneNumbers', 'websiteUri', 'categories', 'profile', 'regularHours', 'specialHours'];
 
     /**
+     * Owned fields a create sends and an update never does.
+     *
+     * Google refuses a `latlng` update on a listing whose pin it manages
+     * (`LAT_LNG_UPDATES_NOT_PERMITTED`), and one refused field fails the whole
+     * patch, so an existing listing's pin is left to Google.
+     */
+    public const array CREATE_ONLY_FIELDS = ['latlng'];
+
+    /**
      * The desired fields that differ from the live listing.
      *
-     * A field the content does not state is never compared, so the sync cannot
+     * A field in self::CREATE_ONLY_FIELDS is never reported: an update does not
+     * send it. A field the content does not state is never compared, so the sync cannot
      * clear it. Special hours the content states as none are compared, and clear
      * the listing's: an empty set is a statement.
      *
@@ -36,7 +46,7 @@ final class ListingDiff
     {
         $changed = [];
 
-        foreach (self::OWNED_FIELDS as $field) {
+        foreach (array_diff(self::OWNED_FIELDS, self::CREATE_ONLY_FIELDS) as $field) {
             // Skip a field the content does not state
             if (! array_key_exists($field, $desired)) {
                 continue;
@@ -99,12 +109,8 @@ final class ListingDiff
         $parts = Values::arr($value);
 
         return match ($field) {
+            'title' => is_string($value) ? self::collapseWhitespace($value) : $value,
             'phoneNumbers' => ['primaryPhone' => self::normalizePhone(Values::str($parts['primaryPhone'] ?? null))],
-            // Five decimal places is about a meter
-            'latlng' => [
-                round((float) Values::str($parts['latitude'] ?? null), 5),
-                round((float) Values::str($parts['longitude'] ?? null), 5),
-            ],
             // The parts the content states, trimmed; the region and language codes are Google's defaults
             'storefrontAddress' => [
                 'postalCode' => trim(Values::str($parts['postalCode'] ?? null)),
@@ -113,10 +119,31 @@ final class ListingDiff
                 'addressLines' => array_map(static fn (mixed $line): string => trim(Values::str($line)), Values::arr($parts['addressLines'] ?? null)),
             ],
             'categories' => self::normalizeCategories($parts),
-            'profile' => ['description' => trim(Values::str($parts['description'] ?? null))],
+            'profile' => ['description' => self::collapseWhitespace(Values::str($parts['description'] ?? null))],
             'regularHours' => self::normalizeHours($parts),
             default => is_string($value) ? trim($value) : $value,
         };
+    }
+
+    /**
+     * Text with every run of white space reduced to one plain space, and its ends trimmed.
+     *
+     * Google stores a title or description with its white space collapsed, so a
+     * non-breaking space, a double space or a tab in the content never equals
+     * what the listing returns. White space is the ASCII set plus the Unicode
+     * separators (`\p{Z}`), in any mix. A zero-width space is not white space to
+     * the expression and is left alone.
+     *
+     * @param  string  $text  A title or description.
+     */
+    private static function collapseWhitespace(string $text): string
+    {
+        $collapsed = preg_replace('/[\s\p{Z}]+/u', ' ', $text);
+
+        // Text that is not valid UTF-8 cannot be matched as Unicode; collapse the ASCII white space only
+        $collapsed ??= preg_replace('/\s+/', ' ', $text) ?? $text;
+
+        return trim($collapsed);
     }
 
     /**

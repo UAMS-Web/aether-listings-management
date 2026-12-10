@@ -458,6 +458,13 @@ it('replaces carriage returns, counts no leading space toward the width, and dec
         ->and(FieldMapper::cleanDescription('O&apos;Neil &quot;Clinic&quot; &#32;'))->toBe('O\'Neil "Clinic"');
 });
 
+it('reads a non-breaking space around a description or a title as nothing', function (): void {
+    expect(FieldMapper::cleanDescription("\u{00A0}\u{00A0}"))->toBe('')
+        ->and(FieldMapper::cleanDescription('&nbsp; About the clinic.&nbsp;'))->toBe('About the clinic.')
+        ->and(FieldMapper::trimText("\u{00A0} text \u{00A0}\n"))->toBe('text')
+        ->and(FieldMapper::trimText("\xB1 bad utf-8 "))->toBe("\xB1 bad utf-8");
+});
+
 it("leads a provider title with its location's silo brand, and prefixes a location only where its silo does", function (): void {
     // The same provider and location in the default silo and in the partner silo
     $main = locationEntry();

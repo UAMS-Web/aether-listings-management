@@ -13,7 +13,7 @@ A location gives one listing.
 | Address | The street, building, floor and suite, in that order, as address lines, with city, state, postal code, region `US` and language `en`. It is sent only when there is at least one line, a city, a state and a postal code. A child inherits its parent's address through the resolved handles unless it overrides it. |
 | Coordinates | Both `lat` and `lng`, or neither. |
 | Phone | The location's own phone, never its parent's. |
-| Description | The first description handle with text, read from the parent for a child. |
+| Description | The first description handle with text, read from the parent for a child. A value of only non-breaking spaces counts as no text. |
 | Categories | See [Categories](#categories). |
 | Website | See [Website](#website). |
 | Attributes | See [Attributes](#attributes). |
