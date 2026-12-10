@@ -55,3 +55,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Requiring `aether-people`: it would install the whole people layer for a sync that only reads entries, tie each release of this add-on to one of that add-on, and fail on a site whose people collection has not moved yet. A destination interface now: an abstraction with one implementation fixes its shape before a second destination shows what the shape must be; it can be extracted when a ticket adds one.
 
 **Companion.** `UAMS-Web/uams-statamic#419`, `UAMS-Web/uams-statamic#418`.
+
+## 2026-12-09: Review access is scoped through a public entry-scope interface that fails closed (UAMS-Web/aether-listings-management#144)
+
+**Decision.** The add-on defines a small public interface for "which entries may this user act on" (the entry ids a user may act on, or unscoped, and a single-entry check), documented and versioned, and the host binds it. With no implementation bound, a user who is not a super user sees no reviews; a configuration key turns scoping off explicitly for a site with no organization model. Statamic permissions still gate every action, and the scope narrows which reviews they apply to.
+
+**Why.** The review features need the answer that `aether-people`'s editing scope already computes, and the 2026-11-12 decision keeps this add-on from calling `aether-people` classes. The interface follows the add-on's own seams (`Transport`, `CreateQuotaStore`): the host supplies the answer and tests use an in-memory one. Review text can describe care, so a missing binding hides reviews rather than showing them, and the opt-out makes exposure a deliberate choice.
+
+**Rejected.** Reading the user group's `organizations` field in this add-on: it copies the organization-tree walk and the exemptions that `aether-people` owns, and drifts from them. Keeping the interface internal: the host has to implement it, so the contract must be documented. Failing open: any misconfiguration would show every permission holder every review. Failing closed with no opt-out: a site without an organization model could not use the review screens.
+
+**Companion.** `UAMS-Web/aether-listings-management#144`, `UAMS-Web/aether-listings-management#158`, `UAMS-Web/aether-clinical#125`.
