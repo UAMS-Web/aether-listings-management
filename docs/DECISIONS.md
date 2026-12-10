@@ -125,3 +125,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** `send` alone as the direct-reply permission, one combined performance permission, managing templates under an existing permission, a manual-only or derived-only needs-reply flag, and default grants on install.
 
 **Companion.** `UAMS-Web/aether-listings-management#158`.
+
+## 2026-12-09: A review is visible when either of its entries is in the user's scope (UAMS-Web/aether-listings-management#166)
+
+**Decision.** A provider listing's review is visible when either its `people` entry or its `clinical_locations` entry is in the user's scope. A user in several groups sees the union of their groups' organizations. A review whose entries are in no organization is visible only to unscoped users (super users and holders of `configure collections`), and the daily sweep reports the count of those reviews. Visibility follows an entry's current organization, and an unpublished entry keeps its last organization.
+
+**Why.** Both sides answer to a review: a clinic for its location and a provider's group for the person. The review is already public, and requiring both entries would leave most provider reviews with nobody able to answer.
+
+**Rejected.** Both entries in scope, per-group visibility, a fallback group for reviews with no organization, and the organization at the time of the review (a moved clinic's reviews would stay with an owner who no longer manages it).
+
+**Companion.** `UAMS-Web/aether-listings-management#158`.
