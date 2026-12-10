@@ -65,8 +65,6 @@ it('reports each differing field on its own, with its desired value', function (
     'postal code' => ['storefrontAddress', ['postalCode' => '72204', 'administrativeArea' => 'AR', 'locality' => 'Little Rock', 'addressLines' => ['4301 W Markham St', 'Suite 100']]],
     'city' => ['storefrontAddress', ['postalCode' => '72205', 'administrativeArea' => 'AR', 'locality' => 'Conway', 'addressLines' => ['4301 W Markham St', 'Suite 100']]],
     'state' => ['storefrontAddress', ['postalCode' => '72205', 'administrativeArea' => 'TX', 'locality' => 'Little Rock', 'addressLines' => ['4301 W Markham St', 'Suite 100']]],
-    'latitude' => ['latlng', ['latitude' => 34.76, 'longitude' => -92.3200049]],
-    'longitude' => ['latlng', ['latitude' => 34.7500012, 'longitude' => -92.33]],
     'phone' => ['phoneNumbers', ['primaryPhone' => '(501) 686-8001']],
     'website' => ['websiteUri', 'https://example.test/old/'],
     'primary category' => ['categories', ['primaryCategory' => ['name' => 'categories/gcid:z'], 'additionalCategories' => [['name' => 'categories/gcid:b'], ['name' => 'categories/gcid:c']]]],
@@ -158,12 +156,35 @@ it('counts a phone the listing lacks as a change even when the content gives an 
     expect(ListingDiff::changedFields(['phoneNumbers' => ['primaryPhone' => '']], []))->toBe(['phoneNumbers' => ['primaryPhone' => '']]);
 });
 
-it('compares coordinates to five places, and city and state without surrounding space', function (): void {
+it('compares city and state without surrounding space', function (): void {
     $live = array_replace(diffFields(), ['storefrontAddress' => ['postalCode' => '72205', 'administrativeArea' => ' AR ', 'locality' => ' Little Rock ', 'addressLines' => ['4301 W Markham St', 'Suite 100']]]);
 
-    expect(ListingDiff::changedFields(diffFields(), $live))->toBe([])
-        ->and(array_keys(ListingDiff::changedFields(['latlng' => ['latitude' => 34.75001, 'longitude' => -92.32]], ['latlng' => ['latitude' => 34.75002, 'longitude' => -92.32]])))->toBe(['latlng'])
-        ->and(array_keys(ListingDiff::changedFields(['latlng' => ['latitude' => 34.75, 'longitude' => -92.32001]], ['latlng' => ['latitude' => 34.75, 'longitude' => -92.32002]])))->toBe(['latlng']);
+    expect(ListingDiff::changedFields(diffFields(), $live))->toBe([]);
+});
+
+it('never reports a pin, which only a create sends', function (): void {
+    // A pin that differs by a meter or by a city
+    $moved = array_replace(diffFields(), ['latlng' => ['latitude' => 35.5, 'longitude' => -92.33]]);
+
+    expect(ListingDiff::changedFields(diffFields(), $moved))->toBe([])
+        ->and(ListingDiff::changedFields(diffFields(), array_diff_key(diffFields(), ['latlng' => 1])))->toBe([])
+        ->and(ListingDiff::CREATE_ONLY_FIELDS)->toBe(['latlng']);
+});
+
+it('compares a title and a description ignoring runs of white space of any kind', function (string $desired, string $live): void {
+    expect(ListingDiff::changedFields(['title' => $desired, 'profile' => ['description' => $desired]], ['title' => $live, 'profile' => ['description' => $live]]))->toBe([]);
+})->with([
+    'a non-breaking space' => ["Clinic\u{00A0}North", 'Clinic North'],
+    'a double space' => ['Clinic  North', 'Clinic North'],
+    'a tab and a newline' => ["Clinic\t\nNorth", 'Clinic North'],
+    'a thin space around the text' => ["\u{2009}Clinic North\u{2009}", 'Clinic North'],
+    'a mix of kinds' => ["Clinic \u{00A0} \u{3000}North", 'Clinic North'],
+]);
+
+it('still reports a title or description that differs beyond white space', function (): void {
+    // A zero-width space is not white space, and other text is a change
+    expect(array_keys(ListingDiff::changedFields(['title' => "Clinic\u{200B}North", 'profile' => ['description' => 'About us']], ['title' => 'Clinic North', 'profile' => ['description' => 'About  them']])))->toBe(['title', 'profile'])
+        ->and(ListingDiff::changedFields(['title' => "Clinic\xB1 North"], ['title' => "Clinic\xB1  North"]))->toBe([]);
 });
 
 it('compares additional categories by name alone, and counts a different name as a change', function (): void {

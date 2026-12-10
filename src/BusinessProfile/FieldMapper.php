@@ -509,7 +509,21 @@ final readonly class FieldMapper
      */
     private static function decode(string $title): string
     {
-        return trim(html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return self::trimText(html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
+
+    /**
+     * Text with the white space around it removed, non-breaking spaces included.
+     *
+     * A cell filled with a non-breaking space or two reads as text to `trim()`,
+     * and Google rejects a description that is too short once it is sent, so a
+     * cell like that has to read as empty.
+     *
+     * @param  string  $text  Text that may be wrapped in white space.
+     */
+    public static function trimText(string $text): string
+    {
+        return preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $text) ?? trim($text);
     }
 
     /**
@@ -544,9 +558,9 @@ final readonly class FieldMapper
      */
     public static function cleanDescription(string $text): string
     {
-        $text = trim(str_replace(["\r", "\n"], ' ', strip_tags($text)));
+        $text = self::trimText(str_replace(["\r", "\n"], ' ', strip_tags($text)));
 
-        return trim(html_entity_decode(mb_strimwidth($text, 0, self::DESCRIPTION_WIDTH, '...'), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return self::trimText(html_entity_decode(mb_strimwidth($text, 0, self::DESCRIPTION_WIDTH, '...'), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 
     /**
