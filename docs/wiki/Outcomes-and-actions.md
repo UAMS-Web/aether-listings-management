@@ -58,7 +58,7 @@ Creates stop at the daily budget and pause after a per-day refusal from Google. 
 
 ## Failures
 
-A failed call is an `error` outcome whose reason is the HTTP status and Google's own message. No credential or token appears in it. Only a rate limit (HTTP 429, or 503) is marked `retryable`. When a photo is refused, the other photos still go and the first refusal is reported with the photo's address; a rate limit ends the photo sending at once. A refused photo is not recorded as sent, so the next run sends it again.
+A failed call is an `error` outcome whose reason is the HTTP status and Google's own message.  Where Google names causes in the error's details (an error reason, or a field and its description), they follow the message in brackets. No credential or token appears in it. Only a rate limit (HTTP 429, 500, 502, 503 or 504) is marked `retryable`. When a photo is refused, the other photos still go and the first refusal is reported with the photo's address; a rate limit ends the photo sending at once. A refused photo is not recorded as sent, so the next run sends it again.
 
 ## What an outcome carries
 

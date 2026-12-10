@@ -104,7 +104,7 @@ it('carries the status and Google message on an API failure', function (): void 
     });
 });
 
-it('treats only 429 and 503 as rate limits, and only a 429 naming a per-day quota as daily', function (int $status, string $message, bool $limited, bool $daily): void {
+it('treats 429 and a 5xx Google answers with as rate limits, and only a 429 naming a per-day quota as daily', function (int $status, string $message, bool $limited, bool $daily): void {
     // Refuse a call with the status
     $transport = new FakeTransport(fn (string $method, string $url): ?HttpResponse => str_contains($url, 'oauth2') ? null : FakeTransport::json(['error' => ['message' => $message]], $status));
 
@@ -124,7 +124,10 @@ it('treats only 429 and 503 as rate limits, and only a 429 naming a per-day quot
     'per-day 429' => [429, 'Quota exceeded for quota metric creates per day', true, true],
     'daily 429' => [429, 'Daily limit reached', true, true],
     '503' => [503, 'The service is unavailable, try again daily', true, false],
-    '500' => [500, 'Internal error', false, false],
+    '500' => [500, 'Internal error', true, false],
+    '502' => [502, 'Bad gateway', true, false],
+    '504' => [504, 'Gateway timeout, per day', true, false],
+    '501' => [501, 'Not implemented', false, false],
     '403' => [403, 'per day', false, false],
 ]);
 
@@ -188,22 +191,38 @@ it('patches only the given fields with their mask, and validates only when asked
         ->and($second['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/7?updateMask=title&validateOnly=true');
 });
 
-it('creates in the account group with the store code and a request ID stable per store code, and never as a validation', function (): void {
-    // Create twice with one code and once with another
+it('creates in the account group with the store code, a fresh request ID per call, and never as a validation', function (): void {
+    // Create twice with one code
     $transport = new FakeTransport;
     $client = clientWith($transport);
     $client->create('accounts/5', ['title' => 'Clinic'], 'clinic');
     $client->create('accounts/5', ['title' => 'Clinic'], 'clinic');
-    $client->create('accounts/5', ['title' => 'Clinic'], 'other');
 
-    // Expect the body to carry the code, and the ID to follow the code alone
-    [$first, $second, $third] = $transport->apiRequests();
-    expect($first['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/accounts/5/locations?requestId='.Client::requestId('clinic'))
-        ->and(Client::requestId('clinic'))->toBe('uamswp-'.substr(sha1('clinic'), 0, 32))
-        ->and(json_decode((string) $first['body'], true))->toBe(['title' => 'Clinic', 'storeCode' => 'clinic', 'languageCode' => 'en'])
-        ->and($second['url'])->toBe($first['url'])
-        ->and($third['url'])->not->toContain(Client::requestId('clinic'));
+    // Expect the body to carry the code, and each call its own ID
+    [$first, $second] = $transport->apiRequests();
+    parse_str((string) parse_url($first['url'], PHP_URL_QUERY), $firstQuery);
+    parse_str((string) parse_url($second['url'], PHP_URL_QUERY), $secondQuery);
+    expect($first['url'])->toStartWith('https://mybusinessbusinessinformation.googleapis.com/v1/accounts/5/locations?requestId=uamswp-')
+        ->and($firstQuery['requestId'])->toMatch('/^uamswp-[0-9a-f]{32}$/')
+        ->and($secondQuery['requestId'])->not->toBe($firstQuery['requestId'])
+        ->and(json_decode((string) $first['body'], true))->toBe(['title' => 'Clinic', 'storeCode' => 'clinic', 'languageCode' => 'en']);
 });
+
+it("keeps the causes Google names in an error's details after its message", function (array $details, string $suffix): void {
+    // Refuse a call with a generic message and the details
+    $transport = new FakeTransport(fn (string $method, string $url): ?HttpResponse => str_contains($url, 'oauth2') ? null : FakeTransport::json(['error' => ['message' => 'Request contains an invalid argument.', 'details' => $details]], 400));
+
+    // Expect the message to carry the causes in order
+    expect(fn (): array => clientWith($transport)->patch('locations/1', ['title' => 'x'], 'title'))->toThrow(function (ApiException $apiException) use ($suffix): void {
+        expect($apiException->getMessage())->toBe('Google API PATCH failed (400): Request contains an invalid argument.'.$suffix);
+    });
+})->with([
+    'an error reason' => [[['@type' => 'type.googleapis.com/google.rpc.ErrorInfo', 'reason' => 'INVALID_ATTRIBUTE_NAME']], ' [INVALID_ATTRIBUTE_NAME]'],
+    'field violations' => [[['fieldViolations' => [['field' => 'title', 'description' => 'too long'], ['field' => 'profile.description', 'description' => '']]]], ' [title: too long; profile.description]'],
+    'a reason and a violation' => [[['reason' => 'A'], ['fieldViolations' => [['field' => 'f', 'description' => 'd']]]], ' [A; f: d]'],
+    'a detail naming no cause' => [[['@type' => 'type.googleapis.com/google.rpc.RequestInfo'], ['fieldViolations' => [[]]]], ''],
+    'no details' => [[], ''],
+]);
 
 it('reads attributes as booleans and ignores any other value type', function (): void {
     // Serve a boolean, a boolean-looking enum and a malformed boolean

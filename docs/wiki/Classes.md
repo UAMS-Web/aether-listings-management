@@ -9,7 +9,7 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `HttpResponse` | A status and a raw body. |
 | `Client` | The Google Business Profile client. Signs in with the refresh token, reads account groups, listings, categories, attributes, the attributes a listing accepts and the categories of its photos, and writes a listing's fields, a new listing, a listing's attributes and a photo. It never deletes, and never logs or returns a credential. |
 | `ApiException` | A failed Google call. The message carries the HTTP status and Google's message only. |
-| `RateLimitedException` | A subclass of `ApiException` for HTTP 429 or 503. Its `daily` property is true when Google refused creates for the rest of the day. |
+| `RateLimitedException` | A subclass of `ApiException` for HTTP 429, 500, 502, 503 or 504. Its `daily` property is true when Google refused creates for the rest of the day. |
 | `Silos` | The silos and their modes, read from configuration with `Silos::fromConfig()`. Answers which silo serves a brand, which account group holds a kind, which silo owns a group, and the mode a silo actually runs in. |
 | `Mode` | `off`, `dry-run` or `live`. `Mode::effective()` caps a live silo at a dry run off production, and `Mode::isProductionHost()` compares the current host with `production_host`. |
 | `Kind` | `provider` or `location`. |

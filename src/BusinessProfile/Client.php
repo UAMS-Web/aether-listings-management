@@ -108,7 +108,7 @@ final class Client
      * @param  ?array<array-key, mixed>  $body  The JSON body, or null for none.
      * @return array<array-key, mixed>
      *
-     * @throws RateLimitedException On a 429 or a 503.
+     * @throws RateLimitedException On a 429, 500, 502, 503 or 504.
      * @throws ApiException On any other status outside 2xx, carrying the status and Google's message.
      */
     public function request(string $method, string $url, array $query = [], ?array $body = null): array
@@ -143,14 +143,42 @@ final class Client
             $message = $response->status === 0 && $response->body !== '' ? $response->body : 'no message';
         }
 
-        $failure = 'Google API '.$method.' failed ('.$response->status.'): '.$message;
+        // Google's message is often generic ("Request contains an invalid argument"); the cause is in the details
+        $failure = 'Google API '.$method.' failed ('.$response->status.'): '.$message.self::errorDetails(Values::arr($data['error'] ?? null));
 
-        // Only a 429 that names a per-day quota is a daily limit; a 503 never is
-        if (in_array($response->status, [429, 503], true)) {
+        // Only a 429 that names a per-day quota is a daily limit, read from the message alone; a 5xx never is
+        if (in_array($response->status, [429, 500, 502, 503, 504], true)) {
             throw new RateLimitedException($failure, $response->status === 429 && preg_match('/per[\s-]?day|daily/i', $message) === 1);
         }
 
         throw new ApiException($failure);
+    }
+
+    /**
+     * The causes Google names in an error's `details`, as a suffix for the failure message.
+     *
+     * Keeps the `reason` of each detail and the `field` and `description` of each
+     * `BadRequest` field violation, in the order Google sends them.
+     *
+     * @param  array<array-key, mixed>  $error  The decoded `error` object of the response.
+     * @return string ` [cause; cause]`, or an empty string when no detail names a cause.
+     */
+    private static function errorDetails(array $error): string
+    {
+        $causes = [];
+
+        foreach (Values::arrays($error['details'] ?? null) as $detail) {
+            $causes[] = Values::str($detail['reason'] ?? null);
+
+            foreach (Values::arrays($detail['fieldViolations'] ?? null) as $violation) {
+                $causes[] = trim(Values::str($violation['field'] ?? null).': '.Values::str($violation['description'] ?? null), ': ');
+            }
+        }
+
+        // A detail of another type has no reason, and a violation can lack either part: neither adds an empty cause
+        $causes = array_filter($causes, static fn (string $cause): bool => $cause !== '');
+
+        return $causes === [] ? '' : ' ['.implode('; ', $causes).']';
     }
 
     /**
@@ -227,9 +255,11 @@ final class Client
     /**
      * Create a listing in an account group.
      *
-     * The request ID is derived from the store code, so Google recognizes a retry
-     * of the same creation as the same request rather than a second listing.
-     * There is no validate-only create: Google counts a validation against the
+     * Each call sends its own request ID. A fixed ID per store code made Google
+     * answer a repeat of a failed create with the same failure every time, so a
+     * retry could never succeed (UAMS-Web/UAMSWP-Find-a-Doc#1586). The protection
+     * against a second listing is the sync's lookup by store code before every
+     * create. There is no validate-only create: Google counts a validation against the
      * daily create limit, so checking first would spend the quota twice.
      *
      * @param  string  $account  The account group, `accounts/123`.
@@ -239,17 +269,7 @@ final class Client
      */
     public function create(string $account, array $fields, string $storeCode): array
     {
-        return $this->request('POST', self::INFO_URL.'/'.$account.'/locations', ['requestId' => self::requestId($storeCode)], $fields + ['storeCode' => $storeCode, 'languageCode' => 'en']);
-    }
-
-    /**
-     * The request ID a create for a store code is sent with.
-     *
-     * @param  string  $storeCode  The listing's store code.
-     */
-    public static function requestId(string $storeCode): string
-    {
-        return 'uamswp-'.substr(sha1($storeCode), 0, 32);
+        return $this->request('POST', self::INFO_URL.'/'.$account.'/locations', ['requestId' => 'uamswp-'.bin2hex(Values::str(random_bytes(16)))], $fields + ['storeCode' => $storeCode, 'languageCode' => 'en']);
     }
 
     /**
