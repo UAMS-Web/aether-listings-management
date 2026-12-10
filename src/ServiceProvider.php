@@ -97,6 +97,10 @@ class ServiceProvider extends AddonServiceProvider
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
             Gate::policy(StoredReview::class, ReviewPolicy::class);
+
+            // A permission name asked about a review would be answered from the role alone,
+            // with no regard to the user's scope, so it is refused: ask the policy's ability
+            Gate::before(static fn (mixed $user, string $ability, array $arguments): ?bool => array_key_exists($ability, Permissions::review()) && ($arguments[0] ?? null) instanceof StoredReview ? false : null);
         }
 
         if ($performance) {

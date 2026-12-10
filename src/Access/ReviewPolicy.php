@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Access;
 use Illuminate\Auth\Access\Response;
 use Statamic\Contracts\Auth\User as StatamicUser;
 use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 
 /**
@@ -14,11 +15,12 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  * with it, and the review's listing in the user's scope.
  *
  * Every page and request that shows or changes a review asks here, through
- * Laravel's gate: `Gate::authorize('sendReply', $review)`.
+ * Laravel's gate: `Gate::authorize('sendReply', $review)`. The entries judged are
+ * those of the latest stored version, whichever version is passed in.
  */
 final readonly class ReviewPolicy
 {
-    public function __construct(private Access $access) {}
+    public function __construct(private Access $access, private ReviewStore $reviews) {}
 
     /**
      * See reviews at all: the pages, the list and the counts.
@@ -105,7 +107,7 @@ final readonly class ReviewPolicy
             return Response::deny();
         }
 
-        if (! $user->isSuper() && ! array_all($permissions, static fn (string $permission): bool => (bool) $user->hasPermission($permission))) {
+        if (! $user->isSuper() && ! array_all($permissions, static fn (string $permission): bool => $user->hasPermission($permission) === true)) {
             return Response::deny();
         }
 
@@ -113,7 +115,14 @@ final readonly class ReviewPolicy
             return Response::deny(Access::UNCONFIGURED);
         }
 
-        if ($review instanceof StoredReview && ! $this->access->covers($user, $review->locationEntryId, $review->providerEntryId)) {
+        if (! $review instanceof StoredReview) {
+            return Response::allow();
+        }
+
+        // The copy in hand may be an earlier version, or one deleted since it was read
+        $latest = $this->reviews->find($review->location, $review->reviewId);
+
+        if (! $latest instanceof StoredReview || ! $this->access->covers($user, $latest->locationEntryId, $latest->providerEntryId)) {
             return Response::deny();
         }
 

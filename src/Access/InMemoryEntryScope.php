@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\Access;
 
 use Statamic\Contracts\Auth\User;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 
 /**
  * A scope held in memory, for tests: a list of entry ids for each user.
@@ -18,8 +19,7 @@ final readonly class InMemoryEntryScope implements EntryScope
 
     public function entryIds(User $user): ?array
     {
-        $id = $user->getAuthIdentifier();
-        $id = is_scalar($id) ? (string) $id : '';
+        $id = Values::str($user->getAuthIdentifier());
 
         return array_key_exists($id, $this->entries) ? $this->entries[$id] : [];
     }

@@ -296,3 +296,46 @@ it('answers for one entry as for the list of them', function (): void {
     expect([$scope->allows($some, 'x'), $scope->allows($some, 'y'), $scope->allows(member('all', []), 'y'), $scope->allows(member('stranger', []), 'x')])->toBe([true, false, true, false])
         ->and($scope->entryIds(member('stranger', [])))->toBe([]);
 });
+
+it('allows a review through its provider entry alone', function (): void {
+    scopedTo(['p' => ['person-a']]);
+    $user = member('p', ['view reviews']);
+
+    expect(Gate::forUser($user)->allows('view', aReview('person-at-b', 'location-b', 'person-a')))->toBeTrue()
+        ->and(app(Access::class)->covers($user, 'location-b', 'person-a'))->toBeTrue()
+        ->and(seenBy($user))->toBe(['person-at-b']);
+});
+
+it('judges an earlier version by where the review is now', function (): void {
+    scopedTo(['a' => ['location-a'], 'b' => ['location-b']]);
+    $earlier = aReview('moved', 'location-a', null, '2026-01-02');
+
+    expect(Gate::forUser(member('a', ['view reviews']))->allows('view', $earlier))->toBeFalse()
+        ->and(Gate::forUser(member('b', ['view reviews']))->allows('view', $earlier))->toBeTrue();
+});
+
+it('refuses a review that is no longer stored', function (): void {
+    scopedTo(['a' => ['location-a']]);
+    $review = aReview('at-a', 'location-a');
+    app(ReviewStore::class)->delete('locations/1', 'at-a');
+
+    expect(Gate::forUser(member('a', ['view reviews']))->allows('view', $review))->toBeFalse()
+        ->and(Gate::forUser(superUser())->allows('view', $review))->toBeFalse();
+});
+
+it('refuses a permission name asked about a review, which would skip the scope', function (string $permission): void {
+    scopedTo(['a' => ['location-a']]);
+    $gate = Gate::forUser(member('a', EVERY_REVIEW_PERMISSION));
+
+    expect($gate->allows($permission, aReview('at-a', 'location-a')))->toBeFalse()
+        ->and($gate->allows($permission, aReview('at-b', 'location-b')))->toBeFalse()
+        ->and($gate->allows($permission))->toBeTrue();
+})->with(EVERY_REVIEW_PERMISSION);
+
+it('keeps the limit around raw SQL that is written with or', function (): void {
+    scopedTo(['a' => ['location-a']]);
+    $query = app(ReviewQuery::class)->visibleTo(member('a', ['view reviews']))->whereRaw('review_id = ? or review_id = ?', ['at-b', 'moved']);
+
+    expect($query->count())->toBe(0)
+        ->and($query->pluck('review_id')->all())->toBe([]);
+});

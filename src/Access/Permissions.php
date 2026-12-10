@@ -12,6 +12,24 @@ use Statamic\Facades\Permission;
 final class Permissions
 {
     /**
+     * The review permissions and their labels, `view reviews` first and the six it nests after it.
+     *
+     * @return array<string, string>
+     */
+    public static function review(): array
+    {
+        return [
+            'view reviews' => 'View reviews',
+            'create review replies' => 'Write draft replies',
+            'approve review replies' => 'Approve replies',
+            'send review replies' => 'Send replies to Google',
+            'acknowledge reviews' => 'Mark reviews as acknowledged',
+            'flag reviews as needing a reply' => 'Flag reviews as needing a reply',
+            'manage review reply templates' => 'Manage reply templates',
+        ];
+    }
+
+    /**
      * Add the permissions of the switched-on features to the role editor, in one group.
      *
      * @param  bool  $reviews  Whether review storage is on.
@@ -22,15 +40,15 @@ final class Permissions
         Permission::extend(static function () use ($reviews, $performance): void {
             Permission::group('listings_management', 'Google Business Profile', static function () use ($reviews, $performance): void {
                 if ($reviews) {
+                    $labels = self::review();
+                    $actions = array_diff_key($labels, ['view reviews' => '']);
+
                     // Nested, so the role editor offers each only with `view reviews`
-                    Permission::register('view reviews')->label('View reviews')->children([
-                        Permission::make('create review replies')->label('Write draft replies'),
-                        Permission::make('approve review replies')->label('Approve replies'),
-                        Permission::make('send review replies')->label('Send replies to Google'),
-                        Permission::make('acknowledge reviews')->label('Mark reviews as acknowledged'),
-                        Permission::make('flag reviews as needing a reply')->label('Flag reviews as needing a reply'),
-                        Permission::make('manage review reply templates')->label('Manage reply templates'),
-                    ]);
+                    Permission::register('view reviews')->label($labels['view reviews'])->children(array_map(
+                        static fn (string $name, string $label) => Permission::make($name)->label($label),
+                        array_keys($actions),
+                        array_values($actions),
+                    ));
                 }
 
                 // Beside the review permissions, so statistics can be granted without review text

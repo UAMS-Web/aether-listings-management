@@ -21,31 +21,31 @@ final readonly class ReviewQuery
      * One row a review, its latest version, for the reviews in the user's scope.
      * No rows without `view reviews`.
      *
-     * The limit is a query scope, which Laravel applies around whatever the caller
-     * adds, so a search written with `orWhere` cannot widen it.
+     * The limit is the table the query reads from, not a condition on it, so
+     * nothing a caller adds to the query, raw SQL included, can widen it.
      *
      * @param  User  $user  Who is asking.
      * @return Builder<ReviewVersionRecord>
      */
     public function visibleTo(User $user): Builder
     {
-        return ReviewVersionRecord::query()->withGlobalScope('visible', function (Builder $query) use ($user): void {
-            if (! $user->isSuper() && ! $user->hasPermission('view reviews')) {
-                $query->whereRaw('1 = 0');
+        $visible = ReviewVersionRecord::query();
 
-                return;
-            }
+        if (! $user->isSuper() && ! $user->hasPermission('view reviews')) {
+            $visible->whereRaw('1 = 0');
+        }
 
-            // The entries of the latest version decide, so an earlier one is never a way in
-            $query->whereNotExists(static function (QueryBuilder $newer): void {
-                $newer->selectRaw('1')
-                    ->from('listings_review_versions as newer')
-                    ->whereColumn('newer.location', 'listings_review_versions.location')
-                    ->whereColumn('newer.review_id', 'listings_review_versions.review_id')
-                    ->whereColumn('newer.review_updated_at', '>', 'listings_review_versions.review_updated_at');
-            });
-
-            $this->access->limit($user, $query);
+        // The entries of the latest version decide, so an earlier one is never a way in
+        $visible->whereNotExists(static function (QueryBuilder $newer): void {
+            $newer->selectRaw('1')
+                ->from('listings_review_versions as newer')
+                ->whereColumn('newer.location', 'listings_review_versions.location')
+                ->whereColumn('newer.review_id', 'listings_review_versions.review_id')
+                ->whereColumn('newer.review_updated_at', '>', 'listings_review_versions.review_updated_at');
         });
+
+        $this->access->limit($user, $visible);
+
+        return ReviewVersionRecord::query()->fromSub($visible, 'listings_review_versions');
     }
 }
