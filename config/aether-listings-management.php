@@ -45,6 +45,12 @@ return [
     | is never synced. The account groups (`accounts/123`) are set in the host.
     |
     |     'uams' => ['brand' => null, 'accounts' => ['provider' => 'accounts/...', 'location' => 'accounts/...']],
+    |
+    | Two optional keys shape a silo's listing titles. `title_brand` leads a
+    | provider's title (`<title_brand> - <provider> - <location>`) and defaults
+    | to `UAMS Health`. `location_prefix` is what a location's title takes where
+    | the location's prefix toggle is on, and defaults to `UAMS Health`; an empty
+    | string means the silo never prefixes a location.
     */
     'silos' => [],
 

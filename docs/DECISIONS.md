@@ -175,3 +175,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** A provider listing taking the location's service line, one primary service line, an even split, and leaving listings with no value out of service line views.
 
 **Companion.** `UAMS-Web/aether-listings-management#153`.
+
+## 2026-12-09: Two Find-a-Doc changes have no counterpart in the add-on (UAMS-Web/aether-listings-management#143)
+
+**Decision.** The held-create count in the sync summary (`UAMS-Web/UAMSWP-Find-a-Doc#1550`) and the post name on failures that carry no store code (`UAMS-Web/UAMSWP-Find-a-Doc#1583`) are not ported. The other nine changes in the v2.7.0 to v2.9.1 table are ported.
+
+**Why.** The add-on has no run summary and no per-post run. `Sync::run()` returns one `Outcome` per item, and a held create is already its own action, `deferred`, so a host counts it apart without help. Every failure `Sync` reports belongs to an item with a store code, and the outcome names it. The summary and the post-level log entry are WordPress concerns that a host builds on the outcomes.
+
+**Rejected.** Adding a held count or a post title to `Outcome`, which would carry a WordPress concept the add-on has no use for.
+
+**Companion.** `UAMS-Web/aether-listings-management#177`, `UAMS-Web/aether-listings-management#178`, `UAMS-Web/aether-listings-management#179`.
