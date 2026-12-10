@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Storage;
+
+use DateTimeImmutable;
+
+/**
+ * A metric store that lasts as long as the object does, for tests.
+ */
+final class InMemoryMetricStore implements MetricStore
+{
+    /** @var array<string, array{metric: DailyMetric, storedAt: string}> Rows by their hash. */
+    private array $rows = [];
+
+    /** @var list<string> Hashes of purged rows. */
+    private array $purged = [];
+
+    public function __construct(private readonly RetentionPolicy $retention) {}
+
+    public function save(DailyMetric $metric, DateTimeImmutable $now): bool
+    {
+        $hash = CopyHash::metric($metric);
+
+        // A purged row stays out while there is a limit, unless it was stored again while there was none
+        if (! isset($this->rows[$hash]) && in_array($hash, $this->purged, true) && $this->retention->days() !== null) {
+            return false;
+        }
+
+        $this->rows[$hash] = [
+            'metric' => $metric,
+            'storedAt' => $this->rows[$hash]['storedAt'] ?? Timestamps::text($now),
+        ];
+
+        return true;
+    }
+
+    public function between(string $location, string $metric, string $from, string $to): array
+    {
+        $found = [];
+
+        foreach ($this->rows as ['metric' => $row]) {
+            if ($row->location === $location && $row->metric === $metric && $row->date >= $from && $row->date <= $to) {
+                $found[$row->date] = $row;
+            }
+        }
+
+        ksort($found);
+
+        return array_values($found);
+    }
+
+    public function purge(DateTimeImmutable $now): int
+    {
+        $days = $this->retention->days();
+
+        if ($days === null) {
+            return 0;
+        }
+
+        $cutoff = Timestamps::cutoff($now, $days);
+        $count = 0;
+
+        foreach ($this->rows as $hash => $row) {
+            if ($row['storedAt'] <= $cutoff) {
+                $this->purged[] = $hash;
+                unset($this->rows[$hash]);
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+}

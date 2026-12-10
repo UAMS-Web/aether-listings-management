@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
+
+/**
+ * Only the performance switch on: only the metric storage exists.
+ *
+ * @command  vendor/bin/pest tests/Integration/PerformanceOnly/PerformanceOnlyTest.php
+ */
+it('creates and purges only the metric storage', function (): void {
+    Artisan::call('migrate');
+
+    expect(Schema::hasTable('listings_daily_metrics'))->toBeTrue()
+        ->and(Schema::hasTable('listings_purged_copies'))->toBeTrue()
+        ->and(Schema::hasTable('listings_review_versions'))->toBeFalse()
+        ->and(app()->bound(MetricStore::class))->toBeTrue()
+        ->and(app()->bound(ReviewStore::class))->toBeFalse();
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Daily metrics purged: 0')->not->toContain('Review versions purged: 0');
+});
+
+it('still purges the reviews stored before their switch was turned off', function (): void {
+    Artisan::call('migrate');
+    Artisan::call('migrate', ['--path' => dirname(__DIR__, 3).'/database/migrations/reviews', '--realpath' => true]);
+    new DatabaseReviewStore(new FixedRetention)->save(
+        new StoredReview('locations/1', 'r1', 5, new DateTimeImmutable('2020-01-01'), new DateTimeImmutable('2020-01-01')),
+        new DateTimeImmutable('2020-01-01'),
+    );
+
+    expect(app()->bound(ReviewStore::class))->toBeFalse()
+        ->and(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(Artisan::output())->toContain('Review versions purged: 1');
+});

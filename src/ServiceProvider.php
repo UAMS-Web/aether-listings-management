@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement;
 
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
 use Statamic\Providers\AddonServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionPolicy;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionSettings;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 
 /**
  * Service provider for the add-on.
@@ -54,6 +62,53 @@ class ServiceProvider extends AddonServiceProvider
      */
     public function bootAddon(): void
     {
-        // Register the add-on's behavior here
+        $reviews = $this->switchedOn('reviews');
+        $performance = $this->switchedOn('performance');
+
+        $collecting = $reviews || $performance;
+
+        // The purge outlives the switches: data stored while one was on still expires
+        $this->app->bindIf(RetentionPolicy::class, RetentionSettings::class);
+        $this->commands([PurgeExpiredData::class]);
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($collecting): void {
+            $event = $schedule->command(PurgeExpiredData::class)->hourly()
+                // The lock a killed run leaves behind lapses before the next one
+                ->withoutOverlapping(55);
+
+            // A host that never switched a feature on has nothing to purge. Looked up
+            // only when the purge is due, so booting reaches no database
+            if (! $collecting) {
+                $event->when(PurgeExpiredData::hasStoredData(...));
+            }
+        });
+
+        // With both switches off the add-on registers nothing else
+        if (! $collecting) {
+            return;
+        }
+
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations/shared');
+
+        if ($reviews) {
+            $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
+            $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
+        }
+
+        if ($performance) {
+            $this->loadMigrationsFrom(__DIR__.'/../database/migrations/performance');
+            $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
+        }
+
+        $this->registerSettingsBlueprint(RetentionSettings::blueprint());
+    }
+
+    /**
+     * Whether the host switched a feature on in the add-on's config.
+     *
+     * @param  string  $feature  The config section.
+     */
+    private function switchedOn(string $feature): bool
+    {
+        return filter_var(config("aether-listings-management.{$feature}.enabled"), FILTER_VALIDATE_BOOL);
     }
 }

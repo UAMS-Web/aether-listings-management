@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Storage;
+
+/**
+ * The one-way name of a stored copy, kept after the purge so the same copy is
+ * not stored again. It holds nothing Google returned in readable form.
+ */
+final class CopyHash
+{
+    /**
+     * The name of one version of a review, told apart by when its author last changed it.
+     *
+     * @param  StoredReview  $review  The review version.
+     */
+    public static function review(StoredReview $review): string
+    {
+        return self::of(['review', $review->location, $review->reviewId, Timestamps::text($review->updatedAt)]);
+    }
+
+    /**
+     * The name of one metric value's place: its location, metric and day.
+     *
+     * @param  DailyMetric  $metric  The metric row.
+     */
+    public static function metric(DailyMetric $metric): string
+    {
+        return self::of(['metric', $metric->location, $metric->metric, $metric->date]);
+    }
+
+    /**
+     * Hash a list of parts so that no two lists share a name.
+     *
+     * @param  list<string>  $parts  The parts that identify the copy.
+     */
+    private static function of(array $parts): string
+    {
+        return hash('sha256', serialize($parts));
+    }
+}

@@ -1,4 +1,4 @@
-Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. It registers no command, route, tag, permission, listener, Control Panel screen or fieldtype. The classes below, all in `BusinessProfile\`, are called by the site.
+Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The classes below, all in `BusinessProfile\`, are called by the site. [Storage](#storage) lists what the switches add.
 
 Nothing in them reads Laravel's configuration or touches the network by itself: the site passes in the settings, and a `Transport` it binds sends each request.
 
@@ -26,6 +26,20 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `CreateQuotaStore`, `InMemoryCreateQuotaStore` | Where the quota keeps its pause and counts. The in-memory store lasts one run; a site supplies one that outlives a request. |
 | `StoreCodeComparison` | Lists the store codes the content and the existing listings do not share. See [Store codes](Store-codes.md). |
 | `Values` | Narrowing for values read from decoded JSON and entry data. Internal. |
+
+## Storage
+
+These are in `Storage\`. The provider binds the database stores only while the matching switch is on, and the settings reader always, each only where the site has not bound its own. See [Data retention](Configuration.md#data-retention).
+
+| Class | What it is for |
+| --- | --- |
+| `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
+| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day. |
+| `StoredReview`, `ReviewState`, `DailyMetric` | The values the stores take and return. `ReviewState::awaitsReply()` says whether a review still wants a reply. |
+| `RetentionPolicy`, `RetentionSettings` | How many days a copy is kept, or no limit. `RetentionSettings` reads the Control Panel settings. |
+| `CopyHash`, `Timestamps`, `Models\` | Internal: the name a purged copy is recognized by, the column form of times and the table records. |
+
+`Console\PurgeExpiredData` is the `listings-management:purge` command.
 
 ## What the site supplies
 

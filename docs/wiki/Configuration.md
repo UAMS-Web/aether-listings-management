@@ -18,6 +18,27 @@ No credential or account group identifier belongs in the file shipped with the a
 | `modes` | map of silo name to `off`, `dry-run` or `live` | empty | Each silo's mode. A silo with no mode, or a value that is not one of the three, is off. |
 | `create_budget` | whole number | `90` | The most listings created in one Pacific day. Updates do not count. See [Living with the daily create limit](Living-with-the-daily-create-limit.md). |
 | `mapping` | map | see [Mapping](#mapping) | Which entry field each part of a listing is read from. |
+| `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
+| `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
+
+## Data retention
+
+Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.
+
+Changing the limit takes a site-wide administrator permission, read as Statamic's standard check on add-on settings. The settings page, and a direct save to it, are open to super users and to roles with **Configure Addons** (`configure addons`) or this add-on's **edit settings** permission (`edit uams-web/aether-listings-management settings`). Permissions over entries, reviews or reports do not grant it.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Limit how long Google data is stored | on | Data fetched from the Google APIs is deleted once it has been stored long enough. Off, nothing is purged and nothing is refused. |
+| Days to keep | `30` | Shown while the limit is on. A whole number of at least 1, with no upper limit. Anything else reads as 30. |
+
+- The limit covers reviews, their earlier versions and replies, and daily metrics. It does not cover what people record about a review, which goes when the review's last version does.
+- The days count from when a copy was first stored. Fetching it again does not restart the count.
+- A copy is one version of a review, told apart by when its author last changed it, or one metric value for a location, metric and day. A new reply, a changed reviewer name or photo, or a revised metric value updates the stored copy and keeps its date.
+- A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
+- Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
+
+Nothing fetches reviews or metrics yet, so the tables stay empty until the jobs that do are built.
 
 ## Silos
 
