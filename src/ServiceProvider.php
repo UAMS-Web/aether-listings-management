@@ -16,7 +16,6 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
@@ -132,11 +131,7 @@ class ServiceProvider extends AddonServiceProvider
     {
         // Kept for the life of the process, so a queue worker reuses the token and the pace of reads
         $this->app->bindIf(Client::class, static fn (Application $app): Client => new Client(
-            new Credentials(
-                Values::str(config('aether-listings-management.credentials.client_id')),
-                Values::str(config('aether-listings-management.credentials.client_secret')),
-                Values::str(config('aether-listings-management.credentials.refresh_token')),
-            ),
+            Credentials::fromConfig(config('aether-listings-management.credentials')),
             $app->make(Transport::class),
         ), true);
 
