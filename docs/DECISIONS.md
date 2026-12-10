@@ -95,3 +95,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Live fetch with a cache of at most 30 days: it loses the edit history and trend analysis the epic exists to provide.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#144`.
+
+## 2026-12-09: Reviews and daily metrics are stored in add-on tables behind interfaces (UAMS-Web/aether-listings-management#144)
+
+**Decision.** The add-on ships Eloquent models and migrations for reviews, review snapshots and daily metrics, loaded only when the review features are switched on, behind interfaces with an in-memory implementation for tests. Hosts can rebind the interfaces. Reviews and snapshots share a table; daily metrics sit in their own table keyed by location, metric and date.
+
+**Why.** Measured on production: about 15,100 reviews across all silos, and about 5.0 to 9.1 million metric rows a year at 2,278 listings and 6 to 11 metrics. Indexed tables with pruning handle that volume, and the interfaces keep the implementation replaceable.
+
+**Rejected.** Host-bound interfaces only: every site builds the same schema. Statamic entries: a poor fit for the metric volume and for edit snapshots.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`.
