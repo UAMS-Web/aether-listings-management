@@ -29,6 +29,20 @@ final readonly class Credentials
     ) {}
 
     /**
+     * Read an OAuth client's settings without requiring a host config object.
+     */
+    public static function fromConfig(#[SensitiveParameter] mixed $settings): self
+    {
+        $values = Values::arr($settings);
+
+        return new self(
+            Values::str($values['client_id'] ?? null),
+            Values::str($values['client_secret'] ?? null),
+            Values::str($values['refresh_token'] ?? null),
+        );
+    }
+
+    /**
      * Whether every value is present, so a sync can say it is not configured instead of failing a request.
      */
     public function isComplete(): bool
