@@ -14,6 +14,15 @@ use InvalidArgumentException;
  */
 final readonly class V4ReviewsGateway implements ReviewsGateway
 {
+    /** The most reviews Google returns in one page. */
+    public const int MAX_PAGE_SIZE = 50;
+
+    /** The most listings one batch read takes. */
+    public const int MAX_BATCH = 50;
+
+    /** The order asked for when none is named: the newest change first. */
+    private const string NEWEST_FIRST = 'updateTime desc';
+
     /** The Google My Business v4 API. */
     private const string URL = 'https://mybusiness.googleapis.com/v4';
 
@@ -26,9 +35,9 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
      */
     public function __construct(private Client $client, private ReadBudget $budget = new ReadBudget) {}
 
-    public function page(string $account, string $listing, string $pageToken = '', int $pageSize = self::MAX_PAGE_SIZE, string $orderBy = 'updateTime desc'): ReviewPage
+    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage
     {
-        $query = ['pageSize' => $this->size($pageSize), 'orderBy' => $orderBy] + ($pageToken !== '' ? ['pageToken' => $pageToken] : []);
+        $query = $this->paging($pageToken, $pageSize, $orderBy);
         $data = $this->budget->read(fn (): array => $this->client->request('GET', self::URL.'/'.$account.'/'.$listing.'/reviews', $query));
 
         $count = $data['totalReviewCount'] ?? null;
@@ -38,11 +47,11 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
             array_map(fn (array $review): Review => $this->review($review), Values::arrays($data['reviews'] ?? null)),
             Values::str($data['nextPageToken'] ?? null),
             is_int($count) ? $count : null,
-            is_int($average) || is_float($average) ? (float) $average : null,
+            is_int($average) || is_float($average) ? $average : null,
         );
     }
 
-    public function batch(string $account, array $listings, string $pageToken = '', int $pageSize = self::MAX_PAGE_SIZE, string $orderBy = 'updateTime desc'): ReviewPage
+    public function batch(string $account, array $listings, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage
     {
         if ($listings === [] || count($listings) > self::MAX_BATCH) {
             throw new InvalidArgumentException('A batch takes 1 to '.self::MAX_BATCH.' listings, not '.count($listings).'.');
@@ -55,11 +64,7 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
             $names[] = $account.'/'.$listing;
         }
 
-        $body = [
-            'locationNames' => $names,
-            'pageSize' => $this->size($pageSize),
-            'orderBy' => $orderBy,
-        ] + ($pageToken !== '' ? ['pageToken' => $pageToken] : []);
+        $body = ['locationNames' => $names] + $this->paging($pageToken, $pageSize, $orderBy);
 
         // A POST that only reads, so it is paced and retried like the rest
         $data = $this->budget->read(fn (): array => $this->client->request('POST', self::URL.'/'.$account.'/locations:batchGetReviews', [], $body));
@@ -86,11 +91,19 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
     }
 
     /**
-     * A page size within what Google takes.
+     * The page size, order and token of a list read, with the page size within what Google takes.
+     *
+     * @return array<string, scalar>
      */
-    private function size(int $pageSize): int
+    private function paging(?string $pageToken, ?int $pageSize, ?string $orderBy): array
     {
-        return max(1, min(self::MAX_PAGE_SIZE, $pageSize));
+        $paging = [
+            'pageSize' => max(1, min(self::MAX_PAGE_SIZE, $pageSize ?? self::MAX_PAGE_SIZE)),
+            'orderBy' => $orderBy ?? self::NEWEST_FIRST,
+        ];
+
+        // An empty token, as a last page returns, asks for the first page
+        return (string) $pageToken === '' ? $paging : $paging + ['pageToken' => (string) $pageToken];
     }
 
     /**

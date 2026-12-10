@@ -82,7 +82,6 @@ final class ReadBudget
 
         if (count($this->sent) >= max(1, $this->perMinute)) {
             ($this->wait)($this->sent[0] + 60 - $now);
-            array_shift($this->sent);
             $now = ($this->clock)();
         }
 

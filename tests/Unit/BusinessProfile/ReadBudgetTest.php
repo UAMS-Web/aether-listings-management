@@ -63,6 +63,23 @@ it('counts each retry against the minute', function (): void {
     expect($waits)->toBe([5, 55]);
 });
 
+it('still finds the oldest read after an earlier one has aged out', function (): void {
+    $now = 1000;
+    $waits = [];
+    $budget = pacedBudget(2, $now, $waits);
+    $read = fn (): array => $budget->read(fn (): array => []);
+
+    $read();
+    $now += 30;
+    $read();
+    $now += 35;
+    $read();
+    $read();
+
+    // The read at 1030 holds the minute until 1090
+    expect($waits)->toBe([25]);
+});
+
 it('forgets a read exactly a minute old', function (): void {
     $now = 1000;
     $waits = [];

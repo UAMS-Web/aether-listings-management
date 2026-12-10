@@ -12,31 +12,27 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  */
 interface ReviewsGateway
 {
-    /** The most reviews Google returns in one page. */
-    public const int MAX_PAGE_SIZE = 50;
-
-    /** The most listings one batch read takes. */
-    public const int MAX_BATCH = 50;
-
     /**
      * One page of a listing's reviews.
      *
      * @param  string  $account  The account group, `accounts/123`.
      * @param  string  $listing  The listing, `locations/456`.
-     * @param  string  $pageToken  The previous page's token; empty for the first.
-     * @param  string  $orderBy  `updateTime desc`, `rating` or `rating desc`.
+     * @param  ?string  $pageToken  The previous page's token; null for the first.
+     * @param  ?int  $pageSize  The reviews wanted; null for the most the API gives.
+     * @param  ?string  $orderBy  `updateTime desc`, `rating` or `rating desc`; null for the first of these.
      */
-    public function page(string $account, string $listing, string $pageToken = '', int $pageSize = self::MAX_PAGE_SIZE, string $orderBy = 'updateTime desc'): ReviewPage;
+    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage;
 
     /**
      * One page of the reviews of several listings in one account group.
      *
      * @param  string  $account  The account group, `accounts/123`.
-     * @param  list<string>  $listings  One to self::MAX_BATCH listings, each `locations/456`.
-     * @param  string  $pageToken  The previous page's token; empty for the first.
-     * @param  string  $orderBy  `updateTime desc` or `rating desc`.
+     * @param  list<string>  $listings  Listings in the account, each `locations/456`, as many as the API takes at once.
+     * @param  ?string  $pageToken  The previous page's token; null for the first.
+     * @param  ?int  $pageSize  The reviews wanted; null for the most the API gives.
+     * @param  ?string  $orderBy  `updateTime desc` or `rating desc`; null for the first of these.
      */
-    public function batch(string $account, array $listings, string $pageToken = '', int $pageSize = self::MAX_PAGE_SIZE, string $orderBy = 'updateTime desc'): ReviewPage;
+    public function batch(string $account, array $listings, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage;
 
     /**
      * One review by its resource name.

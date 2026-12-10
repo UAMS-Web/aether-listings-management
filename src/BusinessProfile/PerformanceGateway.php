@@ -81,10 +81,10 @@ final readonly class PerformanceGateway
     public function searchKeywords(string $listing, DateTimeInterface $from, DateTimeInterface $to, string $pageToken = '', int $pageSize = self::MAX_PAGE_SIZE): SearchKeywordPage
     {
         $query = [
-            'monthlyRange.startMonth.year' => (int) $from->format('Y'),
-            'monthlyRange.startMonth.month' => (int) $from->format('n'),
-            'monthlyRange.endMonth.year' => (int) $to->format('Y'),
-            'monthlyRange.endMonth.month' => (int) $to->format('n'),
+            'monthlyRange.startMonth.year' => $from->format('Y'),
+            'monthlyRange.startMonth.month' => $from->format('n'),
+            'monthlyRange.endMonth.year' => $to->format('Y'),
+            'monthlyRange.endMonth.month' => $to->format('n'),
             'pageSize' => max(1, min(self::MAX_PAGE_SIZE, $pageSize)),
         ] + ($pageToken !== '' ? ['pageToken' => $pageToken] : []);
 
@@ -102,16 +102,16 @@ final readonly class PerformanceGateway
     /**
      * The query parameters of a range of days.
      *
-     * @return array<string, int>
+     * @return array<string, string>
      */
     private function days(DateTimeInterface $from, DateTimeInterface $to): array
     {
         $query = [];
 
         foreach (['startDate' => $from, 'endDate' => $to] as $end => $date) {
-            $query['dailyRange.'.$end.'.year'] = (int) $date->format('Y');
-            $query['dailyRange.'.$end.'.month'] = (int) $date->format('n');
-            $query['dailyRange.'.$end.'.day'] = (int) $date->format('j');
+            $query['dailyRange.'.$end.'.year'] = $date->format('Y');
+            $query['dailyRange.'.$end.'.month'] = $date->format('n');
+            $query['dailyRange.'.$end.'.day'] = $date->format('j');
         }
 
         return $query;

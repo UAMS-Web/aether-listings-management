@@ -79,6 +79,7 @@ it('reads an empty listing, an anonymous author and a bare rating without invent
 
     expect([$empty->reviews, $empty->nextPageToken, $empty->totalCount, $empty->averageRating])->toBe([[], '', null, null])
         ->and($bare->reviewer)->toEqual(new Reviewer(null, null, true))
+        ->and($bare->location)->toBe('locations/2')
         ->and([$bare->rating, $bare->comment, $bare->createTime, $bare->updateTime, $bare->reply, $bare->reviewId])->toBe([null, '', null, null, null, '']);
 });
 
@@ -184,4 +185,27 @@ it('names the listing of a batch entry from its review when the entry has none',
     $transport = Gateways::answering(FakeTransport::json(['locationReviews' => [['review' => reviewResource()]]]));
 
     expect(reviewsOn($transport)->batch('accounts/1', ['locations/2'])->reviews[0]->location)->toBe('locations/2');
+});
+
+it('reads one review by its name', function (): void {
+    $transport = Gateways::answering(FakeTransport::json(reviewResource()));
+
+    reviewsOn($transport)->get('accounts/1/locations/2/reviews/r1');
+
+    expect($transport->apiRequests()[0]['method'])->toBe('GET')
+        ->and($transport->apiRequests()[0]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/1/locations/2/reviews/r1');
+});
+
+it('keeps a name that holds no listing as the location, as Google sent it', function (): void {
+    $review = reviewsOn(Gateways::answering(FakeTransport::json(['name' => 'reviews-r1'])))->get('reviews-r1');
+
+    expect($review->location)->toBe('reviews-r1');
+});
+
+it('asks for the first page after an empty token, the one a last page returns', function (): void {
+    $transport = new FakeTransport;
+
+    reviewsOn($transport)->page('accounts/1', 'locations/2', '');
+
+    expect($transport->apiRequests()[0]['url'])->not->toContain('pageToken');
 });
