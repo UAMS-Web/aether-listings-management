@@ -128,6 +128,6 @@ The outcome is an `error` whose reason starts with the photo's address, followed
 
 An `error` outcome whose reason is the HTTP status and Google's message.
 
-**Cause:** the credentials, an account group or the request is wrong, or Google is unavailable. A rate limit (HTTP 429 or 503) has `retryable` true.
+**Cause:** the credentials, an account group or the request is wrong, or Google is unavailable. A rate limit (HTTP 429, 500, 502, 503 or 504) has `retryable` true.
 
 **Fix:** for a retryable error, run again. Otherwise read Google's message in the reason. No credential or token appears in it.

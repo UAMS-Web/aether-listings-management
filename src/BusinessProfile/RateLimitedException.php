@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
 
 /**
- * Google asked the caller to slow down (HTTP 429) or is briefly unavailable (503).
+ * Google asked the caller to slow down (HTTP 429), or failed on its side (500, 502, 503, 504),
+ * which a later try can clear.
  *
  * A subclass of the general failure, so a handler of that still catches it, while
  * the code that runs the sync can tell it from a failure retrying will not fix.
