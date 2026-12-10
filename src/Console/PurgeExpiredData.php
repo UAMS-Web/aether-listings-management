@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Console;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
@@ -29,13 +30,18 @@ final class PurgeExpiredData extends Command
 
     /**
      * Whether either storage table exists, whatever the switches say. A host with
-     * no database it can reach has none.
+     * no database it can reach counts as having none, and its log hears of that
+     * once a day: expiry has stopped if there was data to purge.
      */
     public static function hasStoredData(): bool
     {
         try {
             return Schema::hasTable(self::REVIEWS) || Schema::hasTable(self::METRICS);
-        } catch (Throwable) {
+        } catch (Throwable $throwable) {
+            if (Cache::add('listings-management:purge-unreachable', true, now()->addDay())) {
+                report($throwable);
+            }
+
             return false;
         }
     }

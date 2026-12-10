@@ -2,7 +2,7 @@ By the end of this page you will have one silo set to `dry-run` and a run that r
 
 It assumes the add-on is installed (see [Installation (README)](https://github.com/UAMS-Web/aether-listings-management#installation)) in a Statamic site that has provider and location entries, and that you have a Google OAuth client and a refresh token granted for the Business Profile scope.
 
-The add-on has no command of its own, so the last steps are code in the site that calls it. Where the site already has that code, read steps 4 and 5 as what it does.
+The add-on has no command that syncs, so the last steps are code in the site that calls it. Where the site already has that code, read steps 4 and 5 as what it does.
 
 ## 1. Publish the configuration
 

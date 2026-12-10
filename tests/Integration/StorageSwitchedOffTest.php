@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Contracts\Addons\SettingsRepository;
 use Statamic\Facades\Addon;
@@ -55,11 +56,23 @@ it('skips the scheduled purge on a host that never stored anything', function ()
     expect(scheduledPurge()->filtersPass(app()))->toBeFalse();
 });
 
-it('skips the scheduled purge, without failing, on a host with no database it can reach', function (): void {
-    config()->set('database.default', 'unconfigured');
+it('skips the scheduled purge on a host with no database it can reach, and logs it once a day', function (string $connection): void {
+    Exceptions::fake();
+    config()->set('database.connections.missing', ['driver' => 'sqlite', 'database' => __DIR__.'/no-such-database.sqlite']);
+    config()->set('database.default', $connection);
+
+    expect(scheduledPurge()->filtersPass(app()))->toBeFalse()
+        ->and(scheduledPurge()->filtersPass(app()))->toBeFalse();
+    Exceptions::assertReportedCount(1);
+
+    $this->travel(25)->hours();
 
     expect(scheduledPurge()->filtersPass(app()))->toBeFalse();
-});
+    Exceptions::assertReportedCount(2);
+})->with([
+    'a database that cannot be opened' => ['missing'],
+    'a connection that is not configured' => ['unconfigured'],
+]);
 
 it('still expires what was stored before the switches were turned off, by the saved limit', function (string $migrations, string $label, Closure $save): void {
     config()->set('database.default', 'testing');
