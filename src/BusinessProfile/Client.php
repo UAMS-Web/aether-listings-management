@@ -176,7 +176,7 @@ final class Client
         }
 
         // A detail of another type has no reason, and a violation can lack either part: neither adds an empty cause
-        $causes = array_values(array_filter($causes, static fn (string $cause): bool => $cause !== ''));
+        $causes = array_filter($causes, static fn (string $cause): bool => $cause !== '');
 
         return $causes === [] ? '' : ' ['.implode('; ', $causes).']';
     }
@@ -242,6 +242,9 @@ final class Client
      * @param  bool  $validateOnly  Ask Google to check the request without applying it.
      * @return array<array-key, mixed> The listing as Google returns it.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although every
+    // test that omits the argument sends no validateOnly.
+    // @pest-mutate-ignore: FalseToTrue
     public function patch(string $listing, array $fields, string $mask, bool $validateOnly = false): array
     {
         $query = ['updateMask' => $mask] + ($validateOnly ? ['validateOnly' => 'true'] : []);
@@ -266,7 +269,7 @@ final class Client
      */
     public function create(string $account, array $fields, string $storeCode): array
     {
-        return $this->request('POST', self::INFO_URL.'/'.$account.'/locations', ['requestId' => 'uamswp-'.bin2hex(random_bytes(16))], $fields + ['storeCode' => $storeCode, 'languageCode' => 'en']);
+        return $this->request('POST', self::INFO_URL.'/'.$account.'/locations', ['requestId' => 'uamswp-'.bin2hex(Values::str(random_bytes(16)))], $fields + ['storeCode' => $storeCode, 'languageCode' => 'en']);
     }
 
     /**

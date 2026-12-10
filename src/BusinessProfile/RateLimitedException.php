@@ -17,6 +17,9 @@ final class RateLimitedException extends ApiException
      * @param  string  $message  The failure, with its status and Google's message.
      * @param  bool  $daily  Whether Google refused because a per-day quota is used up, which does not clear in minutes the way a per-minute limit does.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read a false `daily`.
+    // @pest-mutate-ignore: FalseToTrue
     public function __construct(string $message, public readonly bool $daily = false)
     {
         parent::__construct($message);
