@@ -31,6 +31,12 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
 | `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
 
+## Listing lookup
+
+Use `Client::listingIdentity()` to read a Google listing's name and store code. Use `Client::listingIdentitiesForStoreCode()` to find every exact match in one account group. The lookup follows every page and checks letter case. Both methods only read listing data.
+
+A site can implement `Notifications\ReviewListingLookup::entriesFor()` to match a review to its clinic and, where applicable, its provider. Return `null` for an excluded, unowned, unmatched or ambiguous listing. Use `Silos::owners()` to check for a single account owner and `FieldMapper::locationExcluded()` or `FieldMapper::providerExcluded()` to apply the same exclusions as the sync.
+
 ## Access
 
 These are in `Access\`. See [Review and statistics access](Configuration.md#review-and-statistics-access).
