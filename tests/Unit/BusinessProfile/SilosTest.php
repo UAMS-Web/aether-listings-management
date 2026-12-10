@@ -25,6 +25,25 @@ function testSilos(array $modes = [], bool $production = true): Silos
     ], $modes, $production);
 }
 
+it("reads each silo's title brand and location prefix, defaulting to UAMS Health where none is set", function (): void {
+    $silos = Silos::fromConfig([
+        'main' => ['brand' => null, 'accounts' => []],
+        'children' => ['brand' => 'children', 'title_brand' => " Arkansas Children's ", 'location_prefix' => '', 'accounts' => []],
+        'partner' => ['brand' => 'partner', 'title_brand' => '  ', 'location_prefix' => ' Partner ', 'accounts' => []],
+    ], [], true);
+
+    expect($silos->titleBrand('main'))->toBe('UAMS Health')
+        ->and($silos->titleBrand('children'))->toBe("Arkansas Children's")
+        ->and($silos->titleBrand('partner'))->toBe('UAMS Health')
+        ->and($silos->titleBrand('unknown'))->toBe('UAMS Health')
+        ->and($silos->titleBrand(null))->toBe('UAMS Health')
+        ->and($silos->locationPrefix('main'))->toBe('UAMS Health')
+        ->and($silos->locationPrefix('children'))->toBe('')
+        ->and($silos->locationPrefix('partner'))->toBe('Partner')
+        ->and($silos->locationPrefix('unknown'))->toBe('UAMS Health')
+        ->and($silos->locationPrefix(null))->toBe('UAMS Health');
+});
+
 it('caps a live mode at dry run off production and treats anything unknown as off', function (mixed $configured, bool $production, Mode $expected): void {
     expect(Mode::effective($configured, $production))->toBe($expected);
 })->with([

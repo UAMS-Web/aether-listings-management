@@ -41,6 +41,8 @@ A silo is one brand's pair of Google account groups: one for provider listings a
 - `brand` is the slug of the brand organization a location chooses, or `null` for the default brand, which is what a location whose brand toggle is off carries.
 - A silo missing one of its account groups is kept, and the run reports the missing group (`Silo uams has no provider account group`) instead of acting as if the silo did not exist.
 - The first silo whose `brand` matches serves that brand.
+- `title_brand` (optional) is the name a provider listing's title leads with, as `<title_brand> - <provider> - <location>`. Without it, or blank, the title leads with `UAMS Health`.
+- `location_prefix` (optional) is the prefix a location's title takes where the location's prefix toggle is on, as `<location_prefix> - <location>`. Without the key, the prefix is `UAMS Health`; set to an empty string, the silo never prefixes a location, whatever the toggle says.
 
 ## Modes
 
@@ -64,7 +66,7 @@ A silo is one brand's pair of Google account groups: one for provider listings a
 | `phone` | `phone` | The primary phone number. |
 | `categories` | `google_business_profile_categories` | The categories. |
 | `description` | `short_desc`, then `about` | The description. |
-| `prefix` | `google_business_profile_prefix_query` | The toggle that prefixes the title with `UAMS Health - `. |
+| `prefix` | `google_business_profile_prefix_query` | The toggle that prefixes the title with the silo's `location_prefix` (`UAMS Health - ` unless the silo says otherwise). |
 | `exclude` | `google_business_profile_exclude_query` | The toggle that excludes the location. |
 | `exclude_providers` | `google_business_profile_exclude_providers_query` | The toggle that excludes the location's providers. |
 | `brand_query`, `brand` | `brand_organization_query`, `brand_organization` | The brand toggle and the brand chosen. |
