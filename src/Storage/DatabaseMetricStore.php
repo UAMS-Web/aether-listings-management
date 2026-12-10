@@ -18,25 +18,32 @@ final class DatabaseMetricStore implements MetricStore
 
     public function save(DailyMetric $metric, DateTimeImmutable $now): bool
     {
-        // A purged row stays out while there is a limit; the limit is read only for a purged one
-        if (PurgedCopyRecord::query()->whereKey(CopyHash::metric($metric))->exists() && $this->retention->days() !== null) {
-            return false;
-        }
-
         $row = DailyMetricRecord::query()->firstOrNew([
             'location' => $metric->location,
             'metric' => $metric->metric,
             'date' => $metric->date,
         ]);
 
+        $new = ! $row->exists;
+
         // The date a row was first stored never moves
-        if (! $row->exists) {
+        if ($new) {
             $row->setAttribute('stored_at', Timestamps::column($now));
         }
 
-        $row->forceFill(['value' => $metric->value])->save();
+        return $row->getConnection()->transaction(function () use ($row, $metric, $new): bool {
+            $row->forceFill(['value' => $metric->value])->save();
 
-        return true;
+            // A purged row stays out while there is a limit. Looked up after the insert, so
+            // a purge that ran meanwhile is seen, and the limit is read only for a purged one
+            if ($new && PurgedCopyRecord::query()->whereKey(CopyHash::metric($metric))->sharedLock()->exists() && $this->retention->days() !== null) {
+                $row->delete();
+
+                return false;
+            }
+
+            return true;
+        });
     }
 
     public function between(string $location, string $metric, string $from, string $to): array

@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
 
 /**
@@ -96,4 +99,36 @@ it('purges what was first stored the limit ago and refuses it afterwards', funct
 
 it('is bound to the database store when performance is on', function (): void {
     expect(app(MetricStore::class))->toBeInstanceOf(DatabaseMetricStore::class);
+});
+
+it('updates a copy stored again while there was no limit, once the limit is back', function (string $class): void {
+    $retention = new FixedRetention(30);
+    $store = metricStore($class, $retention);
+    $store->save(metric(), day('2026-01-01'));
+    $store->purge(day('2026-03-01'));
+
+    $retention->limit = null;
+    $store->save(metric(), day('2026-03-02'));
+    $retention->limit = 30;
+
+    expect($store->save(metric(), day('2026-03-03')))->toBeTrue();
+})->with('metric stores');
+
+it('purges nothing for a day count older than any date', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(PHP_INT_MAX));
+    $store->save(metric(), day('2026-01-01'));
+
+    expect($store->purge(day('2026-03-01')))->toBe(0);
+})->with('metric stores');
+
+it('refuses a copy the purge blocked while it was being saved', function (): void {
+    $hash = CopyHash::metric(metric());
+
+    // What a purge committing between the lookup and the insert leaves behind
+    DailyMetricRecord::creating(function () use ($hash): void {
+        PurgedCopyRecord::query()->insertOrIgnore(['hash' => $hash, 'purged_at' => '2026-01-01 00:00:00']);
+    });
+
+    expect(new DatabaseMetricStore(new FixedRetention)->save(metric(), day('2026-01-05')))->toBeFalse()
+        ->and(DailyMetricRecord::query()->count())->toBe(0);
 });

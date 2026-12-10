@@ -20,37 +20,44 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
-        // A purged version stays out while there is a limit; the limit is read only for a purged one
-        if (PurgedCopyRecord::query()->whereKey(CopyHash::review($review))->exists() && $this->retention->days() !== null) {
-            return false;
-        }
-
         $row = ReviewVersionRecord::query()->firstOrNew([
             'location' => $review->location,
             'review_id' => $review->reviewId,
             'review_updated_at' => Timestamps::column($review->updatedAt),
         ]);
 
+        $new = ! $row->exists;
+
         // The date a version was first stored never moves
-        if (! $row->exists) {
+        if ($new) {
             $row->setAttribute('stored_at', Timestamps::column($now));
         }
 
-        $row->forceFill([
-            'rating' => $review->rating,
-            'comment' => $review->comment,
-            'reviewer_name' => $review->reviewerName,
-            'reviewer_photo_url' => $review->reviewerPhotoUrl,
-            'review_created_at' => Timestamps::column($review->createdAt),
-            'reply_comment' => $review->replyComment,
-            'reply_updated_at' => Timestamps::column($review->replyUpdatedAt),
-            'reply_state' => $review->replyState,
-            'reply_policy_violation' => $review->replyPolicyViolation,
-            'location_entry_id' => $review->locationEntryId,
-            'provider_entry_id' => $review->providerEntryId,
-        ])->save();
+        return $row->getConnection()->transaction(function () use ($row, $review, $new): bool {
+            $row->forceFill([
+                'rating' => $review->rating,
+                'comment' => $review->comment,
+                'reviewer_name' => $review->reviewerName,
+                'reviewer_photo_url' => $review->reviewerPhotoUrl,
+                'review_created_at' => Timestamps::column($review->createdAt),
+                'reply_comment' => $review->replyComment,
+                'reply_updated_at' => Timestamps::column($review->replyUpdatedAt),
+                'reply_state' => $review->replyState,
+                'reply_policy_violation' => $review->replyPolicyViolation,
+                'location_entry_id' => $review->locationEntryId,
+                'provider_entry_id' => $review->providerEntryId,
+            ])->save();
 
-        return true;
+            // A purged version stays out while there is a limit. Looked up after the insert, so
+            // a purge that ran meanwhile is seen, and the limit is read only for a purged one
+            if ($new && PurgedCopyRecord::query()->whereKey(CopyHash::review($review))->sharedLock()->exists() && $this->retention->days() !== null) {
+                $row->delete();
+
+                return false;
+            }
+
+            return true;
+        });
     }
 
     public function find(string $location, string $reviewId): ?StoredReview

@@ -65,5 +65,13 @@ it('runs hourly without overlapping itself', function (): void {
 
     expect($events)->toHaveCount(1)
         ->and($events[0]->expression)->toBe('0 * * * *')
-        ->and($events[0]->withoutOverlapping)->toBeTrue();
+        ->and($events[0]->withoutOverlapping)->toBeTrue()
+        ->and($events[0]->expiresAt)->toBe(55);
+});
+
+it('purges the other store when one fails, and reports the failure', function (): void {
+    Schema::drop('listings_review_versions');
+
+    expect(Artisan::call('listings-management:purge'))->toBe(1)
+        ->and(Artisan::output())->toContain('Review versions could not be purged')->toContain('Daily metrics purged: 1');
 });

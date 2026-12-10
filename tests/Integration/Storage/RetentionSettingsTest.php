@@ -74,6 +74,9 @@ it('reads the saved settings', function (array $values, ?int $days): void {
     'the limit off' => [['limit_retention' => false, 'retention_days' => 7], null],
     'the limit off as text' => [['limit_retention' => 'false'], null],
     'a toggle saved empty' => [['limit_retention' => null], 30],
+    'a toggle saved as empty text' => [['limit_retention' => ''], 30],
+    'an unreadable toggle' => [['limit_retention' => 'enabled'], 30],
+    'the limit off as a number' => [['limit_retention' => 0], null],
     'zero days' => [['retention_days' => 0], 30],
     'text for days' => [['retention_days' => 'forever'], 30],
 ]);

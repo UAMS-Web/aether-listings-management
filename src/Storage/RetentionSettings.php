@@ -69,8 +69,10 @@ final class RetentionSettings implements RetentionPolicy
         // The saved values: Statamic's resolved ones read an empty toggle and an off one alike
         $settings = Addon::get(self::PACKAGE)->settings()->raw();
 
-        // The limit is on unless it was saved as off
-        if (! filter_var($settings['limit_retention'] ?? true, FILTER_VALIDATE_BOOL)) {
+        $toggle = $settings['limit_retention'] ?? true;
+
+        // The limit is on unless it was saved as off: an empty or unreadable value leaves it on
+        if (filter_var($toggle === '' ? true : $toggle, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) === false) {
             return null;
         }
 

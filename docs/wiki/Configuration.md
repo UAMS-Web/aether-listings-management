@@ -23,7 +23,7 @@ No credential or account group identifier belongs in the file shipped with the a
 
 ## Data retention
 
-Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. With both switches off, none of this is registered.
+Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. With both switches off, none of this is registered, **and data already stored is kept with no purge**. Switching only one feature off leaves its table in place, and the purge still limits it.
 
 | Setting | Default | Effect |
 | --- | --- | --- |

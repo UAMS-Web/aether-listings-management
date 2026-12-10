@@ -62,6 +62,11 @@ final class Timestamps
      */
     public static function cutoff(DateTimeInterface $now, int $days): string
     {
-        return self::text(DateTimeImmutable::createFromInterface($now)->setTimezone(new DateTimeZone('UTC'))->modify("-{$days} days"));
+        $utc = DateTimeImmutable::createFromInterface($now)->setTimezone(new DateTimeZone('UTC'));
+
+        // A count past the earliest date a column holds would wrap round to purge everything
+        $days = min($days, (int) $utc->diff(new DateTimeImmutable('1000-01-01', new DateTimeZone('UTC')))->days);
+
+        return self::text($utc->modify("-{$days} days"));
     }
 }

@@ -7,6 +7,10 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Console;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -27,16 +31,31 @@ final class PurgeExpiredData extends Command
         }
 
         $now = now()->toDateTimeImmutable();
+        $result = self::SUCCESS;
 
-        // Only the features switched on have a store to purge
-        if ($this->laravel->bound(ReviewStore::class)) {
-            $this->info(sprintf('Review versions purged: %d', $this->laravel->make(ReviewStore::class)->purge($now)));
+        $stores = [
+            'Review versions' => [ReviewStore::class, DatabaseReviewStore::class, 'listings_review_versions'],
+            'Daily metrics' => [MetricStore::class, DatabaseMetricStore::class, 'listings_daily_metrics'],
+        ];
+
+        foreach ($stores as $label => [$contract, $database, $table]) {
+            $bound = $this->laravel->bound($contract);
+
+            // A feature switched off again keeps its table, and its data is still limited
+            if (! $bound && ! Schema::hasTable($table)) {
+                continue;
+            }
+
+            // One store failing must not leave the other's data past the limit
+            try {
+                $this->info(sprintf('%s purged: %d', $label, $this->laravel->make($bound ? $contract : $database)->purge($now)));
+            } catch (Throwable $exception) {
+                report($exception);
+                $this->error(sprintf('%s could not be purged: %s', $label, $exception->getMessage()));
+                $result = self::FAILURE;
+            }
         }
 
-        if ($this->laravel->bound(MetricStore::class)) {
-            $this->info(sprintf('Daily metrics purged: %d', $this->laravel->make(MetricStore::class)->purge($now)));
-        }
-
-        return self::SUCCESS;
+        return $result;
     }
 }

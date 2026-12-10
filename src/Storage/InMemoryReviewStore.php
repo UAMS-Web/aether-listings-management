@@ -24,13 +24,13 @@ final class InMemoryReviewStore implements ReviewStore
 
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
-        // A purged version stays out while there is a limit
-        if ($this->retention->days() !== null && in_array(CopyHash::review($review), $this->purged, true)) {
-            return false;
-        }
-
         $key = $this->key($review->location, $review->reviewId);
         $version = Timestamps::text($review->updatedAt);
+
+        // A purged version stays out while there is a limit, unless it was stored again while there was none
+        if (! isset($this->reviews[$key][$version]) && in_array(CopyHash::review($review), $this->purged, true) && $this->retention->days() !== null) {
+            return false;
+        }
 
         $this->reviews[$key][$version] = [
             'review' => $review,

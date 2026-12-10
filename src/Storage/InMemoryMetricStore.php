@@ -23,8 +23,8 @@ final class InMemoryMetricStore implements MetricStore
     {
         $hash = CopyHash::metric($metric);
 
-        // A purged row stays out while there is a limit
-        if ($this->retention->days() !== null && in_array($hash, $this->purged, true)) {
+        // A purged row stays out while there is a limit, unless it was stored again while there was none
+        if (! isset($this->rows[$hash]) && in_array($hash, $this->purged, true) && $this->retention->days() !== null) {
             return false;
         }
 

@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
@@ -237,3 +240,35 @@ it('keeps reviews apart by location and by review ID', function (string $class):
         ->and($store->state('locations/2', 'r1')->needsReply)->toBeTrue()
         ->and($store->state('locations/1', 'r2')->needsReply)->toBeTrue();
 })->with('review stores');
+
+it('updates a copy stored again while there was no limit, once the limit is back', function (string $class): void {
+    $retention = new FixedRetention(30);
+    $store = reviewStore($class, $retention);
+    $store->save(review(), at('2026-01-01'));
+    $store->purge(at('2026-03-01'));
+
+    $retention->limit = null;
+    $store->save(review(), at('2026-03-02'));
+    $retention->limit = 30;
+
+    expect($store->save(review(), at('2026-03-03')))->toBeTrue();
+})->with('review stores');
+
+it('purges nothing for a day count older than any date', function (string $class): void {
+    $store = reviewStore($class, new FixedRetention(PHP_INT_MAX));
+    $store->save(review(), at('2026-01-01'));
+
+    expect($store->purge(at('2026-03-01')))->toBe(0);
+})->with('review stores');
+
+it('refuses a copy the purge blocked while it was being saved', function (): void {
+    $hash = CopyHash::review(review());
+
+    // What a purge committing between the lookup and the insert leaves behind
+    ReviewVersionRecord::creating(function () use ($hash): void {
+        PurgedCopyRecord::query()->insertOrIgnore(['hash' => $hash, 'purged_at' => '2026-01-01 00:00:00']);
+    });
+
+    expect(new DatabaseReviewStore(new FixedRetention)->save(review(), at('2026-01-05')))->toBeFalse()
+        ->and(ReviewVersionRecord::query()->count())->toBe(0);
+});

@@ -87,7 +87,9 @@ class ServiceProvider extends AddonServiceProvider
         $this->registerSettingsBlueprint(RetentionSettings::blueprint());
         $this->commands([PurgeExpiredData::class]);
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-            $schedule->command(PurgeExpiredData::class)->hourly()->withoutOverlapping();
+            $schedule->command(PurgeExpiredData::class)->hourly()
+                // The lock a killed run leaves behind lapses before the next one
+                ->withoutOverlapping(55);
         });
     }
 
