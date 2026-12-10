@@ -65,3 +65,23 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Reading the user group's `organizations` field in this add-on: it copies the organization-tree walk and the exemptions that `aether-people` owns, and drifts from them. Keeping the interface internal: the host has to implement it, so the contract must be documented. Failing open: any misconfiguration would show every permission holder every review. Failing closed with no opt-out: a site without an organization model could not use the review screens.
 
 **Companion.** `UAMS-Web/aether-listings-management#144`, `UAMS-Web/aether-listings-management#158`, `UAMS-Web/aether-clinical#125`.
+
+## 2026-12-09: The add-on registers its review and performance features behind switches (UAMS-Web/aether-listings-management#164)
+
+**Decision.** The add-on registers its Artisan commands, scheduled tasks and Control Panel pages for the review and performance features, and only when the feature's configuration switch is on; with the switches off it registers nothing and stays the library it is today. Pub/Sub intake is a scheduled pull command rather than a public route, subject to confirming that pull works through the existing `Transport`.
+
+**Why.** A site adopting the features should not have to wire every command, schedule entry and page by hand, and the add-on already ships the Control Panel build. A switch per feature keeps a sync-only site unaffected. A pull command avoids a new public endpoint and the token verification it would need.
+
+**Rejected.** Classes only, host wires: it pushes every command, schedule entry and page mount onto each site. Mixed (pages registered, jobs host-dispatched): two wiring models in one add-on for no gain in control.
+
+**Companion.** `UAMS-Web/aether-listings-management#164`.
+
+## 2026-12-09: Clinical collection scoping is a registry in aether-people (UAMS-Web/aether-clinical#125)
+
+**Decision.** The `people` editing scope in `UAMS-Web/aether-people` is generalized into a registry: a collection registers its handle and the fields that link an entry to an organization, and one entry policy binding, one listing hook and one save listener serve every registered collection. `aether-clinical` registers `clinical_locations` and `clinical_resources` first; its reference collections stay unscoped until one is shown to have an owner.
+
+**Why.** `aether-clinical` always requires `aether-people`, so no new package is needed to share the logic, and Statamic binds a single class over `EntryPolicy`, which `aether-people` already holds.
+
+**Rejected.** Implementing the scope in `aether-clinical`: it duplicates the organization resolution and clashes on the policy binding. A new shared package: an extra release for a dependency that already exists.
+
+**Companion.** `UAMS-Web/aether-clinical#125`, `UAMS-Web/aether-listings-management#166`.
