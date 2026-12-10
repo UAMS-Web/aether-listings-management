@@ -105,3 +105,43 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Host-bound interfaces only: every site builds the same schema. Statamic entries: a poor fit for the metric volume and for edit snapshots.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`.
+
+## 2026-12-09: Reviewer data is stored as Google returns it and deleted when Google stops returning the review (UAMS-Web/aether-listings-management#167)
+
+**Decision.** The add-on stores everything Google returns for a review: the reviewer's display name and profile photo (as a URL only, never image bytes), the rating, text and times, and the reply with its state. Anonymous reviewers are stored without a name, as Google returns them. When a review stops appearing in Google's list, the daily sweep deletes the stored review and its reviewer fields.
+
+**Why.** Reviewer names, photos and text are public on Google Maps, so storing them adds no exposure, and the reply workflow works best with the full context. Deleting a review when Google stops returning it keeps the stored copy from outliving the public one.
+
+**Rejected.** Name only without the photo, and no reviewer identity: both give the reply workflow less context for no gain in privacy beyond what Maps already shows.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#151`.
+
+## 2026-12-09: Review permissions are six nested actions plus two for performance, with no default grants (UAMS-Web/aether-listings-management#165)
+
+**Decision.** The add-on registers `view reviews` with six nested permissions (`create review replies`, `approve review replies`, `send review replies`, `acknowledge reviews`, `flag reviews as needing a reply`, `manage review reply templates`) and two separate performance permissions (`view performance metrics`, `export performance metrics`). A direct reply with approval off needs both `create` and `send`. A review with no reply counts as needing one, and a person can also flag or clear it, where a clear records that no reply is needed. Acknowledged is a separate state meaning a person has looked at the review; setting or clearing the flag, or sending a reply, also acknowledges, and acknowledging alone leaves the flag untouched. No permission is granted to a shipped role on install.
+
+**Why.** Permissions say what a role may do and the approval switch says which steps a reply must pass, so keeping them apart means roles do not change when the switch does. An export is a bulk action with a different audience, and shared reply wording sits with a smaller group.
+
+**Rejected.** `send` alone as the direct-reply permission, one combined performance permission, managing templates under an existing permission, a manual-only or derived-only needs-reply flag, and default grants on install.
+
+**Companion.** `UAMS-Web/aether-listings-management#158`.
+
+## 2026-12-09: A review is visible when either of its entries is in the user's scope (UAMS-Web/aether-listings-management#166)
+
+**Decision.** A provider listing's review is visible when either its `people` entry or its `clinical_locations` entry is in the user's scope. A user in several groups sees the union of their groups' organizations. A review whose entries are in no organization is visible only to unscoped users (super users and holders of `configure collections`), and the daily sweep reports the count of those reviews. Visibility follows an entry's current organization, and an unpublished entry keeps its last organization.
+
+**Why.** Both sides answer to a review: a clinic for its location and a provider's group for the person. The review is already public, and requiring both entries would leave most provider reviews with nobody able to answer.
+
+**Rejected.** Both entries in scope, per-group visibility, a fallback group for reviews with no organization, and the organization at the time of the review (a moved clinic's reviews would stay with an owner who no longer manages it).
+
+**Companion.** `UAMS-Web/aether-listings-management#158`.
+
+## 2026-12-09: Reply approval is one global switch, never self-approved, with a shared queue and indefinite audit rows (UAMS-Web/aether-listings-management#151)
+
+**Decision.** The approval workflow has one global switch for the whole add-on. A reply can be approved by anyone holding `approve review replies` whose scope covers the review, never by its drafter, even with both permissions and including super users. Replies awaiting approval sit in a shared queue within the user's scope, and a person can assign one to an approver. Audit rows record who drafted, edited, approved, rejected and sent a reply, with a time and the reply text as approved. They are kept indefinitely by default, an operator can set a retention window, and deleting a stored review when Google stops returning it does not delete them.
+
+**Why.** The permission model already controls who can send, so a per-group switch would add a settings screen and a lookup on every reply for a need nobody has stated. A second person is the point of the workflow, so a drafter cannot approve their own reply. The audit rows are the record of what UAMS Health said, so they outlive the review.
+
+**Rejected.** A per-group or per-role switch, self-approval, a named approver list, owner assignment, routing by rating threshold (owner and threshold routing can be added later), deleting audit rows with the review, and a fixed purge window.
+
+**Companion.** `UAMS-Web/aether-listings-management#160`, `UAMS-Web/aether-listings-management#161`, `UAMS-Web/aether-listings-management#163`.
