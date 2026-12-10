@@ -14,7 +14,7 @@ final class InMemoryMetricStore implements MetricStore
     /** @var array<string, array{metric: DailyMetric, storedAt: string}> Rows by their hash. */
     private array $rows = [];
 
-    /** @var array<string, true> Hashes of purged rows. */
+    /** @var list<string> Hashes of purged rows. */
     private array $purged = [];
 
     public function __construct(private readonly RetentionPolicy $retention) {}
@@ -24,13 +24,13 @@ final class InMemoryMetricStore implements MetricStore
         $hash = CopyHash::metric($metric);
 
         // A purged row stays out while there is a limit
-        if ($this->retention->days() !== null && isset($this->purged[$hash])) {
+        if ($this->retention->days() !== null && in_array($hash, $this->purged, true)) {
             return false;
         }
 
         $this->rows[$hash] = [
             'metric' => $metric,
-            'storedAt' => $this->rows[$hash]['storedAt'] ?? (string) Timestamps::column($now),
+            'storedAt' => $this->rows[$hash]['storedAt'] ?? Timestamps::text($now),
         ];
 
         return true;
@@ -64,7 +64,7 @@ final class InMemoryMetricStore implements MetricStore
 
         foreach ($this->rows as $hash => $row) {
             if ($row['storedAt'] <= $cutoff) {
-                $this->purged[$hash] = true;
+                $this->purged[] = $hash;
                 unset($this->rows[$hash]);
                 $count++;
             }

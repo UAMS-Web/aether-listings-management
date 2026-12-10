@@ -21,10 +21,16 @@ final class Timestamps
      */
     public static function column(?DateTimeInterface $time): ?string
     {
-        if (! $time instanceof DateTimeInterface) {
-            return null;
-        }
+        return $time instanceof DateTimeInterface ? self::text($time) : null;
+    }
 
+    /**
+     * A time as text, as a column holds it.
+     *
+     * @param  DateTimeInterface  $time  Any time.
+     */
+    public static function text(DateTimeInterface $time): string
+    {
         return DateTimeImmutable::createFromInterface($time)->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
     }
 
@@ -35,9 +41,17 @@ final class Timestamps
      */
     public static function read(mixed $value): ?DateTimeImmutable
     {
-        $text = Values::str($value);
+        return Values::str($value) === '' ? null : self::parse($value);
+    }
 
-        return $text === '' ? null : new DateTimeImmutable($text, new DateTimeZone('UTC'));
+    /**
+     * A column value as a time, for a column that always holds one.
+     *
+     * @param  mixed  $value  What the column holds.
+     */
+    public static function parse(mixed $value): DateTimeImmutable
+    {
+        return new DateTimeImmutable(Values::str($value), new DateTimeZone('UTC'));
     }
 
     /**
@@ -48,8 +62,6 @@ final class Timestamps
      */
     public static function cutoff(DateTimeInterface $now, int $days): string
     {
-        $cutoff = DateTimeImmutable::createFromInterface($now)->setTimezone(new DateTimeZone('UTC'))->modify("-{$days} days");
-
-        return $cutoff->format('Y-m-d H:i:s.u');
+        return self::text(DateTimeImmutable::createFromInterface($now)->setTimezone(new DateTimeZone('UTC'))->modify("-{$days} days"));
     }
 }

@@ -17,7 +17,7 @@ final class InMemoryReviewStore implements ReviewStore
     /** @var array<string, ReviewState> Workflow state by review. */
     private array $states = [];
 
-    /** @var array<string, true> Hashes of purged versions. */
+    /** @var list<string> Hashes of purged versions. */
     private array $purged = [];
 
     public function __construct(private readonly RetentionPolicy $retention) {}
@@ -25,16 +25,16 @@ final class InMemoryReviewStore implements ReviewStore
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
         // A purged version stays out while there is a limit
-        if ($this->retention->days() !== null && isset($this->purged[CopyHash::review($review)])) {
+        if ($this->retention->days() !== null && in_array(CopyHash::review($review), $this->purged, true)) {
             return false;
         }
 
         $key = $this->key($review->location, $review->reviewId);
-        $version = (string) Timestamps::column($review->updatedAt);
+        $version = Timestamps::text($review->updatedAt);
 
         $this->reviews[$key][$version] = [
             'review' => $review,
-            'storedAt' => $this->reviews[$key][$version]['storedAt'] ?? (string) Timestamps::column($now),
+            'storedAt' => $this->reviews[$key][$version]['storedAt'] ?? Timestamps::text($now),
         ];
 
         return true;
@@ -94,7 +94,7 @@ final class InMemoryReviewStore implements ReviewStore
         foreach ($this->reviews as $key => $versions) {
             foreach ($versions as $version => $row) {
                 if ($row['storedAt'] <= $cutoff) {
-                    $this->purged[CopyHash::review($row['review'])] = true;
+                    $this->purged[] = CopyHash::review($row['review']);
                     unset($this->reviews[$key][$version]);
                     $count++;
                 }

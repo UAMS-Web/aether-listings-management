@@ -67,7 +67,13 @@ final class DatabaseReviewStore implements ReviewStore
             ->orderBy('review_updated_at')
             ->get();
 
-        return array_values($rows->map(fn (ReviewVersionRecord $row): StoredReview => $this->review($row->getAttributes()))->all());
+        $versions = [];
+
+        foreach ($rows as $row) {
+            $versions[] = $this->review($row->getAttributes());
+        }
+
+        return $versions;
     }
 
     public function state(string $location, string $reviewId): ReviewState
@@ -154,8 +160,8 @@ final class DatabaseReviewStore implements ReviewStore
             Values::str($row['location'] ?? null),
             Values::str($row['review_id'] ?? null),
             (int) Values::str($row['rating'] ?? null),
-            new DateTimeImmutable(Values::str($row['review_created_at'] ?? null).' UTC'),
-            new DateTimeImmutable(Values::str($row['review_updated_at'] ?? null).' UTC'),
+            Timestamps::parse($row['review_created_at'] ?? null),
+            Timestamps::parse($row['review_updated_at'] ?? null),
             $this->text($row['comment'] ?? null),
             $this->text($row['reviewer_name'] ?? null),
             $this->text($row['reviewer_photo_url'] ?? null),

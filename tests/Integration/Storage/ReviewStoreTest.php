@@ -211,3 +211,29 @@ it('starts a new count for a review deleted and fetched again', function (string
 it('is bound to the database store when reviews are on', function (): void {
     expect(app(ReviewStore::class))->toBeInstanceOf(DatabaseReviewStore::class);
 });
+
+it('keeps reviews apart by location and by review ID', function (string $class): void {
+    $store = reviewStore($class, new FixedRetention);
+    $store->save(review(), at('2026-01-05'));
+
+    // Neither the same ID elsewhere nor another ID here is stored yet
+    expect($store->saveState('locations/2', 'r1', new ReviewState(needsReply: true)))->toBeFalse()
+        ->and($store->saveState('locations/1', 'r2', new ReviewState(needsReply: true)))->toBeFalse();
+
+    $store->save(review(location: 'locations/2'), at('2026-01-05'));
+    $store->save(review(id: 'r2'), at('2026-01-05'));
+    $store->saveState('locations/1', 'r1', new ReviewState(needsReply: false));
+
+    expect($store->state('locations/2', 'r1')->needsReply)->toBeNull()
+        ->and($store->state('locations/1', 'r2')->needsReply)->toBeNull();
+
+    $store->saveState('locations/2', 'r1', new ReviewState(needsReply: true));
+    $store->saveState('locations/1', 'r2', new ReviewState(needsReply: true));
+    $store->delete('locations/1', 'r1');
+
+    expect($store->find('locations/1', 'r1'))->toBeNull()
+        ->and($store->find('locations/2', 'r1'))->not->toBeNull()
+        ->and($store->find('locations/1', 'r2'))->not->toBeNull()
+        ->and($store->state('locations/2', 'r1')->needsReply)->toBeTrue()
+        ->and($store->state('locations/1', 'r2')->needsReply)->toBeTrue();
+})->with('review stores');

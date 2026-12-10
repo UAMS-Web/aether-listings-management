@@ -17,7 +17,7 @@ final class CopyHash
      */
     public static function review(StoredReview $review): string
     {
-        return self::of(['review', $review->location, $review->reviewId, (string) Timestamps::column($review->updatedAt)]);
+        return self::of(['review', $review->location, $review->reviewId, Timestamps::text($review->updatedAt)]);
     }
 
     /**

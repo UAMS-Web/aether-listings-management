@@ -45,7 +45,12 @@ it('adds the limit toggle, on by default, and the day count, shown while it is o
         ->and($days->type())->toBe('integer')
         ->and($days->defaultValue())->toBe(30)
         ->and($days->get('if'))->toBe(['limit_retention' => true])
-        ->and($days->get('validate'))->toBe(['integer', 'min:1']);
+        ->and($days->get('validate'))->toBe(['integer', 'min:1'])
+        ->and($toggle->get('display'))->toBe('Limit how long Google data is stored')
+        ->and($toggle->get('instructions'))->toContain('deleted once they have been stored')
+        ->and($days->get('display'))->toBe('Days to keep')
+        ->and($days->get('instructions'))->toBe('Counted from the day a copy was first stored.')
+        ->and(data_get(RetentionSettings::blueprint(), 'tabs.main.sections.0.display'))->toBe('Google data retention');
 });
 
 it('is the policy the stores are given', function (): void {
@@ -68,6 +73,7 @@ it('reads the saved settings', function (array $values, ?int $days): void {
     'more than 30 days' => [['retention_days' => '400'], 400],
     'the limit off' => [['limit_retention' => false, 'retention_days' => 7], null],
     'the limit off as text' => [['limit_retention' => 'false'], null],
+    'a toggle saved empty' => [['limit_retention' => null], 30],
     'zero days' => [['retention_days' => 0], 30],
     'text for days' => [['retention_days' => 'forever'], 30],
 ]);

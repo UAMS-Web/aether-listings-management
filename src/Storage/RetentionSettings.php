@@ -66,14 +66,15 @@ final class RetentionSettings implements RetentionPolicy
      */
     public function days(): ?int
     {
-        $settings = Addon::get(self::PACKAGE)->settings();
+        // The saved values: Statamic's resolved ones read an empty toggle and an off one alike
+        $settings = Addon::get(self::PACKAGE)->settings()->raw();
 
         // The limit is on unless it was saved as off
-        if (! filter_var($settings->get('limit_retention') ?? true, FILTER_VALIDATE_BOOL)) {
+        if (! filter_var($settings['limit_retention'] ?? true, FILTER_VALIDATE_BOOL)) {
             return null;
         }
 
-        $days = filter_var($settings->get('retention_days'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $days = filter_var($settings['retention_days'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
         return is_int($days) ? $days : self::DEFAULT_DAYS;
     }

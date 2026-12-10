@@ -47,7 +47,13 @@ final class DatabaseMetricStore implements MetricStore
             ->orderBy('date')
             ->get();
 
-        return array_values($rows->map(fn (DailyMetricRecord $row): DailyMetric => $this->metric($row->getAttributes()))->all());
+        $metrics = [];
+
+        foreach ($rows as $row) {
+            $metrics[] = $this->metric($row->getAttributes());
+        }
+
+        return $metrics;
     }
 
     public function purge(DateTimeImmutable $now): int
