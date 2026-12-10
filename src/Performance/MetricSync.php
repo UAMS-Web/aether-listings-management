@@ -20,7 +20,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
  * Read every synced listing's daily metrics into the store.
  *
  * A listing read for the first time gets every day Google still returns. After
- * that, each read starts a week before the day the last complete one reached,
+ * that, each read starts two weeks before the day the last complete one reached,
  * which picks up late and revised days, and any a missed run left behind.
  */
 final readonly class MetricSync
@@ -54,8 +54,15 @@ final readonly class MetricSync
     /** How far back a listing's first read asks, well past what Google was seen to keep. */
     private const string BACKFILL = '-5 years';
 
-    /** How far before the last day reached each later read starts. */
-    private const string REREAD = '-6 days';
+    /**
+     * How far before the last day reached each later read starts. Google was seen
+     * to be 3 to 6 days behind, so two weeks leaves room for a slow spell: a day
+     * not yet processed reads as zero, and is only found by asking again.
+     */
+    private const string REREAD = '-13 days';
+
+    /** The refusals in a row after which a listing is given up until the next run. */
+    public const int MOST_REFUSALS = 5;
 
     /**
      * How far back a zero is believed. Google was seen to return about 18 months,
@@ -121,7 +128,7 @@ final readonly class MetricSync
     public function read(int $listings, DateTimeImmutable $now): bool
     {
         while ($listings > 0) {
-            $record = MetricSyncRecord::query()->where('status', self::PENDING)->orderBy('id')->first();
+            $record = MetricSyncRecord::query()->where('status', self::PENDING)->orderBy('attempts')->orderBy('id')->first();
 
             if ($record === null) {
                 return false;
@@ -174,8 +181,25 @@ final readonly class MetricSync
 
         try {
             $series = $this->performance->multiDaily($listing, self::METRICS, $from, $to);
-        } catch (RateLimitedException|UnavailableException $passing) {
-            throw $passing;
+        } catch (UnavailableException $unavailableException) {
+            throw $unavailableException;
+        } catch (RateLimitedException $rateLimitedException) {
+            // A used-up quota is not the listing's doing, so it is not counted against it
+            if (! $rateLimitedException->daily) {
+                $attempts = (int) Values::str($row['attempts'] ?? null) + 1;
+                $record->forceFill(['attempts' => $attempts]);
+
+                // One listing Google keeps failing on must not be asked for without end
+                if ($attempts >= self::MOST_REFUSALS) {
+                    $record->forceFill(['status' => self::FAILED, 'reason' => $rateLimitedException->getMessage()])->save();
+
+                    return;
+                }
+
+                $record->save();
+            }
+
+            throw $rateLimitedException;
         } catch (ApiException $apiException) {
             $record->forceFill(['status' => self::FAILED, 'reason' => $apiException->getMessage()])->save();
 
@@ -184,9 +208,14 @@ final readonly class MetricSync
 
         $missing = $this->store($listing, $series, $from, $to, $now);
 
-        $record->forceFill($missing === []
-            ? ['status' => self::DONE, 'read_through' => $to->format('Y-m-d')]
-            : ['status' => self::INCOMPLETE, 'reason' => 'Google left out days of '.implode(', ', $missing)])->save();
+        // Only where the listing still starts where this read did: a backfill asked
+        // for while it ran stays to be read
+        MetricSyncRecord::query()
+            ->whereKey($record->getKey())
+            ->where('read_through', $row['read_through'] ?? null)
+            ->update(['attempts' => 0] + ($missing === []
+                ? ['status' => self::DONE, 'read_through' => $to->format('Y-m-d')]
+                : ['status' => self::INCOMPLETE, 'reason' => 'Google left out days of '.implode(', ', $missing)]));
     }
 
     /**

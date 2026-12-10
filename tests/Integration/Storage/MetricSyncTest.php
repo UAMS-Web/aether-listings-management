@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Queue;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
@@ -54,6 +55,9 @@ final class FakePerformance
 
     public FakeTransport $transport;
 
+    /** Run once while the next metrics reply is on its way. */
+    public ?Closure $meanwhile = null;
+
     public function __construct()
     {
         $this->transport = new FakeTransport(function (string $method, string $url): ?HttpResponse {
@@ -69,6 +73,11 @@ final class FakePerformance
             $from = self::date($url, 'startDate');
             $to = self::date($url, 'endDate');
             $this->asked[] = ['listing' => $listing, 'from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d')];
+
+            if ($this->meanwhile instanceof Closure) {
+                ($this->meanwhile)();
+                $this->meanwhile = null;
+            }
 
             if (isset($this->answers[$listing])) {
                 return $this->answers[$listing];
@@ -207,7 +216,7 @@ test('a backfill stores each figure Google returns, and repeating it adds nothin
         ->and($this->google->asked[1]['from'])->toBe('2021-03-09');
 });
 
-test('the daily run starts a week before the last day reached, stores new days and replaces revised ones', function (): void {
+test('the daily run starts two weeks before the last day reached, stores new days and replaces revised ones', function (): void {
     $this->google->values = ['locations/1 CALL_CLICKS 2026-03-08' => 5];
     syncMetrics();
 
@@ -216,7 +225,7 @@ test('the daily run starts a week before the last day reached, stores new days a
     syncMetrics();
 
     expect(figures())->toBe(['2026-03-08' => 8, '2026-03-10' => 1])
-        ->and($this->google->asked[1])->toBe(['listing' => 'locations/1', 'from' => '2026-03-03', 'to' => '2026-03-10']);
+        ->and($this->google->asked[1])->toBe(['listing' => 'locations/1', 'from' => '2026-02-24', 'to' => '2026-03-10']);
 });
 
 test('a run after missed days starts from the last day reached', function (): void {
@@ -225,7 +234,7 @@ test('a run after missed days starts from the last day reached', function (): vo
     $this->travelTo('2026-04-20 06:00:00');
     syncMetrics();
 
-    expect($this->google->asked[1])->toBe(['listing' => 'locations/1', 'from' => '2026-03-03', 'to' => '2026-04-19']);
+    expect($this->google->asked[1])->toBe(['listing' => 'locations/1', 'from' => '2026-02-24', 'to' => '2026-04-19']);
 });
 
 test('a day that reads as zero drops the saved figure, and repeating it changes nothing', function (): void {
@@ -313,6 +322,68 @@ test('a queue that runs the job at once reports a read it cannot make', function
 
     expect(syncMetrics(exit: 1))->toContain('Quota exceeded for requests per day')
         ->not->toContain('The metrics run is queued.');
+});
+
+test('a listing Google keeps refusing is read after the others and given up after five refusals', function (): void {
+    $this->google->listings = ['locations/1', 'locations/2'];
+    $this->google->answers['locations/1'] = FakeTransport::json(['error' => ['message' => 'Backend error']], 500);
+    metricSync()->plan();
+    $read = static fn (): bool => metricSync()->read(1, now()->toDateTimeImmutable());
+
+    expect($read)->toThrow(RateLimitedException::class)
+        ->and($read())->toBeTrue()
+        ->and(array_column(metricSync()->results(), 'status'))->toBe(['pending', 'done']);
+
+    for ($refusals = 1; $refusals < 4; $refusals++) {
+        expect($read)->toThrow(RateLimitedException::class);
+    }
+
+    expect($read())->toBeFalse()
+        ->and(metricSync()->results()[0])->toMatchArray(['status' => 'failed', 'reason' => 'Google API GET failed (500): Backend error']);
+
+    // The next run asks once, and does not wait on it again
+    metricSync()->plan();
+
+    expect(metricSync()->read(5, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and(array_column(metricSync()->results(), 'status'))->toBe(['failed', 'done']);
+});
+
+test('a read that succeeds starts the count of refusals again', function (): void {
+    $this->google->answers['locations/1'] = FakeTransport::json(['error' => ['message' => 'Backend error']], 503);
+    metricSync()->plan();
+
+    expect(fn (): bool => metricSync()->read(1, now()->toDateTimeImmutable()))->toThrow(RateLimitedException::class)
+        ->and(MetricSyncRecord::query()->value('attempts'))->toEqual(1);
+
+    unset($this->google->answers['locations/1']);
+    metricSync()->read(1, now()->toDateTimeImmutable());
+
+    expect(MetricSyncRecord::query()->value('attempts'))->toEqual(0);
+});
+
+test('a used-up daily quota is not counted against the listing', function (): void {
+    $this->google->answers['locations/1'] = FakeTransport::json(['error' => ['message' => 'Quota exceeded for requests per day']], 429);
+    metricSync()->plan();
+
+    for ($refusals = 0; $refusals < 6; $refusals++) {
+        expect(fn (): bool => metricSync()->read(1, now()->toDateTimeImmutable()))->toThrow(RateLimitedException::class);
+    }
+
+    expect(metricSync()->results()[0]['status'])->toBe('pending')
+        ->and(MetricSyncRecord::query()->value('attempts'))->toEqual(0);
+});
+
+test('a backfill asked for while a listing is being read stays to be read', function (): void {
+    syncMetrics();
+    metricSync()->plan();
+
+    // Another process asks for a backfill while this listing's reply is on its way
+    $this->google->meanwhile = static function (): void {
+        MetricSyncRecord::query()->update(['read_through' => null, 'status' => MetricSync::PENDING]);
+    };
+
+    expect(metricSync()->read(1, now()->toDateTimeImmutable()))->toBeTrue()
+        ->and(metricSync()->results()[0])->toMatchArray(['status' => 'pending', 'readThrough' => '']);
 });
 
 test('a read that gets no answer keeps the listing to be read', function (): void {

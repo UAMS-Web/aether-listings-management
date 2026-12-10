@@ -67,7 +67,8 @@ A review edited since it was stored keeps its earlier text as a version of its o
 With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. The site supplies the same two bindings as for the review import, `Transport` and `Notifications\ReviewListingLookup`; without them the scheduled run is skipped.
 
 - A listing read for the first time gets every day Google still returns. Google was seen to keep about 18 months.
-- Later runs start a week before the last day reached, so late and revised days replace what was stored, and a missed run loses nothing.
+- Later runs start two weeks before the last day reached, so a day Google processes late or revises within that time is stored, and a missed run loses nothing. A day processed later than that needs `--backfill`.
+- A listing Google refuses to answer for the moment (429, 500, 502, 503 or 504) goes to the back of the line, and is `failed` after five refusals in a row. A used-up daily quota is not counted.
 - A day Google reports as zero stores no figure, and drops one stored earlier. A figure that comes back keeps its first stored date for [retention](#data-retention). Zeros older than 17 months are ignored, so a day Google no longer keeps does not erase what was stored.
 - A listing whose reply lacks a metric or a day is `incomplete`: what came back is stored, and the next run asks again from the same place. A listing Google refuses is `failed` with the reason. Both are logged.
 - `--backfill` asks again for every day, and `--report` shows where each listing stands.

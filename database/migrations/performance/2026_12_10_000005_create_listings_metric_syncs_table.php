@@ -23,6 +23,7 @@ return new class extends Migration
             $table->string('status', 20)->index();
             $table->date('read_through')->nullable();
             $table->text('reason')->nullable();
+            $table->unsignedSmallInteger('attempts')->default(0);
         });
     }
 
