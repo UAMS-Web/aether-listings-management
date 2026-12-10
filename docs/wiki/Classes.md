@@ -1,4 +1,4 @@
-Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The classes below, all in `BusinessProfile\`, are called by the site. [Storage](#storage) lists what the switches add.
+Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The classes below, all in `BusinessProfile\`, are called by the site. None of the gateways stores anything. [Storage](#storage) lists what the switches add.
 
 Nothing in them reads Laravel's configuration or touches the network by itself: the site passes in the settings, and a `Transport` it binds sends each request.
 
@@ -26,6 +26,10 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `CreateQuotaStore`, `InMemoryCreateQuotaStore` | Where the quota keeps its pause and counts. The in-memory store lasts one run; a site supplies one that outlives a request. |
 | `StoreCodeComparison` | Lists the store codes the content and the existing listings do not share. See [Store codes](Store-codes.md). |
 | `Values` | Narrowing for values read from decoded JSON and entry data. Internal. |
+| `ReviewsGateway`, `V4ReviewsGateway` | Read a listing's reviews a page at a time, the reviews of up to 50 listings in one call or one review, and post or delete a reply. Returns `Review`, `Reviewer`, `ReviewReply` and `ReviewPage`. |
+| `NotificationsGateway` | Read and set an account's `NotificationSetting`: the Pub/Sub topic and the notification types. |
+| `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
+| `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
 
 ## Storage
 
