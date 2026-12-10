@@ -16,7 +16,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  *   child. A provider's is `{person_slug}_{location_slug}`, with the location's
  *   own slug even when it is a child.
  * - A provider gets one listing per location it practices at, titled
- *   `UAMS Health - <name> - <location>`.
+ *   `<brand> - <name> - <location>`, the brand being the location's silo's `title_brand`.
  * - A location's title prefix, description and attributes are read from its
  *   parent when it has one, as the WordPress sync read them.
  * - A location's regular and special hours are its own, and a provider's
@@ -75,10 +75,11 @@ final readonly class FieldMapper
      *
      * @param  string  $name  The provider's name.
      * @param  string  $location  The location's title, or empty.
+     * @param  string  $brand  The brand the title leads with, from the location's silo.
      */
-    public static function providerTitle(string $name, string $location): string
+    public static function providerTitle(string $name, string $location, string $brand = Silos::DEFAULT_TITLE_BRAND): string
     {
-        $title = 'UAMS Health - '.trim($name);
+        $title = $brand.' - '.trim($name);
         $location = trim($location);
 
         return $location === '' ? $title : $title.' - '.$location;
@@ -115,7 +116,8 @@ final readonly class FieldMapper
         $fields = [];
         $title = self::decode($location->title);
         if ($title !== '') {
-            $fields['title'] = ($source->isOn($handles['prefix'] ?? null) ? 'UAMS Health - ' : '').$title;
+            $prefix = $source->isOn($handles['prefix'] ?? null) ? $silos->locationPrefix($this->silo($location, $silos)) : '';
+            $fields['title'] = ($prefix === '' ? '' : $prefix.' - ').$title;
         }
 
         // Street, then building, floor and suite
@@ -162,7 +164,7 @@ final readonly class FieldMapper
             $fields = [];
 
             if ($name !== '') {
-                $fields['title'] = self::providerTitle($name, self::decode($location->title));
+                $fields['title'] = self::providerTitle($name, self::decode($location->title), $silos->titleBrand($this->silo($location, $silos)));
             }
 
             // Street, building, then the location's name (a child's parent first) without its place

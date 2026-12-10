@@ -9,7 +9,7 @@ A location gives one listing.
 | Part | How it is read |
 | --- | --- |
 | Store code | The location's slug, or `<parent slug>_<child slug>` for a child. See [Store codes](Store-codes.md). |
-| Title | The entry's title with HTML entities decoded (`&amp;` is sent as `&`). It is prefixed with `UAMS Health - ` when the entry, or its parent for a child, has the prefix toggle on. |
+| Title | The entry's title with HTML entities decoded (`&amp;` is sent as `&`). It is prefixed with the silo's `location_prefix` (`UAMS Health - ` unless the silo sets another or none) when the entry, or its parent for a child, has the prefix toggle on. |
 | Address | The street, building, floor and suite, in that order, as address lines, with city, state, postal code, region `US` and language `en`. It is sent only when there is at least one line, a city, a state and a postal code. A child inherits its parent's address through the resolved handles unless it overrides it. |
 | Coordinates | Both `lat` and `lng`, or neither. |
 | Phone | The location's own phone, never its parent's. |
@@ -29,7 +29,7 @@ A provider gets one listing per location it practices at.
 | Part | How it is read |
 | --- | --- |
 | Store code | `<person slug>_<location slug>`, using the location's own slug even when it is a child. |
-| Title | `UAMS Health - <name> - <location>`. The location is left off when it has no title. A provider at several locations has one listing per location, so the title names the location. |
+| Title | `<brand> - <name> - <location>`, the brand being the silo's `title_brand` (`UAMS Health` unless the silo sets another). The location is left off when it has no title. A provider at several locations has one listing per location, so the title names the location. |
 | Address | The location's street and building, then the location's name without the place it is "in", "at" or "on", then the city, state and postal code. For a child location the parent's name comes before the child's. |
 | Description | The first description handle with text. With none, `<short name> is a <clinical title> at <location> employed by UAMS Health.`, or `a health care provider` when there is no clinical title. |
 | Categories | See [Categories](#categories), read from the provider's own field. |

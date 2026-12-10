@@ -43,6 +43,17 @@ function mapperSilos(): Silos
 }
 
 /**
+ * A silo set where the partner brand leads its provider titles with its own name and prefixes no location.
+ */
+function brandedSilos(): Silos
+{
+    return Silos::fromConfig([
+        'main' => ['brand' => null, 'accounts' => ['provider' => 'accounts/mp', 'location' => 'accounts/ml']],
+        'partner' => ['brand' => 'partner-health', 'title_brand' => "Partner's Health", 'location_prefix' => '', 'accounts' => ['provider' => 'accounts/pp', 'location' => 'accounts/pl']],
+    ], [], true);
+}
+
+/**
  * A location entry with a full set of values.
  *
  * @param  array<array-key, mixed>  $values  Value overrides.
@@ -452,6 +463,21 @@ it('reads a non-breaking space around a description or a title as nothing', func
         ->and(FieldMapper::cleanDescription('&nbsp; About the clinic.&nbsp;'))->toBe('About the clinic.')
         ->and(FieldMapper::trimText("\u{00A0} text \u{00A0}\n"))->toBe('text')
         ->and(FieldMapper::trimText("\xB1 bad utf-8 "))->toBe("\xB1 bad utf-8");
+});
+
+it("leads a provider title with its location's silo brand, and prefixes a location only where its silo does", function (): void {
+    // The same provider and location in the default silo and in the partner silo
+    $main = locationEntry();
+    $partner = locationEntry(values: ['brand_organization_query' => true, 'brand_organization' => 'partner-health']);
+    $person = personEntry();
+
+    $mainTitles = [mapper()->locationItem($main, brandedSilos())->fields['title'], mapper()->providerItems($person, [$main], brandedSilos())[0]->fields['title']];
+    $partnerTitles = [mapper()->locationItem($partner, brandedSilos())->fields['title'], mapper()->providerItems($person, [$partner], brandedSilos())[0]->fields['title']];
+
+    // Expect the default brand and prefix in the default silo; the partner brand and no prefix in the other
+    expect($mainTitles)->toBe(['UAMS Health - West Clinic in Little Rock', 'UAMS Health - Jane Q. Doe, MD - West Clinic in Little Rock'])
+        ->and($partnerTitles)->toBe(['West Clinic in Little Rock', "Partner's Health - Jane Q. Doe, MD - West Clinic in Little Rock"])
+        ->and(FieldMapper::providerTitle('Jane', 'Clinic', "Arkansas Children's"))->toBe("Arkansas Children's - Jane - Clinic");
 });
 
 it('trims the location in the fallback description', function (): void {
