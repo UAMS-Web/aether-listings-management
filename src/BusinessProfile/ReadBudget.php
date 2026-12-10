@@ -40,6 +40,9 @@ final class ReadBudget
     public function __construct(private readonly int $perMinute = self::PER_MINUTE, ?Closure $clock = null, ?Closure $wait = null)
     {
         $this->clock = $clock ?? time(...);
+
+        // Without the injected pause every retry test sleeps for real, and the run times out instead of failing
+        // @pest-mutate-ignore: CoalesceRemoveLeft
         $this->wait = $wait ?? sleep(...);
     }
 
