@@ -45,3 +45,9 @@ it('writes times in UTC and reads them back', function (): void {
         ->and(Timestamps::read(null))->toBeNull()
         ->and(Timestamps::cutoff($local, 30))->toBe('2025-12-02 12:00:00.125000');
 });
+
+it('reaches back no more than a thousand years, whatever the day count', function (): void {
+    $now = new DateTimeImmutable('2026-01-01 00:00:00', new DateTimeZone('UTC'));
+
+    expect(Timestamps::cutoff($now, PHP_INT_MAX))->toBe('1026-09-01 00:00:00.000000');
+});
