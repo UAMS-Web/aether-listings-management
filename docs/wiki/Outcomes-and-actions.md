@@ -33,12 +33,12 @@ An outcome is settled when it is final for the content it was decided from. A re
 
 ## Updates
 
-An update compares only the fields the sync owns: `title`, `storefrontAddress`, `latlng`, `phoneNumbers`, `websiteUri`, `categories`, `profile`, `regularHours` and `specialHours`. A field the content does not state is never compared, so the sync cannot clear it. Photos, posts and questions belong to people and are never touched, except that missing photos are added.
+An update compares only the fields the sync owns: `title`, `storefrontAddress`, `phoneNumbers`, `websiteUri`, `categories`, `profile`, `regularHours` and `specialHours`. A field the content does not state is never compared, so the sync cannot clear it. The pin (`latlng`) is sent on a create and never on an update: Google refuses a pin update on a listing whose pin it manages, and one refused field fails the whole patch. Photos, posts and questions belong to people and are never touched, except that missing photos are added.
 
 Values are compared after normalization, so a formatting difference is not a change:
 
 - Phone numbers compare by digits, without the United States country code (`+15016868149` and `(501) 686-8149` are the same).
-- Coordinates compare to five places.
+- Titles and descriptions compare with every run of white space (a non-breaking space, a double space, a tab) reduced to one space, because Google stores them that way.
 - Categories compare by resource name, the additional ones in any order.
 - Hours compare as periods in any order, and special hours only from today on.
 
