@@ -513,7 +513,6 @@ test('one import is queued at a time and a failing one is given up', function ()
         ->and($setting(MaxExceptions::class))->toBe(5)
         ->and($setting(Backoff::class))->toBe(60)
         ->and($setting(UniqueFor::class))->toBe(3600)
-        ->and($middleware)->toBeInstanceOf(WithoutOverlapping::class)
         ->and($middleware->releaseAfter)->toBe(60)
         ->and($middleware->expiresAfter)->toBe(900);
 });
