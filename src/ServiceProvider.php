@@ -10,7 +10,17 @@ use Illuminate\Support\Facades\Gate;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
+use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
+use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
@@ -96,6 +106,8 @@ class ServiceProvider extends AddonServiceProvider
         if ($reviews) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
+            $this->bindReviewImport();
+            $this->commands([ImportListingReviews::class]);
             Gate::policy(StoredReview::class, ReviewPolicy::class);
 
             // A permission name asked about a review would be answered from the role alone,
@@ -110,6 +122,35 @@ class ServiceProvider extends AddonServiceProvider
 
         Permissions::register($reviews, $performance);
         $this->registerSettingsBlueprint(RetentionSettings::blueprint());
+    }
+
+    /**
+     * Bind what the review import needs, each only where the site has not. The
+     * site supplies the `Transport` and the `ReviewListingLookup`.
+     */
+    private function bindReviewImport(): void
+    {
+        // Kept for the life of the process, so a queue worker reuses the token and the pace of reads
+        $this->app->bindIf(Client::class, static fn (Application $app): Client => new Client(
+            new Credentials(
+                Values::str(config('aether-listings-management.credentials.client_id')),
+                Values::str(config('aether-listings-management.credentials.client_secret')),
+                Values::str(config('aether-listings-management.credentials.refresh_token')),
+            ),
+            $app->make(Transport::class),
+        ), true);
+
+        $this->app->bindIf(ReviewsGateway::class, static fn (Application $app): ReviewsGateway => new V4ReviewsGateway($app->make(Client::class)), true);
+
+        $this->app->bindIf(ReviewImport::class, static fn (Application $app): ReviewImport => new ReviewImport(
+            $app->make(Client::class),
+            $app->make(ReviewsGateway::class),
+            $app->make(ReviewListingLookup::class),
+            $app->make(ReviewStore::class),
+            // Only the account groups are read, so whether this is production changes nothing
+            // @pest-mutate-ignore: FalseToTrue
+            Silos::fromConfig(config('aether-listings-management.silos'), config('aether-listings-management.modes'), false),
+        ));
     }
 
     /**

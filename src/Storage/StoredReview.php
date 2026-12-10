@@ -26,6 +26,7 @@ final readonly class StoredReview
      * @param  ?string  $replyPolicyViolation  Why Google rejected the reply.
      * @param  ?string  $locationEntryId  The location entry the listing belongs to.
      * @param  ?string  $providerEntryId  The provider entry, for a provider's listing.
+     * @param  bool  $reviewerAnonymous  Whether the author chose to stay anonymous.
      */
     public function __construct(
         public string $location,
@@ -42,5 +43,6 @@ final readonly class StoredReview
         public ?string $replyPolicyViolation = null,
         public ?string $locationEntryId = null,
         public ?string $providerEntryId = null,
+        public bool $reviewerAnonymous = false,
     ) {}
 }
