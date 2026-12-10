@@ -6,6 +6,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Import;
 
 use DateTimeImmutable;
 use Exception;
+use Illuminate\Support\Facades\Log;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
@@ -13,6 +14,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReadBudget;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Review;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
@@ -64,12 +66,13 @@ final readonly class ReviewImport
     /**
      * Start a new import, forgetting the last one: find the listings the site syncs.
      *
-     * An account group Google refuses is named in the plan and the others are still
-     * planned. Nothing is replaced when the token exchange fails, or when Google
-     * still asks to slow down, so a passing limit never leaves listings out.
+     * An account group Google refuses is named in the plan and logged, and the
+     * others are still planned. Nothing is replaced when Google cannot be reached,
+     * refuses the sign-in or still asks to slow down, so a passing failure never
+     * leaves listings out, nor when every account group is refused.
      *
      * @throws RateLimitedException When Google still asks to slow down after the retries.
-     * @throws ApiException When Google gives no access token.
+     * @throws UnavailableException When Google cannot be reached or refuses the sign-in.
      */
     public function plan(): Plan
     {
@@ -83,10 +86,11 @@ final readonly class ReviewImport
         foreach ($this->accounts() as $account) {
             try {
                 $listings = $this->budget->read(fn (): array => $this->client->listings($account));
-            } catch (RateLimitedException $rateLimitedException) {
-                throw $rateLimitedException;
+            } catch (RateLimitedException|UnavailableException $passing) {
+                throw $passing;
             } catch (ApiException $apiException) {
                 $refused[$account] = $apiException->getMessage();
+                Log::warning('The review import could not read the listings of '.$account.': '.$apiException->getMessage());
 
                 continue;
             }
@@ -111,15 +115,17 @@ final readonly class ReviewImport
             }
         }
 
-        // The old import goes and the new one arrives together
-        ReviewImportRecord::query()->getConnection()->transaction(function () use ($rows): void {
-            ReviewImportSeenRecord::query()->delete();
-            ReviewImportRecord::query()->delete();
+        // The old import goes and the new one arrives together, unless nothing could be listed at all
+        if ($rows !== [] || $refused === []) {
+            ReviewImportRecord::query()->getConnection()->transaction(function () use ($rows): void {
+                ReviewImportSeenRecord::query()->delete();
+                ReviewImportRecord::query()->delete();
 
-            foreach ($rows as $row) {
-                ReviewImportRecord::query()->create($row);
-            }
-        });
+                foreach ($rows as $row) {
+                    ReviewImportRecord::query()->create($row);
+                }
+            });
+        }
 
         return new Plan(count($rows), $unmatched, $refused);
     }
@@ -134,7 +140,7 @@ final readonly class ReviewImport
      * @return bool Whether any listing is still to be read.
      *
      * @throws RateLimitedException When Google still asks to slow down after the retries; the place is kept.
-     * @throws ApiException When Google gives no access token.
+     * @throws UnavailableException When Google cannot be reached or refuses the sign-in; the place is kept.
      */
     public function read(int $pages, DateTimeImmutable $now): bool
     {
@@ -196,8 +202,8 @@ final readonly class ReviewImport
 
         try {
             $page = $this->reviews->page($account, $listing, $token === '' ? null : $token);
-        } catch (RateLimitedException $rateLimitedException) {
-            throw $rateLimitedException;
+        } catch (RateLimitedException|UnavailableException $passing) {
+            throw $passing;
         } catch (ApiException $apiException) {
             // A saved token can lapse while the run is stopped, so the listing is read once more from the start
             if ($token !== '' && ! $record->getAttribute('restarted')) {

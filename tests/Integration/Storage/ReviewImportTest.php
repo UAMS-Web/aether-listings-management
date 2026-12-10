@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Queue\Attributes\Backoff;
 use Illuminate\Queue\Attributes\MaxExceptions;
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\Attributes\Tries;
-use Illuminate\Queue\Attributes\UniqueFor;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -14,6 +14,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ImportReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Import\Plan;
@@ -504,14 +505,14 @@ test('a slowed read keeps its place and the job waits', function (string $messag
     'a limit by the day' => ['Quota exceeded for requests per day', ImportReviews::QUOTA_USED, 0],
 ]);
 
-test('one import is queued at a time and a failing one is given up', function (): void {
+test('a job outlasts the read retries and gives up after repeated failures', function (): void {
     $setting = static fn (string $attribute): mixed => new ReflectionClass(ImportReviews::class)->getAttributes($attribute)[0]->getArguments()[0];
     $middleware = (new ImportReviews)->middleware()[0];
 
     expect($setting(Tries::class))->toBe(0)
         ->and($setting(MaxExceptions::class))->toBe(5)
         ->and($setting(Backoff::class))->toBe(60)
-        ->and($setting(UniqueFor::class))->toBe(3600)
+        ->and($setting(Timeout::class))->toBe(300)
         ->and($middleware->releaseAfter)->toBe(60)
         ->and($middleware->expiresAfter)->toBe(900);
 });
@@ -549,4 +550,50 @@ test('a slowed listing read stops the run and keeps the last import', function (
     expect(runImport(['--fresh' => true], exit: 1))->toContain('Google API GET failed (429): Quota exceeded for requests per day');
 
     expect(importedCounts())->toHaveCount(1);
+});
+
+test('a read that gets no answer keeps the listing and its place', function (int $status): void {
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2');
+    $this->google->pages['locations/1?p2'] = new HttpResponse($status, '');
+    reviewImport()->plan();
+
+    expect(fn (): bool => reviewImport()->read(5, now()->toDateTimeImmutable()))->toThrow(UnavailableException::class)
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'pending', 'seen' => 1])
+        ->and(ReviewImportRecord::query()->value('page_token'))->toBe('p2')
+        ->and(ReviewImportRecord::query()->value('restarted'))->toBeFalsy();
+})->with([
+    'nothing sent' => [0],
+    'a token Google no longer takes' => [401],
+]);
+
+test('account groups that cannot be reached or are all refused keep the last import', function (): void {
+    $this->google->page('locations/1', [googleReview('a')], total: 1);
+    runImport();
+    $log = Log::spy();
+
+    $this->google->accounts = ['accounts/1' => new HttpResponse(0, '')];
+
+    expect(runImport(['--fresh' => true], exit: 1))->toContain('Google API GET failed (0)')
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
+
+    $this->google->accounts = ['accounts/1' => FakeTransport::json(['error' => ['message' => 'No access']], 403)];
+
+    expect(runImport(['--fresh' => true], exit: 1))->toContain('Listings to import: 0.')
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
+
+    $log->shouldHaveReceived('warning')->with('The review import could not read the listings of accounts/1: Google API GET failed (403): No access')->once();
+});
+
+test('a queue that runs the job at once reports a read it cannot make', function (): void {
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2');
+    $this->google->pages['locations/1?p2'] = FakeTransport::json(['error' => ['message' => 'Quota exceeded for requests per day']], 429);
+
+    expect(runImport(exit: 1))->toContain('Quota exceeded for requests per day')
+        ->not->toContain('The import is queued.')
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'pending', 'seen' => 1]);
+
+    $this->google->page('locations/1', [googleReview('b')], token: 'p2');
+
+    expect(runImport())->toContain('Carrying on the unfinished import.', 'The import is queued.')
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 2]);
 });

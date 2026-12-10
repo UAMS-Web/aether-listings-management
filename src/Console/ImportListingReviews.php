@@ -64,7 +64,15 @@ final class ImportListingReviews extends Command
         }
 
         if ($import->unfinished()) {
-            ImportReviews::dispatch();
+            // Only a queue that runs the job at once can fail here
+            try {
+                ImportReviews::dispatch();
+            } catch (ApiException $apiException) {
+                $this->error($apiException->getMessage());
+
+                return self::FAILURE;
+            }
+
             $this->info('The import is queued.');
         }
 
