@@ -105,3 +105,23 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Host-bound interfaces only: every site builds the same schema. Statamic entries: a poor fit for the metric volume and for edit snapshots.
 
 **Companion.** `UAMS-Web/aether-listings-management#145`.
+
+## 2026-12-09: Reviewer data is stored as Google returns it and deleted when Google stops returning the review (UAMS-Web/aether-listings-management#167)
+
+**Decision.** The add-on stores everything Google returns for a review: the reviewer's display name and profile photo (as a URL only, never image bytes), the rating, text and times, and the reply with its state. Anonymous reviewers are stored without a name, as Google returns them. When a review stops appearing in Google's list, the daily sweep deletes the stored review and its reviewer fields.
+
+**Why.** Reviewer names, photos and text are public on Google Maps, so storing them adds no exposure, and the reply workflow works best with the full context. Deleting a review when Google stops returning it keeps the stored copy from outliving the public one.
+
+**Rejected.** Name only without the photo, and no reviewer identity: both give the reply workflow less context for no gain in privacy beyond what Maps already shows.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#151`.
+
+## 2026-12-09: Review permissions are six nested actions plus two for performance, with no default grants (UAMS-Web/aether-listings-management#165)
+
+**Decision.** The add-on registers `view reviews` with six nested permissions (`create review replies`, `approve review replies`, `send review replies`, `acknowledge reviews`, `flag reviews as needing a reply`, `manage review reply templates`) and two separate performance permissions (`view performance metrics`, `export performance metrics`). A direct reply with approval off needs both `create` and `send`. A review with no reply counts as needing one, and a person can also flag or clear it. No permission is granted to a shipped role on install.
+
+**Why.** Permissions say what a role may do and the approval switch says which steps a reply must pass, so keeping them apart means roles do not change when the switch does. An export is a bulk action with a different audience, and shared reply wording sits with a smaller group.
+
+**Rejected.** `send` alone as the direct-reply permission, one combined performance permission, managing templates under an existing permission, a manual-only or derived-only needs-reply flag, and default grants on install.
+
+**Companion.** `UAMS-Web/aether-listings-management#158`.
