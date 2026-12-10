@@ -135,3 +135,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Both entries in scope, per-group visibility, a fallback group for reviews with no organization, and the organization at the time of the review (a moved clinic's reviews would stay with an owner who no longer manages it).
 
 **Companion.** `UAMS-Web/aether-listings-management#158`.
+
+## 2026-12-09: Reply approval is one global switch, never self-approved, with a shared queue and indefinite audit rows (UAMS-Web/aether-listings-management#151)
+
+**Decision.** The approval workflow has one global switch for the whole add-on. A reply can be approved by anyone holding `approve review replies` whose scope covers the review, never by its drafter, even with both permissions and including super users. Replies awaiting approval sit in a shared queue within the user's scope, and a person can assign one to an approver. Audit rows record who drafted, edited, approved, rejected and sent a reply, with a time and the reply text as approved. They are kept indefinitely by default, an operator can set a retention window, and deleting a stored review when Google stops returning it does not delete them.
+
+**Why.** The permission model already controls who can send, so a per-group switch would add a settings screen and a lookup on every reply for a need nobody has stated. A second person is the point of the workflow, so a drafter cannot approve their own reply. The audit rows are the record of what UAMS Health said, so they outlive the review.
+
+**Rejected.** A per-group or per-role switch, self-approval, a named approver list, owner assignment, routing by rating threshold (owner and threshold routing can be added later), deleting audit rows with the review, and a fixed purge window.
+
+**Companion.** `UAMS-Web/aether-listings-management#160`, `UAMS-Web/aether-listings-management#161`, `UAMS-Web/aether-listings-management#163`.
