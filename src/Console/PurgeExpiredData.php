@@ -38,7 +38,7 @@ final class PurgeExpiredData extends Command
         try {
             return Schema::hasTable(self::REVIEWS) || Schema::hasTable(self::METRICS);
         } catch (Throwable $throwable) {
-            if (Cache::add('listings-management:purge-unreachable', true, now()->addDay())) {
+            if (Cache::add('listings-management:purge-unreachable', $exception::class, now()->addDay())) {
                 report($throwable);
             }
 
