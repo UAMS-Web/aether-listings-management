@@ -303,6 +303,9 @@ final class Sync
      * @param  bool  $mayHoldLogo  Whether the listing may already hold a logo, which only an existing listing can.
      * @return array{0: list<string>, 1: ?ApiException, 2: list<string>} The addresses Google accepted or the listing already holds, the failure to report, if any, and the logo addresses left unsent because the listing has one.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
     private function sendPhotos(string $account, string $name, array $photos, bool $mayHoldLogo = false): array
     {
         $sent = [];
@@ -417,6 +420,9 @@ final class Sync
      * @param  list<string>  $attributesSkipped  The attributes the listing does not take.
      * @param  list<string>  $photosPresent  The logo addresses left unsent because the listing holds one.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
     private function failure(SyncItem $item, Mode $mode, ApiException $apiException, string $name, array $fields = [], array $attributes = [], bool $written = false, array $photos = [], array $photosSent = [], array $attributesSkipped = [], array $photosPresent = []): Outcome
     {
         return new Outcome(

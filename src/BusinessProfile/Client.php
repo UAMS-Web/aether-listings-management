@@ -214,6 +214,9 @@ final class Client
      * @param  bool  $validateOnly  Ask Google to check the request without applying it.
      * @return array<array-key, mixed> The listing as Google returns it.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although every
+    // test that omits the argument sends no validateOnly.
+    // @pest-mutate-ignore: FalseToTrue
     public function patch(string $listing, array $fields, string $mask, bool $validateOnly = false): array
     {
         $query = ['updateMask' => $mask] + ($validateOnly ? ['validateOnly' => 'true'] : []);

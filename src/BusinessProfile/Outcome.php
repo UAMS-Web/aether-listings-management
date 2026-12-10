@@ -33,7 +33,13 @@ final readonly class Outcome
         public array $fields = [],
         public array $attributes = [],
         public string $listingName = '',
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: FalseToTrue
         public bool $retryable = false,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: FalseToTrue
         public bool $written = false,
         public array $photos = [],
         public array $photosSent = [],
