@@ -145,3 +145,33 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** A per-group or per-role switch, self-approval, a named approver list, owner assignment, routing by rating threshold (owner and threshold routing can be added later), deleting audit rows with the review, and a fixed purge window.
 
 **Companion.** `UAMS-Web/aether-listings-management#160`, `UAMS-Web/aether-listings-management#161`, `UAMS-Web/aether-listings-management#163`.
+
+## 2026-12-09: The reply guardrail is a required checklist acknowledged before every send (UAMS-Web/aether-listings-management#173)
+
+**Decision.** The reply form carries a visible warning and a short required checklist that a reply must not confirm the reviewer is or was a patient or disclose health information, acknowledged before every send. It applies to every send including a templated reply, when a template is saved, and at the approval step, where the approver sees the recorded acknowledgement. The acknowledgement is recorded in the audit trail. There is no keyword check. The wording lives in the add-on's language file, owned by compliance.
+
+**Why.** A harmful reply needs no special words and a harmless one can contain them, so a keyword check cannot recognize the actual harm. A recorded acknowledgement shows the writer engaged with the rule.
+
+**Rejected.** Advisory text only, a keyword check that blocks, and a non-blocking keyword warning.
+
+**Companion.** `UAMS-Web/aether-listings-management#150`, `UAMS-Web/aether-listings-management#162`.
+
+## 2026-12-09: Performance numbers are sums of listing values, labeled, with a listing-type filter (UAMS-Web/aether-listings-management#174)
+
+**Decision.** Every performance number is the sum of listing-level values, and each listing is counted once in each summary. A provider's number is the sum of their listings, a clinic's is its location listing plus the provider listings at that location, and the system-wide total is every listing in scope. A listing-type filter (location listings, provider listings or both) applies to every summary. Impressions are labeled as listing impressions, and the page states that a person who sees two listings counts twice.
+
+**Why.** The six event metrics sum exactly, and only the unique-user impressions overcount across listings. A listing belongs to one location and one provider, so each summary partitions the listings and the clinic numbers add up to the system total.
+
+**Rejected.** Side by side with no totals, one primary listing, a clinic number from the location listing alone, and a system total from location listings only.
+
+**Companion.** `UAMS-Web/aether-listings-management#153`.
+
+## 2026-12-09: A listing is counted in each of its service lines (UAMS-Web/aether-listings-management#175)
+
+**Decision.** A provider listing takes its service line from the person's `service_line`, and a location listing from the location's `service_line` values. A listing with several service lines is counted in each, so service line groups can overlap and do not sum to the system-wide total, and the page says so. A "None." entry is its own group, and a listing with no value shows under "No service line" and stays in every total. The handles are read from `config/aether-listings-management.php`.
+
+**Why.** A provider has one service line and a location can have several, so overlap arises only for location listings. Counting in each keeps real numbers, where a primary or an even split would invent them.
+
+**Rejected.** A provider listing taking the location's service line, one primary service line, an even split, and leaving listings with no value out of service line views.
+
+**Companion.** `UAMS-Web/aether-listings-management#153`.
