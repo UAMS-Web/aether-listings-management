@@ -151,8 +151,11 @@ final class Sync
         $changed = ListingDiff::changedFields($item->fields, $listing, $today);
 
         // Read the live attributes only when the content states some, so a provider item costs no call
+        $skipped = [];
+
         try {
             $attributes = $item->attributes === [] ? [] : ListingDiff::changedAttributes($item->attributes, $this->client->attributes($name));
+            $attributes = $this->acceptedAttributes($attributes, $name, $skipped);
         } catch (ApiException $apiException) {
             return $this->failure($item, $mode, $apiException, $name);
         }
@@ -173,7 +176,7 @@ final class Sync
         $note = $replaced === [] ? '' : "; replaces the listing's special hours on ".implode(', ', $replaced);
 
         if ($mode !== Mode::Live) {
-            return new Outcome($item, $mode, Action::Update, 'Dry run, no write made'.$note, $fields, $attributeNames, $name, photos: $urls);
+            return new Outcome($item, $mode, Action::Update, 'Dry run, no write made'.$note, $fields, $attributeNames, $name, photos: $urls, attributesSkipped: $skipped);
         }
 
         // Whether the fields went through, so a failure writing the attributes after them still reports a write
@@ -189,17 +192,17 @@ final class Sync
                 $this->client->updateAttributes($name, $attributes);
             }
         } catch (ApiException $apiException) {
-            return $this->failure($item, $mode, $apiException, $name, $fields, $attributeNames, $patched, $urls);
+            return $this->failure($item, $mode, $apiException, $name, $fields, $attributeNames, $patched, $urls, attributesSkipped: $skipped);
         }
 
         $wrote = $changed !== [] || $attributes !== [];
-        [$sent, $refused] = $this->sendPhotos($account, $name, $photos);
+        [$sent, $refused, $present] = $this->sendPhotos($account, $name, $photos, true);
 
         if ($refused instanceof ApiException) {
-            return $this->failure($item, $mode, $refused, $name, $fields, $attributeNames, $wrote || $sent !== [], $urls, $sent);
+            return $this->failure($item, $mode, $refused, $name, $fields, $attributeNames, $wrote || $sent !== [], $urls, $sent, $skipped, $present);
         }
 
-        return new Outcome($item, $mode, Action::Update, $wrote ? 'Updated'.$note : 'Photos sent', $fields, $attributeNames, $name, written: true, photos: $urls, photosSent: $sent);
+        return new Outcome($item, $mode, Action::Update, $wrote ? 'Updated'.$note : 'Photos sent', $fields, $attributeNames, $name, written: true, photos: $urls, photosSent: $sent, attributesSkipped: $skipped, photosPresent: $present);
     }
 
     /**
@@ -256,11 +259,17 @@ final class Sync
         $this->index->add($account, ['name' => $name, 'storeCode' => $item->storeCode] + $item->fields);
 
         // The listing exists now; a failure setting its attributes is reported, and the next run sets them as an update
+        $skipped = [];
+
         if ($item->attributes !== [] && $name !== '') {
             try {
-                $this->client->updateAttributes($name, $item->attributes);
+                $accepted = $this->acceptedAttributes($item->attributes, $name, $skipped);
+
+                if ($accepted !== []) {
+                    $this->client->updateAttributes($name, $accepted);
+                }
             } catch (ApiException $apiException) {
-                return $this->failure($item, $mode, $apiException, $name, $fields, $attributeNames, written: true, photos: $urls);
+                return $this->failure($item, $mode, $apiException, $name, $fields, $attributeNames, written: true, photos: $urls, attributesSkipped: $skipped);
             }
         }
 
@@ -268,10 +277,10 @@ final class Sync
         [$sent, $refused] = $name === '' ? [[], null] : $this->sendPhotos($account, $name, $photos);
 
         if ($refused instanceof ApiException) {
-            return $this->failure($item, $mode, $refused, $name, $fields, $attributeNames, true, $urls, $sent);
+            return $this->failure($item, $mode, $refused, $name, $fields, $attributeNames, true, $urls, $sent, $skipped);
         }
 
-        return new Outcome($item, $mode, Action::Create, 'Created', $fields, $attributeNames, $name, written: true, photos: $urls, photosSent: $sent);
+        return new Outcome($item, $mode, Action::Create, 'Created', $fields, $attributeNames, $name, written: true, photos: $urls, photosSent: $sent, attributesSkipped: $skipped);
     }
 
     /**
@@ -284,28 +293,100 @@ final class Sync
      * photo is not recorded as sent, so the next run sends it again and reports
      * it then. The WordPress sync behaves the same way.
      *
+     * Google takes one logo and refuses a second with a 400 that gives no reason,
+     * so a listing that already holds one is not sent another: its address counts
+     * as sent, or the same refusal would come back on every run.
+     *
      * @param  string  $account  The account group the listing is in.
      * @param  string  $name  The listing's resource name.
      * @param  list<Photo>  $photos  The photos to send.
-     * @return array{0: list<string>, 1: ?ApiException} The addresses Google accepted, and the failure to report, if any.
+     * @param  bool  $mayHoldLogo  Whether the listing may already hold a logo, which only an existing listing can.
+     * @return array{0: list<string>, 1: ?ApiException, 2: list<string>} The addresses Google accepted or the listing already holds, the failure to report, if any, and the logo addresses left unsent because the listing has one.
      */
-    private function sendPhotos(string $account, string $name, array $photos): array
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
+    private function sendPhotos(string $account, string $name, array $photos, bool $mayHoldLogo = false): array
     {
         $sent = [];
+        $present = [];
         $refused = null;
 
+        // The listing's photos are read only when a logo is among those to send
+        try {
+            $holdsLogo = $mayHoldLogo && in_array(Photo::LOGO, array_column($photos, 'category'), true) && $this->holdsLogo($account, $name);
+        } catch (RateLimitedException $rateLimitedException) {
+            return [$sent, $rateLimitedException, $present];
+        }
+
         foreach ($photos as $photo) {
+            if ($holdsLogo && $photo->category === Photo::LOGO) {
+                $sent[] = $photo->url;
+                $present[] = $photo->url;
+
+                continue;
+            }
+
             try {
                 $this->client->uploadPhoto($account, $name, $photo);
                 $sent[] = $photo->url;
             } catch (RateLimitedException $rateLimitedException) {
-                return [$sent, new RateLimitedException($photo->url.': '.$rateLimitedException->getMessage())];
+                return [$sent, new RateLimitedException($photo->url.': '.$rateLimitedException->getMessage()), $present];
             } catch (ApiException $apiException) {
                 $refused ??= new ApiException($photo->url.': '.$apiException->getMessage());
             }
         }
 
-        return [$sent, $refused];
+        return [$sent, $refused, $present];
+    }
+
+    /**
+     * Whether a listing already holds a logo.
+     *
+     * Google lists an uploaded logo under `PROFILE`. A read that fails says
+     * nothing, so the logo is then sent as before; a rate limit is not swallowed.
+     *
+     * @param  string  $account  The account group the listing is in.
+     * @param  string  $name  The listing's resource name.
+     *
+     * @throws RateLimitedException When Google asks the caller to slow down.
+     */
+    private function holdsLogo(string $account, string $name): bool
+    {
+        try {
+            return in_array('PROFILE', $this->client->mediaCategories($account, $name), true);
+        } catch (RateLimitedException $rateLimitedException) {
+            throw $rateLimitedException;
+        } catch (ApiException) {
+            return false;
+        }
+    }
+
+    /**
+     * The attributes Google accepts for the listing, naming the rest.
+     *
+     * Google rejects an attribute update that names one the listing's category
+     * does not take, so one unavailable name would fail the whole request and
+     * leave the others unset. The accepted list is read only when there is
+     * something to write.
+     *
+     * @param  array<string, bool>  $attributes  The attributes to write.
+     * @param  string  $name  The listing's resource name.
+     * @param  list<string>  $skipped  Receives the names left out.
+     * @return array<string, bool>
+     *
+     * @throws ApiException When the available attributes cannot be read.
+     */
+    private function acceptedAttributes(array $attributes, string $name, array &$skipped): array
+    {
+        if ($attributes === []) {
+            return [];
+        }
+
+        $accepted = array_intersect_key($attributes, array_flip($this->client->availableAttributes($name)));
+        $skipped = array_keys(array_diff_key($attributes, $accepted));
+
+        return $accepted;
     }
 
     /**
@@ -336,8 +417,13 @@ final class Sync
      * @param  bool  $written  Whether a write had already gone through.
      * @param  list<string>  $photos  The addresses of the photos that were being sent.
      * @param  list<string>  $photosSent  The addresses Google accepted before the failure.
+     * @param  list<string>  $attributesSkipped  The attributes the listing does not take.
+     * @param  list<string>  $photosPresent  The logo addresses left unsent because the listing holds one.
      */
-    private function failure(SyncItem $item, Mode $mode, ApiException $apiException, string $name, array $fields = [], array $attributes = [], bool $written = false, array $photos = [], array $photosSent = []): Outcome
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
+    private function failure(SyncItem $item, Mode $mode, ApiException $apiException, string $name, array $fields = [], array $attributes = [], bool $written = false, array $photos = [], array $photosSent = [], array $attributesSkipped = [], array $photosPresent = []): Outcome
     {
         return new Outcome(
             $item,
@@ -351,6 +437,8 @@ final class Sync
             $written,
             $photos,
             $photosSent,
+            attributesSkipped: $attributesSkipped,
+            photosPresent: $photosPresent,
         );
     }
 }

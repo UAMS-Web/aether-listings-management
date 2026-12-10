@@ -44,6 +44,8 @@ Values are compared after normalization, so a formatting difference is not a cha
 
 Business Profile attributes are read from Google only when the content states some, so a provider item costs no extra call. Only true or false attributes are compared. An attribute the content gives no answer for is left out, so an attribute is never turned off for want of an answer.
 
+Which attributes exist depends on the listing's primary category, and Google fails a whole attribute update that names one the listing does not take. So before writing, the sync reads the true or false attributes Google accepts for that listing (deprecated ones left out) and writes only those. The names it leaves out are listed in `attributes_skipped` on the outcome, and the rest still go. The accepted list is read only when there is an attribute to write, on a create as on an update.
+
 When a write replaces special hours already on the listing for dates the content does not state, the reason ends with `; replaces the listing's special hours on <dates>`, so hours kept by hand are seen before they go.
 
 A photo goes only when its address has not been sent to that listing before. An unchanged image makes no call, and a changed image, being a new address, is sent. See [Photos](Photos.md).
@@ -68,11 +70,13 @@ A failed call is an `error` outcome whose reason is the HTTP status and Google's
 | `mode` | The mode the silo ran in, `off` when the item never reached a silo. |
 | `action`, `reason` | What was decided, and why in words for a person. |
 | `fields`, `attributes` | The fields and attributes written, or that a dry run would write. |
+| `attributes_skipped` | The attributes the content states that the listing does not take, left out of the write. |
 | `unresolved_categories` | Category names Google has no category for. They are dropped from the listing. |
 | `listing_name` | The matched or created listing's resource name, when there is one. |
 | `retryable` | Whether a failure was a rate limit that a later attempt can clear. |
 | `photos` | The addresses of the photos the run set out to send, or that a dry run would send. |
-| `photos_sent` | The addresses Google accepted in this run. The site records them against the listing and passes them back on the next run with `SyncItem::withPhotosSent()`. |
+| `photos_sent` | The addresses Google accepted in this run, and the logo addresses the listing already holds. The site records them against the listing and passes them back on the next run with `SyncItem::withPhotosSent()`. |
+| `photos_present` | The logo addresses left unsent because the listing already holds a logo. |
 | `resume_at` | For a deferred create, when it may go again, as an ISO 8601 time in Pacific time. |
 
 The run's logger receives every outcome except the skip of an item whose silo is off, since that says nothing the settings do not.

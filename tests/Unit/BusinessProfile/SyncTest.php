@@ -63,11 +63,20 @@ function syncItem(string $code = 'clinic', ?string $silo = 'main', array $fields
  * @param  list<SyncItem>  $items
  * @param  list<array{account: string, listing: array<array-key, mixed>}>  $listings
  * @param  array<array-key, mixed>  $modes
+ * @param  ?Closure(string, string, ?string): (?HttpResponse)  $router  Answers a request, or returns null for the default.
  * @return array{outcomes: list<Outcome>, transport: FakeTransport, log: list<Outcome>}
  */
 function runSync(array $items, array $listings = [], array $modes = ['main' => 'live', 'partner' => 'live'], bool $production = true, ?Closure $router = null, ?string $today = '2026-11-20', ?CreateQuota $quota = null): array
 {
-    $transport = new FakeTransport($router);
+    // A listing takes every attribute the tests use, unless the test says otherwise
+    $transport = new FakeTransport(function (string $method, string $url, ?string $body) use ($router): ?HttpResponse {
+        $answer = $router instanceof Closure ? $router($method, $url, $body) : null;
+
+        return $answer ?? ($method === 'GET' && str_contains($url, '/v1/attributes?parent=') ? FakeTransport::json(['attributeMetadata' => array_map(
+            static fn (string $name): array => ['parent' => 'attributes/'.$name, 'valueType' => 'BOOL', 'deprecated' => false],
+            ['has_restroom', 'requires_appointments', 'has_video_visits', 'wi_fi', 'has_parking'],
+        )]) : null);
+    });
     $log = [];
     $sync = new Sync(
         new Client(new Credentials('id', 'secret', 'refresh'), $transport),
@@ -287,6 +296,61 @@ it('writes only the attributes that differ, reading them only for an item that s
         ->and(array_filter($run['transport']->apiRequests(), fn (array $request): bool => str_contains($request['url'], 'locations/2')))->toBe([]);
 });
 
+it('writes the attributes the listing takes and names the rest, on an update', function (bool $live): void {
+    // A listing whose category takes the restroom attribute and not the appointments one
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/v1/attributes?parent=') ? FakeTransport::json(['attributeMetadata' => [
+        ['parent' => 'attributes/has_restroom', 'valueType' => 'BOOL'],
+        ['parent' => 'attributes/requires_appointments', 'valueType' => 'ENUM'],
+        ['parent' => 'attributes/has_video_visits', 'valueType' => 'BOOL', 'deprecated' => true],
+    ]]) : null;
+    $run = runSync([syncItem(attributes: ['has_restroom' => true, 'requires_appointments' => true, 'has_video_visits' => true])], [syncListing()], modes: ['main' => $live ? 'live' : 'dry-run'], router: $router);
+    $outcome = $run['outcomes'][0];
+
+    // Expect only the accepted one written, and the other two named
+    expect($outcome->attributes)->toBe(['has_restroom'])
+        ->and($outcome->attributesSkipped)->toBe(['requires_appointments', 'has_video_visits'])
+        ->and($outcome->toArray()['attributes_skipped'])->toBe(['requires_appointments', 'has_video_visits'])
+        ->and(count($run['transport']->writes()))->toBe($live ? 1 : 0);
+})->with(['live' => [true], 'a dry run' => [false]]);
+
+it('is a no-op when the only attribute that differs is one the listing does not take', function (): void {
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/v1/attributes?parent=') ? FakeTransport::json(['attributeMetadata' => []]) : null;
+    $run = runSync([syncItem(attributes: ['has_restroom' => true])], [syncListing()], router: $router);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Noop)
+        ->and($run['transport']->writes())->toBe([]);
+});
+
+it('reads the accepted attributes only when there is one to write', function (): void {
+    $run = runSync([syncItem()], [syncListing()]);
+
+    expect(array_filter($run['transport']->apiRequests(), fn (array $request): bool => str_contains($request['url'], '/v1/attributes?parent=')))->toBe([]);
+});
+
+it('reports a failed read of the accepted attributes as an error naming the listing', function (): void {
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/v1/attributes?parent=') ? FakeTransport::json(['error' => ['message' => 'No']], 400) : null;
+    $outcome = runSync([syncItem(attributes: ['has_restroom' => true])], [syncListing()], router: $router)['outcomes'][0];
+
+    expect($outcome->action)->toBe(Action::Error)
+        ->and($outcome->listingName)->toBe('locations/1')
+        ->and($outcome->written)->toBeFalse();
+});
+
+it('sets only the attributes a new listing takes, and none when it takes none', function (bool $takesAny): void {
+    $router = fn (string $method, string $url): ?HttpResponse => match (true) {
+        $method === 'POST' && str_contains($url, '/locations') => FakeTransport::json(['name' => 'locations/7']),
+        $method === 'GET' && str_contains($url, '/v1/attributes?parent=') => FakeTransport::json(['attributeMetadata' => $takesAny ? [['parent' => 'attributes/has_restroom', 'valueType' => 'BOOL']] : []]),
+        default => null,
+    };
+    $run = runSync([syncItem(attributes: ['has_restroom' => true, 'wi_fi' => true])], router: $router);
+    $outcome = $run['outcomes'][0];
+
+    // Expect the create, an attribute write only when one is taken, and the rest named
+    expect($outcome->action)->toBe(Action::Create)
+        ->and($outcome->attributesSkipped)->toBe($takesAny ? ['wi_fi'] : ['has_restroom', 'wi_fi'])
+        ->and(count($run['transport']->writes()))->toBe($takesAny ? 2 : 1);
+})->with(['one taken' => [true], 'none taken' => [false]]);
+
 it('writes fields and attributes together when both differ', function (): void {
     $run = runSync([syncItem(fields: syncFields('New'), attributes: ['has_restroom' => true])], [syncListing()]);
 
@@ -372,11 +436,13 @@ it('writes an outcome as plain data for the log', function (): void {
         'reason' => 'Dry run, no write made',
         'fields' => ['title'],
         'attributes' => [],
+        'attributes_skipped' => [],
         'unresolved_categories' => ['Made Up Clinic'],
         'listing_name' => 'locations/1',
         'retryable' => false,
         'photos' => [],
         'photos_sent' => [],
+        'photos_present' => [],
         'resume_at' => null,
     ]);
 });
@@ -623,6 +689,51 @@ function photoUploads(FakeTransport $transport): array
 
     return $uploads;
 }
+
+it('does not send a logo to a listing that already holds one, and counts its address as sent', function (): void {
+    // A listing whose photos include a PROFILE one
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/media') ? FakeTransport::json(['mediaItems' => [['locationAssociation' => ['category' => 'PROFILE']], ['locationAssociation' => ['category' => 'ADDITIONAL']]]]) : null;
+    $run = runSync([photoItem(syncPhotos())], [syncListing()], router: $router);
+    $outcome = $run['outcomes'][0];
+
+    // Expect the other photos sent, and the logo reported present and recorded as sent
+    expect(photoUploads($run['transport']))->toBe([['COVER', 'https://x.test/cover.jpg'], ['ADDITIONAL', 'https://x.test/one.jpg'], ['ADDITIONAL', 'https://x.test/two.jpg']])
+        ->and($outcome->photosPresent)->toBe(['https://x.test/logo.png'])
+        ->and($outcome->photosSent)->toBe(['https://x.test/logo.png', 'https://x.test/cover.jpg', 'https://x.test/one.jpg', 'https://x.test/two.jpg'])
+        ->and($outcome->toArray()['photos_present'])->toBe(['https://x.test/logo.png']);
+});
+
+it('sends the logo when the listing holds none, or its photos cannot be read, and reads them only for a logo', function (string $case): void {
+    $router = match ($case) {
+        'none held' => fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/media') ? FakeTransport::json(['mediaItems' => [['locationAssociation' => ['category' => 'COVER']]]]) : null,
+        'unreadable' => fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/media') ? FakeTransport::json(['error' => ['message' => 'No']], 400) : null,
+        default => null,
+    };
+    $photos = $case === 'no logo asked' ? [new Photo(Photo::COVER, 'https://x.test/cover.jpg')] : syncPhotos();
+    $run = runSync([photoItem($photos)], [syncListing()], router: $router);
+    $reads = array_filter($run['transport']->apiRequests(), fn (array $request): bool => $request['method'] === 'GET' && str_contains($request['url'], '/media'));
+
+    expect($run['outcomes'][0]->photosPresent)->toBe([])
+        ->and(count($reads))->toBe($case === 'no logo asked' ? 0 : 1)
+        ->and(in_array('LOGO', array_column(photoUploads($run['transport']), 0), true))->toBe($case !== 'no logo asked');
+})->with(['none held', 'unreadable', 'no logo asked']);
+
+it("reports a rate limit reading a listing's photos as a retryable failure with nothing sent", function (): void {
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_contains($url, '/media') ? FakeTransport::json(['error' => ['message' => 'Slow down']], 429) : null;
+    $outcome = runSync([photoItem(syncPhotos())], [syncListing()], router: $router);
+
+    expect($outcome['outcomes'][0]->action)->toBe(Action::Error)
+        ->and($outcome['outcomes'][0]->retryable)->toBeTrue()
+        ->and(photoUploads($outcome['transport']))->toBe([]);
+});
+
+it("does not read a new listing's photos, which cannot hold a logo", function (): void {
+    $router = fn (string $method, string $url): ?HttpResponse => $method === 'POST' && str_contains($url, '/locations?') ? FakeTransport::json(['name' => 'locations/9']) : null;
+    $run = runSync([photoItem(syncPhotos())], router: $router);
+
+    expect(array_filter($run['transport']->apiRequests(), fn (array $request): bool => $request['method'] === 'GET' && str_contains($request['url'], '/media')))->toBe([])
+        ->and(count(photoUploads($run['transport'])))->toBe(4);
+});
 
 it('sends a matching listing only the photos whose addresses it has not been sent, and reports them', function (): void {
     $run = runSync([photoItem(syncPhotos(), ['locations/1' => ['https://x.test/logo.png', 'https://x.test/one.jpg']])], [syncListing()]);

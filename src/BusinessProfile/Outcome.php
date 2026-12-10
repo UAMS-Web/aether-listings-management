@@ -22,6 +22,8 @@ final readonly class Outcome
      * @param  list<string>  $photos  The addresses of the photos this run set out to send, or that a dry run would send; `$photosSent` names those that went.
      * @param  list<string>  $photosSent  The addresses Google accepted in this run, for the caller to record against the listing.
      * @param  ?int  $resumeAt  For a deferred create, the Unix time it may go again.
+     * @param  list<string>  $attributesSkipped  The attributes the content states that the listing does not take, left out of the write.
+     * @param  list<string>  $photosPresent  The addresses of logos left unsent because the listing already holds one; they count as sent.
      */
     public function __construct(
         public SyncItem $item,
@@ -31,11 +33,19 @@ final readonly class Outcome
         public array $fields = [],
         public array $attributes = [],
         public string $listingName = '',
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: FalseToTrue
         public bool $retryable = false,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: FalseToTrue
         public bool $written = false,
         public array $photos = [],
         public array $photosSent = [],
         public ?int $resumeAt = null,
+        public array $attributesSkipped = [],
+        public array $photosPresent = [],
     ) {}
 
     /**
@@ -57,7 +67,7 @@ final readonly class Outcome
     /**
      * The outcome as plain data for a log entry.
      *
-     * @return array{store_code: string, kind: string, silo: ?string, mode: string, action: string, reason: string, fields: list<string>, attributes: list<string>, unresolved_categories: list<string>, listing_name: string, retryable: bool, photos: list<string>, photos_sent: list<string>, resume_at: ?string}
+     * @return array{store_code: string, kind: string, silo: ?string, mode: string, action: string, reason: string, fields: list<string>, attributes: list<string>, attributes_skipped: list<string>, unresolved_categories: list<string>, listing_name: string, retryable: bool, photos: list<string>, photos_sent: list<string>, photos_present: list<string>, resume_at: ?string}
      */
     public function toArray(): array
     {
@@ -70,11 +80,13 @@ final readonly class Outcome
             'reason' => $this->reason,
             'fields' => $this->fields,
             'attributes' => $this->attributes,
+            'attributes_skipped' => $this->attributesSkipped,
             'unresolved_categories' => $this->item->unresolvedCategories,
             'listing_name' => $this->listingName,
             'retryable' => $this->retryable,
             'photos' => $this->photos,
             'photos_sent' => $this->photosSent,
+            'photos_present' => $this->photosPresent,
             'resume_at' => $this->resumeAt === null ? null : CreateQuota::format($this->resumeAt),
         ];
     }
