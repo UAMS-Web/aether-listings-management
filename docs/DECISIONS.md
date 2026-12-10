@@ -85,3 +85,23 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Implementing the scope in `aether-clinical`: it duplicates the organization resolution and clashes on the policy binding. A new shared package: an extra release for a dependency that already exists.
 
 **Companion.** `UAMS-Web/aether-clinical#125`, `UAMS-Web/aether-listings-management#166`.
+
+## 2026-12-09: Review and metric data is stored and used inside the application (UAMS-Web/aether-listings-management#169)
+
+**Decision.** The epic's storage design stands: reviews, review snapshots and daily metrics are stored and used inside the application, and totals and period comparisons over UAMS's own listings are allowed. Google's Business Profile API policy restricts use of API content outside the application, and bars combining data across businesses. Retention is configurable and a purge job ships with the storage.
+
+**Why.** The policy bars storing API content "for use outside of your Business Profile project", and the project is the approved Cloud project behind UAMS's own application and its own listings. The dashboards and exports serve UAMS's own listings inside that application.
+
+**Rejected.** Live fetch with a cache of at most 30 days: it loses the edit history and trend analysis the epic exists to provide.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#144`.
+
+## 2026-12-09: Reviews and daily metrics are stored in add-on tables behind interfaces (UAMS-Web/aether-listings-management#144)
+
+**Decision.** The add-on ships Eloquent models and migrations for reviews, review snapshots and daily metrics, loaded only when the review features are switched on, behind interfaces with an in-memory implementation for tests. Hosts can rebind the interfaces. Reviews and snapshots share a table; daily metrics sit in their own table keyed by location, metric and date.
+
+**Why.** Measured on production: about 15,100 reviews across all silos, and about 5.0 to 9.1 million metric rows a year at 2,278 listings and 6 to 11 metrics. Indexed tables with pruning handle that volume, and the interfaces keep the implementation replaceable.
+
+**Rejected.** Host-bound interfaces only: every site builds the same schema. Statamic entries: a poor fit for the metric volume and for edit snapshots.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`.
