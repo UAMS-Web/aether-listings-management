@@ -17,6 +17,12 @@ final class InMemoryReviewStore implements ReviewStore
     /** @var array<string, ReviewState> Workflow state by review. */
     private array $states = [];
 
+    /** @var array<string, string> The reply version deleted up to, by review. */
+    private array $deleted = [];
+
+    /** @var array<string, ?array{location: string, reviewId: string}> Reviews with a reply state in doubt. */
+    private array $conflicted = [];
+
     /** @var list<string> Hashes of purged versions. */
     private array $purged = [];
 
@@ -25,17 +31,60 @@ final class InMemoryReviewStore implements ReviewStore
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
         $key = $this->key($review->location, $review->reviewId);
-        $version = Timestamps::text($review->updatedAt);
+        $version = $review->version();
+        $same = $this->reviews[$key][$version] ?? null;
 
         // A purged version stays out while there is a limit, unless it was stored again while there was none
-        if (! isset($this->reviews[$key][$version]) && in_array(CopyHash::review($review), $this->purged, true) && $this->retention->days() !== null) {
+        if ($same === null && in_array(CopyHash::review($review), $this->purged, true) && $this->retention->days() !== null) {
             return false;
         }
 
-        $this->reviews[$key][$version] = [
-            'review' => $review,
-            'storedAt' => $this->reviews[$key][$version]['storedAt'] ?? Timestamps::text($now),
-        ];
+        $newest = $this->find($review->location, $review->reviewId);
+        $merge = ReviewMerge::of($review, $same['review'] ?? null, $newest, $this->deleted[$key] ?? '');
+
+        $this->reviews[$key][$version] = ['review' => $merge->row, 'storedAt' => $same['storedAt'] ?? Timestamps::text($now)];
+
+        if ($merge->newest instanceof StoredReview) {
+            $this->reviews[$key][$merge->newest->version()]['review'] = $merge->newest;
+        }
+
+        if ($merge->conflict !== null) {
+            $this->conflicted[$key] = $merge->conflict ? ['location' => $review->location, 'reviewId' => $review->reviewId] : null;
+        }
+
+        return true;
+    }
+
+    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt): void
+    {
+        $key = $this->key($location, $reviewId);
+        $current = $this->find($location, $reviewId);
+        $through = max(Timestamps::text($confirmedAt).'000', $this->deleted[$key] ?? '', $current?->replyVersion() ?? '');
+
+        if ($current instanceof StoredReview) {
+            $this->reviews[$key][$current->version()]['review'] = $current->withReply(null);
+        }
+
+        $this->deleted[$key] = $through;
+        $this->conflicted[$key] = null;
+    }
+
+    public function conflicts(): array
+    {
+        return array_values(array_filter($this->conflicted));
+    }
+
+    public function resolveReply(StoredReview $fresh): bool
+    {
+        $key = $this->key($fresh->location, $fresh->reviewId);
+        $current = $this->find($fresh->location, $fresh->reviewId);
+
+        if (! $current instanceof StoredReview || $fresh->replyComment === null || $current->replyVersion() !== $fresh->replyVersion()) {
+            return false;
+        }
+
+        $this->reviews[$key][$current->version()]['review'] = $current->withReply($fresh);
+        $this->conflicted[$key] = null;
 
         return true;
     }
@@ -77,7 +126,7 @@ final class InMemoryReviewStore implements ReviewStore
     {
         $key = $this->key($location, $reviewId);
 
-        unset($this->reviews[$key], $this->states[$key]);
+        unset($this->reviews[$key], $this->states[$key], $this->deleted[$key], $this->conflicted[$key]);
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -102,7 +151,7 @@ final class InMemoryReviewStore implements ReviewStore
 
             // A review with no version left takes its state with it
             if ($this->reviews[$key] === []) {
-                unset($this->reviews[$key], $this->states[$key]);
+                unset($this->reviews[$key], $this->states[$key], $this->deleted[$key], $this->conflicted[$key]);
             }
         }
 

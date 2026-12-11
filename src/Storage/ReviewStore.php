@@ -16,6 +16,10 @@ interface ReviewStore
      *
      * An update keeps the date the version was first stored.
      *
+     * Observations may arrive in any order: the newest version stays current, and
+     * the reply keeps its own latest version. A read that carries no reply, or no
+     * moderation state, leaves what is known.
+     *
      * @param  StoredReview  $review  The version Google returned.
      * @param  DateTimeImmutable  $now  When it was fetched.
      * @return bool False when this version was purged and may not be stored again.
@@ -64,6 +68,31 @@ interface ReviewStore
      * @param  string  $reviewId  Google's id for the review.
      */
     public function delete(string $location, string $reviewId): void;
+
+    /**
+     * Clear the current reply once Google confirms it is deleted. A reply no newer
+     * than this is not stored again.
+     *
+     * @param  string  $location  The location resource name.
+     * @param  string  $reviewId  Google's id for the review.
+     * @param  DateTimeImmutable  $confirmedAt  When the deletion was confirmed.
+     */
+    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt): void;
+
+    /**
+     * The reviews whose reply was seen with two moderation states.
+     *
+     * @return list<array{location: string, reviewId: string}>
+     */
+    public function conflicts(): array;
+
+    /**
+     * Take the moderation state of a fresh list read, if it is of the reply still current.
+     *
+     * @param  StoredReview  $fresh  The review as just listed.
+     * @return bool False when the current reply is another version, or the read has none.
+     */
+    public function resolveReply(StoredReview $fresh): bool;
 
     /**
      * Delete the versions stored longer than the retention limit allows, and the

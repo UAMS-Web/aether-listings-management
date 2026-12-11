@@ -1,0 +1,242 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
+
+/**
+ * Which observation of a review wins when they arrive out of order.
+ *
+ * @command  vendor/bin/pest tests/Integration/Storage/ReviewOrderTest.php
+ */
+dataset('ordering stores', [
+    'in memory' => [InMemoryReviewStore::class],
+    'database' => [DatabaseReviewStore::class],
+]);
+
+/**
+ * The store under test, with a 30 day limit.
+ */
+function orderingStore(string $class): ReviewStore
+{
+    return match ($class) {
+        InMemoryReviewStore::class => new InMemoryReviewStore(new FixedRetention(30)),
+        default => new DatabaseReviewStore(new FixedRetention(30)),
+    };
+}
+
+function moment(string $time): DateTimeImmutable
+{
+    return new DateTimeImmutable($time, new DateTimeZone('UTC'));
+}
+
+/**
+ * One observation of the same review.
+ *
+ * @param  ?string  $replied  When the reply changed, or null for no reply.
+ */
+function seen(string $edited = '2026-01-01 10:00:00', string $text = 'First', ?string $replied = null, ?string $reply = null, ?string $state = null, ?string $violation = null, int $nanos = 0, int $replyNanos = 0): StoredReview
+{
+    return new StoredReview(
+        'locations/1',
+        'r1',
+        4,
+        moment('2025-12-30'),
+        moment($edited),
+        $text,
+        replyComment: $reply,
+        replyUpdatedAt: $replied === null ? null : moment($replied),
+        replyState: $state,
+        replyPolicyViolation: $violation,
+        updatedNanos: $nanos,
+        replyUpdatedNanos: $replyNanos,
+    );
+}
+
+/**
+ * Save observations in the order given, each a minute after the last.
+ */
+function observe(ReviewStore $store, StoredReview ...$observations): ?StoredReview
+{
+    foreach (array_values($observations) as $minute => $observation) {
+        $store->save($observation, moment('2026-01-05 00:00:00')->modify("+{$minute} minutes"));
+    }
+
+    return $store->find('locations/1', 'r1');
+}
+
+beforeEach(function (): void {
+    Artisan::call('migrate');
+});
+
+it('keeps the newer edit current when an older read finishes last, with one copy of each', function (string $class): void {
+    $store = orderingStore($class);
+    $older = seen(text: 'At 10:00');
+    $newer = seen('2026-01-01 10:05:00', 'At 10:05');
+
+    expect(observe($store, $older, $newer, $older, $newer)?->comment)->toBe('At 10:05')
+        ->and(array_column($store->versions('locations/1', 'r1'), 'comment'))->toBe(['At 10:00', 'At 10:05']);
+})->with('ordering stores');
+
+it('keeps a known rejection when a read of the same reply carries no state', function (string $class): void {
+    $store = orderingStore($class);
+    $listed = seen(replied: '2026-01-02', reply: 'Thanks', state: 'REJECTED', violation: 'SPAM');
+
+    expect(observe($store, $listed, seen(replied: '2026-01-02', reply: 'Thanks')))
+        ->replyState->toBe('REJECTED')->replyPolicyViolation->toBe('SPAM')
+        ->and(observe($store, seen(replied: '2026-01-03', reply: 'New words')))
+        ->replyComment->toBe('New words')->replyState->toBeNull()->replyPolicyViolation->toBeNull();
+})->with('ordering stores');
+
+it('takes the state a list gives for a reply first read without one', function (string $class): void {
+    $store = orderingStore($class);
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Thanks'), seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED')))
+        ->replyState->toBe('APPROVED')
+        ->and($store->conflicts())->toBe([]);
+})->with('ordering stores');
+
+it('clears a deleted reply, ignores the old one and takes a new one', function (string $class): void {
+    $store = orderingStore($class);
+    $old = seen(replied: '2026-01-02', reply: 'Old');
+    observe($store, $old);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+
+    expect(observe($store, $old)?->replyComment)->toBeNull()
+        ->and(observe($store, seen('2026-01-04', 'Edited', '2026-01-02', 'Old'))?->replyComment)->toBeNull()
+        ->and(observe($store, seen(replied: '2026-01-03', reply: 'At the moment of deletion'))?->replyComment)->toBeNull()
+        ->and(observe($store, seen(replied: '2026-01-04', reply: 'Fresh'), $old)?->replyComment)->toBe('Fresh');
+})->with('ordering stores');
+
+it('stays deleted where the reply was read before it was ever saved', function (string $class): void {
+    $store = orderingStore($class);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('counts the held reply as deleted where it is later than the confirmation', function (string $class): void {
+    $store = orderingStore($class);
+    $held = seen(replied: '2026-01-03 00:00:01', reply: 'Held');
+    observe($store, $held);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+    // An earlier confirmation arriving late does not move the point back
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-01'));
+
+    expect(observe($store, $held)?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('keeps the latest review text and the latest reply when only one changed', function (string $class): void {
+    $store = orderingStore($class);
+    $first = seen(replied: '2026-01-02', reply: 'Reply one');
+    $edited = seen('2026-01-04', 'Edited', '2026-01-02', 'Reply one');
+
+    // A new reply seen by a job still holding the older text
+    expect(observe($store, $first, $edited, seen(replied: '2026-01-05', reply: 'Reply two')))
+        ->comment->toBe('Edited')->replyComment->toBe('Reply two')
+        // A new edit seen without the reply keeps it
+        ->and(observe($store, seen('2026-01-06', 'Edited again')))
+        ->comment->toBe('Edited again')->replyComment->toBe('Reply two')
+        // An older reply on a newer edit does not replace the newer reply
+        ->and(observe($store, seen('2026-01-07', 'Third', '2026-01-02', 'Reply one'))?->replyComment)->toBe('Reply two')
+        ->and(array_column($store->versions('locations/1', 'r1'), 'replyComment'))->toBe(['Reply two', 'Reply two', 'Reply two', 'Reply two']);
+})->with('ordering stores');
+
+it('keeps the reply seen with an older version in its history', function (string $class): void {
+    $store = orderingStore($class);
+    observe($store, seen('2026-01-04', 'Edited', '2026-01-05', 'Newest reply'), seen(replied: '2026-01-02', reply: 'Earlier reply'), seen());
+
+    expect(array_column($store->versions('locations/1', 'r1'), 'replyComment'))->toBe(['Earlier reply', 'Newest reply']);
+})->with('ordering stores');
+
+it('compares edit times to the nanosecond', function (string $class): void {
+    $store = orderingStore($class);
+    $time = '2026-01-01 10:00:00.123456';
+
+    expect(observe($store, seen($time, 'Later', nanos: 999), seen($time, 'Earlier', nanos: 1))?->comment)->toBe('Later')
+        ->and($store->versions('locations/1', 'r1'))->toHaveCount(2)
+        ->and(observe($store, seen($time, 'Later', $time, 'Later reply', nanos: 999, replyNanos: 999), seen($time, 'Later', $time, 'Earlier reply', nanos: 999, replyNanos: 1))?->replyComment)->toBe('Later reply');
+})->with('ordering stores');
+
+it('marks two states of one reply for a fresh read, and applies it to that version only', function (string $class): void {
+    $store = orderingStore($class);
+    $pending = seen(replied: '2026-01-02', reply: 'Thanks', state: 'PENDING');
+    $rejected = seen(replied: '2026-01-02', reply: 'Thanks', state: 'REJECTED', violation: 'SPAM');
+
+    expect(observe($store, $pending, $rejected)?->replyState)->toBe('PENDING')
+        ->and($store->conflicts())->toBe([['location' => 'locations/1', 'reviewId' => 'r1']])
+        // Reading the held state again settles nothing
+        ->and(observe($store, $pending) instanceof StoredReview && $store->conflicts() !== [])->toBeTrue()
+        ->and($store->resolveReply(seen(replied: '2026-01-01', reply: 'Other', state: 'APPROVED')))->toBeFalse()
+        ->and($store->resolveReply(seen()))->toBeFalse()
+        ->and($store->conflicts())->toHaveCount(1)
+        ->and($store->resolveReply($rejected))->toBeTrue()
+        ->and($store->find('locations/1', 'r1'))->replyState->toBe('REJECTED')->replyPolicyViolation->toBe('SPAM')
+        ->and($store->conflicts())->toBe([]);
+})->with('ordering stores');
+
+it('drops the mark when the reply changes or is deleted', function (string $class, Closure $change): void {
+    $store = orderingStore($class);
+    observe($store, seen(replied: '2026-01-02', reply: 'Thanks', state: 'PENDING'), seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED'));
+    $change($store);
+
+    expect($store->conflicts())->toBe([]);
+})->with('ordering stores')->with([
+    'a newer reply' => [static fn (ReviewStore $store): ?StoredReview => observe($store, seen(replied: '2026-01-03', reply: 'Again'))],
+    'a deletion' => [static fn (ReviewStore $store) => $store->deleteReply('locations/1', 'r1', moment('2026-01-03'))],
+    'the review removed' => [static fn (ReviewStore $store) => $store->delete('locations/1', 'r1')],
+    'the review purged' => [static fn (ReviewStore $store): int => $store->purge(moment('2026-03-01'))],
+]);
+
+it('has no reply to resolve for a review it does not hold', function (string $class): void {
+    expect(orderingStore($class)->resolveReply(seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED')))->toBeFalse();
+})->with('ordering stores');
+
+it('keeps the purge name of a version unchanged unless it has nanoseconds', function (): void {
+    expect(CopyHash::review(seen()))->toBe(hash('sha256', serialize(['review', 'locations/1', 'r1', '2026-01-01 10:00:00.000000'])))
+        ->and(CopyHash::review(seen(nanos: 1)))->not->toBe(CopyHash::review(seen()));
+});
+
+it('stores one history through two database connections, whichever saves first', function (string $first, string $secondText, string $thirdText): void {
+    $file = tempnam(sys_get_temp_dir(), 'reviews');
+    $default = config()->string('database.default');
+
+    foreach (['one', 'two'] as $name) {
+        config()->set("database.connections.{$name}", ['driver' => 'sqlite', 'database' => $file, 'prefix' => '']);
+    }
+
+    try {
+        Artisan::call('migrate', ['--database' => 'one']);
+        DB::setDefaultConnection('one');
+        observe(new DatabaseReviewStore(new FixedRetention), seen(text: 'Original'));
+
+        // Both jobs hold their observation before either saves
+        $one = seen('2026-01-02 00:00:00', $secondText);
+        $two = $secondText === $thirdText ? $one : seen('2026-01-03 00:00:00', $thirdText);
+
+        foreach ($first === 'one' ? ['one' => $one, 'two' => $two] : ['two' => $two, 'one' => $one] as $connection => $job) {
+            DB::setDefaultConnection($connection);
+            new DatabaseReviewStore(new FixedRetention)->save($job, moment('2026-01-05'));
+        }
+
+        $versions = new DatabaseReviewStore(new FixedRetention)->versions('locations/1', 'r1');
+
+        expect(array_column($versions, 'comment'))->toBe($secondText === $thirdText ? ['Original', $secondText] : ['Original', $secondText, $thirdText]);
+    } finally {
+        DB::setDefaultConnection($default);
+        DB::purge('one');
+        DB::purge('two');
+        unlink($file);
+    }
+})->with([
+    'two edits, older saved first' => ['one', 'Second', 'Third'],
+    'two edits, newer saved first' => ['two', 'Second', 'Third'],
+    'one edit twice' => ['one', 'Second', 'Second'],
+]);

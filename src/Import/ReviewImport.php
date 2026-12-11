@@ -106,14 +106,74 @@ final readonly class ReviewImport
             $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('attempts')->orderBy('id')->first();
 
             if ($listing === null) {
-                return false;
+                break;
             }
 
             $this->page($listing, $now);
             $pages--;
         }
 
-        return $this->unfinished();
+        $more = $this->unfinished();
+
+        if (! $more) {
+            $this->settle($now);
+        }
+
+        return $more;
+    }
+
+    /**
+     * Settle the replies seen with two moderation states, from a fresh list read.
+     *
+     * One that cannot be settled stays for the next run.
+     *
+     * @param  DateTimeImmutable  $now  When they are fetched.
+     *
+     * @throws RateLimitedException When Google still asks to slow down after the retries.
+     * @throws UnavailableException When Google cannot be reached or refuses the sign-in.
+     */
+    public function settle(DateTimeImmutable $now): void
+    {
+        $open = [];
+
+        foreach ($this->store->conflicts() as $conflict) {
+            $open[$conflict['location']][$conflict['reviewId']] = true;
+        }
+
+        foreach (ReviewImportRecord::query()->whereIn('listing', array_keys($open))->orderBy('id')->get() as $record) {
+            $row = $record->getAttributes();
+            $listing = Values::str($row['listing'] ?? null);
+            $token = '';
+            $pages = 0;
+
+            do {
+                try {
+                    $page = $this->reviews->page(Values::str($row['account'] ?? null), $listing, $token);
+                } catch (UnavailableException|RateLimitedException $exception) {
+                    throw $exception;
+                } catch (ApiException) {
+                    break;
+                }
+
+                foreach ($page->reviews as $review) {
+                    $fresh = isset($open[$listing][$review->reviewId]) ? $this->stored($review, $listing, $row) : null;
+
+                    if (! $fresh instanceof StoredReview) {
+                        continue;
+                    }
+
+                    // A newer reply is stored as any other observation is
+                    if (! $this->store->resolveReply($fresh)) {
+                        $this->store->save($fresh, $now);
+                    }
+
+                    unset($open[$listing][$review->reviewId]);
+                }
+
+                $token = $page->nextPageToken;
+                $pages++;
+            } while ($token !== '' && $open[$listing] !== [] && $pages < Client::MAX_PAGES);
+        }
     }
 
     /**
@@ -229,15 +289,32 @@ final readonly class ReviewImport
      */
     private function keep(Review $review, string $listing, array $row, DateTimeImmutable $now): string
     {
-        $updated = $this->time($review->updateTime) ?? $this->time($review->createTime);
+        $fetched = $this->stored($review, $listing, $row);
+
+        if (! $fetched instanceof StoredReview) {
+            return self::UNUSABLE;
+        }
+
+        return $this->store->save($fetched, $now) ? self::RETAINED : self::SKIPPED;
+    }
+
+    /**
+     * A review as it is stored, or null where it lacks what a stored review needs.
+     *
+     * @param  array<array-key, mixed>  $row  The listing's import row.
+     */
+    private function stored(Review $review, string $listing, array $row): ?StoredReview
+    {
+        $edited = $this->time($review->updateTime) instanceof DateTimeImmutable ? $review->updateTime : $review->createTime;
+        $updated = $this->time($edited);
 
         if ($review->rating === null || $review->reviewId === '' || ! $updated instanceof DateTimeImmutable) {
-            return self::UNUSABLE;
+            return null;
         }
 
         $provider = $row['provider_entry_id'] ?? null;
 
-        $stored = $this->store->save(new StoredReview(
+        return new StoredReview(
             $listing,
             $review->reviewId,
             $review->rating,
@@ -253,9 +330,17 @@ final readonly class ReviewImport
             Values::str($row['location_entry_id'] ?? null),
             $provider === null ? null : Values::str($provider),
             $review->reviewer->anonymous,
-        ), $now);
+            $this->nanos($edited),
+            $this->nanos($review->reply?->updateTime),
+        );
+    }
 
-        return $stored ? self::RETAINED : self::SKIPPED;
+    /**
+     * The nanoseconds Google's text gives past the microsecond, which a time does not hold.
+     */
+    private function nanos(?string $text): int
+    {
+        return preg_match('/\.\d{6}(\d{1,3})/', (string) $text, $match) === 1 ? (int) str_pad($match[1], 3, '0') : 0;
     }
 
     /**

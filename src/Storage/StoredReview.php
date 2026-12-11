@@ -27,6 +27,8 @@ final readonly class StoredReview
      * @param  ?string  $locationEntryId  The location entry the listing belongs to.
      * @param  ?string  $providerEntryId  The provider entry, for a provider's listing.
      * @param  bool  $reviewerAnonymous  Whether the author chose to stay anonymous.
+     * @param  int  $updatedNanos  Nanoseconds of `$updatedAt` past its microsecond, 0 to 999.
+     * @param  int  $replyUpdatedNanos  The same for `$replyUpdatedAt`.
      */
     public function __construct(
         public string $location,
@@ -46,5 +48,53 @@ final readonly class StoredReview
         // Coverage records no hit on a parameter default's own line
         // @pest-mutate-ignore: FalseToTrue
         public bool $reviewerAnonymous = false,
+        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
+        public int $updatedNanos = 0,
+        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
+        public int $replyUpdatedNanos = 0,
     ) {}
+
+    /**
+     * Where this version of the review falls in order, to the nanosecond.
+     */
+    public function version(): string
+    {
+        return Timestamps::text($this->updatedAt).sprintf('%03d', $this->updatedNanos);
+    }
+
+    /**
+     * Where the reply's version falls in order, or empty with no time for it.
+     */
+    public function replyVersion(): string
+    {
+        return $this->replyUpdatedAt instanceof DateTimeImmutable ? Timestamps::text($this->replyUpdatedAt).sprintf('%03d', $this->replyUpdatedNanos) : '';
+    }
+
+    /**
+     * This review with the reply of another observation, or with none.
+     *
+     * @param  ?StoredReview  $from  The observation holding the reply.
+     */
+    public function withReply(?StoredReview $from): self
+    {
+        return new self(
+            $this->location,
+            $this->reviewId,
+            $this->rating,
+            $this->createdAt,
+            $this->updatedAt,
+            $this->comment,
+            $this->reviewerName,
+            $this->reviewerPhotoUrl,
+            $from?->replyComment,
+            $from?->replyUpdatedAt,
+            $from?->replyState,
+            $from?->replyPolicyViolation,
+            $this->locationEntryId,
+            $this->providerEntryId,
+            $this->reviewerAnonymous,
+            $this->updatedNanos,
+            $from instanceof self ? $from->replyUpdatedNanos : 0,
+        );
+    }
 }

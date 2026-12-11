@@ -17,7 +17,14 @@ final class CopyHash
      */
     public static function review(StoredReview $review): string
     {
-        return self::of(['review', $review->location, $review->reviewId, Timestamps::text($review->updatedAt)]);
+        $parts = ['review', $review->location, $review->reviewId, Timestamps::text($review->updatedAt)];
+
+        // Left out at zero, so the names of copies purged before it was kept still match
+        if ($review->updatedNanos !== 0) {
+            $parts[] = (string) $review->updatedNanos;
+        }
+
+        return self::of($parts);
     }
 
     /**

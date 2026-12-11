@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Storage;
 
+use Closure;
 use DateTimeImmutable;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
@@ -20,42 +22,88 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
-        $row = ReviewVersionRecord::query()->firstOrNew([
-            'location' => $review->location,
-            'review_id' => $review->reviewId,
-            'review_updated_at' => Timestamps::column($review->updatedAt),
-        ]);
+        return $this->locked($review->location, $review->reviewId, function (ReviewStateRecord $state) use ($review, $now): bool {
+            $same = $this->rows($review->location, $review->reviewId)
+                ->where(['review_updated_at' => Timestamps::column($review->updatedAt), 'review_updated_nanos' => $review->updatedNanos])
+                ->first();
+            $newest = $this->newest($review->location, $review->reviewId);
+            $merge = ReviewMerge::of(
+                $review,
+                $same instanceof ReviewVersionRecord ? $this->review($same->getAttributes()) : null,
+                $newest instanceof ReviewVersionRecord ? $this->review($newest->getAttributes()) : null,
+                Values::str($state->getAttribute('reply_deleted_through')),
+            );
 
-        $new = ! $row->exists;
+            $row = $same ?? new ReviewVersionRecord;
 
-        // The date a version was first stored never moves
-        if ($new) {
-            $row->setAttribute('stored_at', Timestamps::column($now));
-        }
+            // The date a version was first stored never moves
+            if (! $same instanceof ReviewVersionRecord) {
+                $row->setAttribute('stored_at', Timestamps::column($now));
+            }
 
-        return $row->getConnection()->transaction(function () use ($row, $review, $new): bool {
-            $row->forceFill([
-                'rating' => $review->rating,
-                'comment' => $review->comment,
-                'reviewer_name' => $review->reviewerName,
-                'reviewer_photo_url' => $review->reviewerPhotoUrl,
-                'review_created_at' => Timestamps::column($review->createdAt),
-                'reply_comment' => $review->replyComment,
-                'reply_updated_at' => Timestamps::column($review->replyUpdatedAt),
-                'reply_state' => $review->replyState,
-                'reply_policy_violation' => $review->replyPolicyViolation,
-                'location_entry_id' => $review->locationEntryId,
-                'provider_entry_id' => $review->providerEntryId,
-                'reviewer_anonymous' => $review->reviewerAnonymous,
-            ])->save();
+            $this->write($row, $merge->row);
 
             // A purged version stays out while there is a limit. Looked up after the insert, so
             // a purge that ran meanwhile is seen, and the limit is read only for a purged one
-            if ($new && PurgedCopyRecord::query()->whereKey(CopyHash::review($review))->sharedLock()->exists() && $this->retention->days() !== null) {
+            if (! $same instanceof ReviewVersionRecord && PurgedCopyRecord::query()->whereKey(CopyHash::review($review))->sharedLock()->exists() && $this->retention->days() !== null) {
                 $row->delete();
 
                 return false;
             }
+
+            if ($merge->newest instanceof StoredReview && $newest instanceof ReviewVersionRecord) {
+                $this->write($newest, $merge->newest);
+            }
+
+            if ($merge->conflict !== null) {
+                $state->forceFill(['reply_conflict' => $merge->conflict])->save();
+            }
+
+            return true;
+        });
+    }
+
+    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt): void
+    {
+        $this->locked($location, $reviewId, function (ReviewStateRecord $state) use ($location, $reviewId, $confirmedAt): bool {
+            $newest = $this->newest($location, $reviewId);
+            $through = max(Timestamps::text($confirmedAt).'000', Values::str($state->getAttribute('reply_deleted_through')));
+
+            if ($newest instanceof ReviewVersionRecord) {
+                $current = $this->review($newest->getAttributes());
+                $through = max($through, $current->replyVersion());
+                $this->write($newest, $current->withReply(null));
+            }
+
+            $state->forceFill(['reply_deleted_through' => $through, 'reply_conflict' => false])->save();
+
+            return true;
+        });
+    }
+
+    public function conflicts(): array
+    {
+        $conflicts = [];
+
+        foreach (ReviewStateRecord::query()->where('reply_conflict', true)->orderBy('id')->get() as $state) {
+            $conflicts[] = ['location' => Values::str($state->getAttribute('location')), 'reviewId' => Values::str($state->getAttribute('review_id'))];
+        }
+
+        return $conflicts;
+    }
+
+    public function resolveReply(StoredReview $fresh): bool
+    {
+        return $this->locked($fresh->location, $fresh->reviewId, function (ReviewStateRecord $state) use ($fresh): bool {
+            $newest = $this->newest($fresh->location, $fresh->reviewId);
+            $current = $newest instanceof ReviewVersionRecord ? $this->review($newest->getAttributes()) : null;
+
+            if (! $newest instanceof ReviewVersionRecord || $fresh->replyComment === null || $current?->replyVersion() !== $fresh->replyVersion()) {
+                return false;
+            }
+
+            $this->write($newest, $current->withReply($fresh));
+            $state->forceFill(['reply_conflict' => false])->save();
 
             return true;
         });
@@ -70,9 +118,9 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function versions(string $location, string $reviewId): array
     {
-        $rows = ReviewVersionRecord::query()
-            ->where(['location' => $location, 'review_id' => $reviewId])
+        $rows = $this->rows($location, $reviewId)
             ->orderBy('review_updated_at')
+            ->orderBy('review_updated_nanos')
             ->get();
 
         $versions = [];
@@ -158,6 +206,68 @@ final class DatabaseReviewStore implements ReviewStore
     }
 
     /**
+     * Run a change to one review while no other change to it can run.
+     *
+     * @param  Closure(ReviewStateRecord): bool  $change  The change, given the review's state row.
+     */
+    private function locked(string $location, string $reviewId, Closure $change): bool
+    {
+        $connection = new ReviewStateRecord()->getConnection();
+        $key = ['location' => $location, 'review_id' => $reviewId];
+
+        // The write comes first, so a second writer waits here even where there is no row yet
+        return $connection->transaction(function () use ($key, $change): bool {
+            ReviewStateRecord::query()->insertOrIgnore($key);
+
+            return $change(ReviewStateRecord::query()->where($key)->lockForUpdate()->firstOrFail());
+        }, 3);
+    }
+
+    /**
+     * The version rows of one review.
+     *
+     * @return EloquentBuilder<ReviewVersionRecord>
+     */
+    private function rows(string $location, string $reviewId): EloquentBuilder
+    {
+        return ReviewVersionRecord::query()->where(['location' => $location, 'review_id' => $reviewId]);
+    }
+
+    /**
+     * The row of the newest version of a review.
+     */
+    private function newest(string $location, string $reviewId): ?ReviewVersionRecord
+    {
+        return $this->rows($location, $reviewId)->orderByDesc('review_updated_at')->orderByDesc('review_updated_nanos')->first();
+    }
+
+    /**
+     * Write a review into a row, leaving the date it was first stored.
+     */
+    private function write(ReviewVersionRecord $row, StoredReview $review): void
+    {
+        $row->forceFill([
+            'location' => $review->location,
+            'review_id' => $review->reviewId,
+            'review_updated_at' => Timestamps::column($review->updatedAt),
+            'review_updated_nanos' => $review->updatedNanos,
+            'rating' => $review->rating,
+            'comment' => $review->comment,
+            'reviewer_name' => $review->reviewerName,
+            'reviewer_photo_url' => $review->reviewerPhotoUrl,
+            'review_created_at' => Timestamps::column($review->createdAt),
+            'reply_comment' => $review->replyComment,
+            'reply_updated_at' => Timestamps::column($review->replyUpdatedAt),
+            'reply_updated_nanos' => $review->replyUpdatedNanos,
+            'reply_state' => $review->replyState,
+            'reply_policy_violation' => $review->replyPolicyViolation,
+            'location_entry_id' => $review->locationEntryId,
+            'provider_entry_id' => $review->providerEntryId,
+            'reviewer_anonymous' => $review->reviewerAnonymous,
+        ])->save();
+    }
+
+    /**
      * A table row as a review.
      *
      * @param  array<array-key, mixed>  $row  The row's columns.
@@ -180,6 +290,8 @@ final class DatabaseReviewStore implements ReviewStore
             $this->text($row['location_entry_id'] ?? null),
             $this->text($row['provider_entry_id'] ?? null),
             (bool) ($row['reviewer_anonymous'] ?? null),
+            (int) Values::str($row['review_updated_nanos'] ?? null),
+            (int) Values::str($row['reply_updated_nanos'] ?? null),
         );
     }
 
