@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Listings;
 
+use Generator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Statamic\Entries\Entry;
@@ -17,6 +18,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Sync;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 
 /**
@@ -33,8 +35,16 @@ final readonly class ListingSyncRunner
         private CreateQuotaStore $quotaStore,
     ) {}
 
-    /** Return an absolute retry time for a busy runner or a deferred create. */
-    public function run(string $entryId): ?int
+    /**
+     * Return an absolute retry time for a busy runner or a deferred create.
+     *
+     * @param  string  $entryId  The entry.
+     * @param  bool  $recheck  Whether to check Google even where the inputs are as last settled.
+     */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
+    public function run(string $entryId, bool $recheck = false): ?int
     {
         $lock = Cache::lock(self::LOCK, 120);
         if (! $lock->get()) {
@@ -44,53 +54,107 @@ final readonly class ListingSyncRunner
         try {
             $entry = Entries::find($entryId);
 
-            return $entry instanceof Entry ? $this->sync($entryId, $entry) : null;
+            return $entry instanceof Entry ? $this->sync($entry, $recheck) : null;
         } finally {
             $lock->release();
         }
     }
 
-    private function sync(string $entryId, Entry $entry): ?int
+    private function sync(Entry $entry, bool $recheck): ?int
     {
-        $pending = [];
-        foreach ($this->entries->items($entry) as $item) {
-            // A silo-less item reads as an empty name, whose mode is off
-            $silo = Values::str($item->silo);
-            $mode = $this->silos->mode($silo);
-            if ($mode === Mode::Off) {
-                continue;
-            }
+        $resume = null;
+        $retry = false;
 
-            $account = $this->silos->account($silo, $item->kind);
-            $key = 'gbp-listings:settled:'.hash('sha256', $account.'/'.$item->storeCode);
-            $fingerprint = hash('sha256', json_encode([$account, $item], JSON_THROW_ON_ERROR));
-            $state = Values::arr(Cache::get($key));
-            if ($mode === Mode::Live && ($state['fingerprint'] ?? null) === $fingerprint) {
-                continue;
-            }
-
-            $pending[] = [$item, $account, $mode, $key, $fingerprint, $state];
+        foreach ($this->write($this->pending([$entry], $this->silos, null, ! $recheck), $this->silos, true) as $step) {
+            // One quota defers every create of a run to the same time
+            $resume = $step->outcome->resumeAt ?? $resume;
+            $retry = $retry || $step->waiting || $step->outcome?->retryable === true;
         }
 
+        if ($retry) {
+            throw new RateLimitedException('Google listing sync will retry after a temporary failure.');
+        }
+
+        return $resume;
+    }
+
+    /**
+     * Sync entries by hand, giving each listing's step as it is done, so the
+     * caller can stop the run. The fingerprint a queued run skips on is neither
+     * read nor written. The caller holds the lock.
+     *
+     * @param  list<Entry>  $entries  The entries.
+     * @param  Silos  $silos  The silos, with the modes this run is in.
+     * @param  ?string  $silo  The only silo to sync, or null for all.
+     * @return Generator<SyncStep>
+     */
+    public function byHand(array $entries, Silos $silos, ?string $silo): Generator
+    {
+        yield from $this->write($this->pending($entries, $silos, $silo, false), $silos, false);
+    }
+
+    /**
+     * The listings to run, each once however many entries ask for it.
+     *
+     * @param  list<Entry>  $entries  The entries.
+     * @param  bool  $settles  Whether listings settled from the same inputs are left out.
+     * @return array<string, array{SyncItem, string, Mode, string, string, string}> Item, account group, mode, cache key, fingerprint and entry id.
+     */
+    private function pending(array $entries, Silos $silos, ?string $only, bool $settles): array
+    {
+        $pending = [];
+
+        foreach ($entries as $entry) {
+            foreach ($this->entries->items($entry) as $item) {
+                // A silo-less item reads as an empty name, whose mode is off
+                $silo = Values::str($item->silo);
+                $mode = $silos->mode($silo);
+                if ($mode === Mode::Off || ($only !== null && $silo !== $only)) {
+                    continue;
+                }
+
+                $account = $silos->account($silo, $item->kind);
+                $key = 'gbp-listings:settled:'.hash('sha256', $account.'/'.$item->storeCode);
+                $fingerprint = hash('sha256', json_encode([$account, $item], JSON_THROW_ON_ERROR));
+                if ($settles && $mode === Mode::Live && (Values::arr(Cache::get($key))['fingerprint'] ?? null) === $fingerprint) {
+                    continue;
+                }
+
+                $pending[$key] = [$item, $account, $mode, $key, $fingerprint, Values::str($entry->id())];
+            }
+        }
+
+        return $pending;
+    }
+
+    /**
+     * Run each pending listing against one read of Google's inventory.
+     *
+     * @param  array<string, array{SyncItem, string, Mode, string, string, string}>  $pending  As pending() gives them.
+     * @param  bool  $settles  Whether a settled write records the fingerprint.
+     * @return Generator<SyncStep>
+     */
+    private function write(array $pending, Silos $silos, bool $settles): Generator
+    {
         if ($pending === []) {
-            return null;
+            return;
         }
 
         $accounts = $this->google->accountGroups();
         $index = ListingIndex::fromClient($this->google, array_keys($accounts));
         $configuredBudget = config('aether-listings-management.create_budget');
         $quota = new CreateQuota($this->quotaStore, is_numeric($configuredBudget) ? (int) $configuredBudget : CreateQuota::DEFAULT_BUDGET);
-        $sync = new Sync($this->google, $this->silos, $index, quota: $quota);
+        $sync = new Sync($this->google, $silos, $index, quota: $quota);
 
-        $resume = null;
-        $retry = false;
-        foreach ($pending as [$item, $account, $mode, $key, $fingerprint, $state]) {
+        foreach ($pending as [$item, $account, $mode, $key, $fingerprint, $entryId]) {
+            $state = Values::arr(Cache::get($key));
             $listings = $index->find($item->storeCode);
             $name = Values::str($listings[0]['listing']['name'] ?? null);
             $awaitingInventory = ($state['awaiting_inventory'] ?? false) === true;
             if ($mode === Mode::Live && $awaitingInventory && $listings === [] && isset($accounts[$account])) {
                 Log::info('New listing is not yet visible in Google inventory.', ['entry' => $entryId, 'store_code' => $item->storeCode]);
-                $retry = true;
+
+                yield new SyncStep($item, $mode, null, 'New listing is not yet visible in Google inventory', true);
 
                 continue;
             }
@@ -100,6 +164,8 @@ final readonly class ListingSyncRunner
                 || ($awaitingInventory && count($listings) === 1 && $name !== ($state['listing'] ?? null))) {
                 Log::warning('Listing sync needs review before writing.', ['entry' => $entryId, 'store_code' => $item->storeCode]);
 
+                yield new SyncStep($item, $mode, null, 'Listing sync needs review before writing', false);
+
                 continue;
             }
 
@@ -108,7 +174,7 @@ final readonly class ListingSyncRunner
             $item = $item->withPhotosSent([$name => self::addresses(Values::arr(Cache::get($photosKey)))]);
 
             // A failed or interrupted live update can leave some changes in Google.
-            if ($mode === Mode::Live && isset($state['fingerprint'])) {
+            if ($settles && $mode === Mode::Live && isset($state['fingerprint'])) {
                 unset($state['fingerprint']);
                 Cache::forever($key, $state);
             }
@@ -127,20 +193,16 @@ final readonly class ListingSyncRunner
                 Cache::forever($sentKey, self::addresses([...Values::arr(Cache::get($sentKey)), ...$outcome->photosSent]));
             }
 
-            // One quota defers every create of a run to the same time
-            $resume = $outcome->resumeAt ?? $resume;
-
-            $retry = $retry || $outcome->retryable;
             if ($mode === Mode::Live && $outcome->isSettled() && $outcome->action !== Action::Skip && $outcome->listingName !== '') {
-                Cache::forever($key, ['fingerprint' => $fingerprint, 'listing' => $outcome->listingName]);
+                // The listing's name is what keeps a second one from being created. By hand, a
+                // fingerprint already kept stays as it was
+                $previous = isset($state['fingerprint']) ? ['fingerprint' => $state['fingerprint']] : [];
+                $kept = $settles ? ['fingerprint' => $fingerprint] : $previous;
+                Cache::forever($key, [...$kept, 'listing' => $outcome->listingName]);
             }
-        }
 
-        if ($retry) {
-            throw new RateLimitedException('Google listing sync will retry after a temporary failure.');
+            yield new SyncStep($item, $mode, $outcome, null, false);
         }
-
-        return $resume;
     }
 
     /**

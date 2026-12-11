@@ -43,6 +43,8 @@ return [
     */
     'sync' => [
         'enabled' => env('BUSINESS_PROFILE_SYNC_ENABLED', false),
+        // The most jobs a queue-all starts in a minute
+        'per_minute' => 4,
         'queue' => [
             'connection' => env('BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION'),
             'name' => env('BUSINESS_PROFILE_SYNC_QUEUE'),

@@ -18,6 +18,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncQueue;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -28,7 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/QueueListingSyncTest.php
  */
-covers(DispatchListingSync::class, SyncListingEntry::class, ServiceProvider::class);
+covers(DispatchListingSync::class, SyncListingEntry::class, ServiceProvider::class, ListingSyncQueue::class, ListingSyncEntries::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -90,8 +92,8 @@ it('queues one delayed job for a saved location or provider', function (string $
     save($collection, 'west');
 
     expect(queued())->toHaveCount(1)
-        ->and([queued()[0]->entryId, queued()[0]->delay, queued()[0]->afterCommit, queued()[0]->connection, queued()[0]->queue])
-        ->toBe([$collection.'-west', 20, true, null, null]);
+        ->and([queued()[0]->entryId, queued()[0]->delay, queued()[0]->afterCommit, queued()[0]->connection, queued()[0]->queue, queued()[0]->recheck])
+        ->toBe([$collection.'-west', 20, true, null, null, false]);
 })->with(['clinical_locations', 'people']);
 
 it('queues nothing for any other entry, or one that is not published', function (): void {

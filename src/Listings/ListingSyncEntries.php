@@ -41,6 +41,18 @@ final readonly class ListingSyncEntries
         private ContentSettings $content = new ContentSettings,
     ) {}
 
+    /** Whether the entry is a published location or provider. */
+    public function takes(Entry $entry): bool
+    {
+        return in_array($entry->collectionHandle(), [$this->content->locations, $this->content->providers], true) && $entry->status() === 'published';
+    }
+
+    /** @return list<Entry> Every published location, then every published provider. */
+    public function all(): array
+    {
+        return [...$this->published($this->content->locations), ...$this->published($this->content->providers)];
+    }
+
     /** @return list<SyncItem> */
     public function items(Entry $entry): array
     {
@@ -104,26 +116,41 @@ final readonly class ListingSyncEntries
     /** @return list<Entry> */
     private function providersAt(string $id): array
     {
+        return $this->published($this->content->providers, $id);
+    }
+
+    /**
+     * A collection's published entries.
+     *
+     * @param  string  $collection  The collection.
+     * @param  ?string  $location  Keep only the entries that list this location.
+     * @return list<Entry>
+     */
+    private function published(string $collection, ?string $location = null): array
+    {
         /** @var EntryQueryBuilder $query */
         $query = Entries::query();
-        $query->where('collection', $this->content->providers);
+        $query->where('collection', $collection);
         $query->whereStatus('published');
-        $query->whereJsonContains($this->content->providerLocations, $id);
+
+        if ($location !== null) {
+            $query->whereJsonContains($this->content->providerLocations, $location);
+        }
 
         $rows = $query->get();
 
-        $providers = [];
+        $entries = [];
         if (is_iterable($rows)) {
             foreach ($rows as $entry) {
                 // The query returns entries only; the check narrows the type
                 // @pest-mutate-ignore: InstanceOfToTrue
                 if ($entry instanceof Entry) {
-                    $providers[] = $entry;
+                    $entries[] = $entry;
                 }
             }
         }
 
-        return $providers;
+        return $entries;
     }
 
     private function providerItem(Entry $person, Entry $location): ?SyncItem
