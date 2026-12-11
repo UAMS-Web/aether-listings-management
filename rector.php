@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Rector\CodeQuality\Rector\Class_\InlineConstructorDefaultToPropertyRector;
 use Rector\CodeQuality\Rector\ClassMethod\LocallyCalledStaticMethodToNonStaticRector;
 use Rector\Config\RectorConfig;
 use Rector\DeadCode\Rector\Property\RemoveUselessVarTagRector;
@@ -10,10 +11,6 @@ use Rector\Php82\Rector\Class_\ReadOnlyClassRector;
 use Rector\TypeDeclaration\Rector\ClassMethod\AddParamFromDimFetchKeyUseRector;
 use Rector\TypeDeclaration\Rector\ClassMethod\StrictArrayParamDimFetchRector;
 use Rector\ValueObject\PhpVersion;
-use RectorLaravel\Rector\Class_\MaxExceptionsPropertyToMaxExceptionsAttributeRector;
-use RectorLaravel\Rector\Class_\TimeoutPropertyToTimeoutAttributeRector;
-use RectorLaravel\Rector\Class_\TriesPropertyToTriesAttributeRector;
-use RectorLaravel\Rector\Class_\UniqueForPropertyToUniqueForAttributeRector;
 
 // WordPress repositories: uncomment the import below together with the matching
 // `ArrayToFirstClassCallableRector::class` entry in `$sweepOnlyRules`. A `use`
@@ -130,11 +127,9 @@ return RectorConfig::configure()
         // __DIR__.'/tests/Integration/vendor',
         ...$neverRules,
         ...($isSweepProfile ? [] : $sweepOnlyRules),
-        // Laravel 12, which the add-on supports, reads these limits only from properties
-        MaxExceptionsPropertyToMaxExceptionsAttributeRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
-        TimeoutPropertyToTimeoutAttributeRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
-        TriesPropertyToTriesAttributeRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
-        UniqueForPropertyToUniqueForAttributeRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
+        // The sync job's limits are properties, for Laravel 12, assigned in its
+        // constructor so that mutation testing can check them
+        InlineConstructorDefaultToPropertyRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
     ])
     ->withPreparedSets(
         deadCode: true,
