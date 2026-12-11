@@ -26,6 +26,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
+use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
@@ -95,6 +96,8 @@ class ServiceProvider extends AddonServiceProvider
     {
         // Bound whatever the switches say: nothing is read until a silo has a mode
         $this->bindListingSync();
+        // By hand, whatever the switches say: only a silo with a mode is written
+        $this->commands([SyncListings::class]);
 
         if ($this->switchedOn('sync')) {
             Event::listen([EntrySaved::class, EntryScheduleReached::class], DispatchListingSync::class);
