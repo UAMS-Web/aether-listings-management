@@ -44,7 +44,7 @@ final class SyncPerformanceMetrics extends Command
         $status = self::SUCCESS;
 
         try {
-            $plan = $metrics->plan((bool) $this->option('backfill'));
+            $plan = $metrics->plan($this->option('backfill') === true);
 
             foreach ($plan->refused as $account => $reason) {
                 $this->error('The listings of '.$account.' could not be read: '.$reason);

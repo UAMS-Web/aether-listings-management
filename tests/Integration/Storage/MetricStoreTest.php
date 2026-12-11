@@ -97,6 +97,27 @@ it('purges what was first stored the limit ago and refuses it afterwards', funct
         ->and($store->purge(day('2030-01-01')))->toBe(0);
 })->with('metric stores');
 
+it('drops one figure for a zero and keeps its first stored date', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+    $others = [metric('2026-01-01'), metric(metric: 'WEBSITE_CLICKS'), metric(location: 'locations/2')];
+
+    foreach ([metric(), ...$others] as $row) {
+        $store->save($row, day('2026-01-03'));
+    }
+
+    $store->zero('locations/1', 'CALL_CLICKS', '2026-01-02');
+    $store->zero('locations/1', 'CALL_CLICKS', '2026-01-09');
+
+    expect($store->between('locations/1', 'CALL_CLICKS', '2026-01-01', '2026-01-09'))->toEqual([metric('2026-01-01')])
+        ->and($store->between('locations/1', 'WEBSITE_CLICKS', '2026-01-02', '2026-01-02'))->toHaveCount(1)
+        ->and($store->between('locations/2', 'CALL_CLICKS', '2026-01-02', '2026-01-02'))->toHaveCount(1);
+
+    $store->save(metric(value: 9), day('2026-01-20'));
+
+    expect($store->between('locations/1', 'CALL_CLICKS', '2026-01-02', '2026-01-02'))->toEqual([metric(value: 9)])
+        ->and($store->purge(day('2026-02-02')))->toBe(4);
+})->with('metric stores');
+
 it('is bound to the database store when performance is on', function (): void {
     expect(app(MetricStore::class))->toBeInstanceOf(DatabaseMetricStore::class);
 });

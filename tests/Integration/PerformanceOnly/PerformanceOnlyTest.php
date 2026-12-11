@@ -5,6 +5,9 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Permission;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
+use UAMSWeb\Aether\People\ListingsManagement\Performance\MetricSync;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -46,4 +49,15 @@ it('registers the statistics permissions and no review ones', function (): void 
     Permission::boot();
 
     expect(Permission::all()->keys()->all())->toContain('view performance metrics', 'export performance metrics')->not->toContain('view reviews', 'send review replies');
+});
+
+it('builds the metrics run with a gateway kept for the process', function (): void {
+    bindGoogleForTest();
+
+    // Builds only where everything it takes is bound
+    app(MetricSync::class);
+
+    expect(app(PerformanceGateway::class))->toBe(app(PerformanceGateway::class))
+        ->and(app(Client::class))->toBe(app(Client::class))
+        ->and(Artisan::all())->toHaveKey('listings-management:sync-metrics');
 });

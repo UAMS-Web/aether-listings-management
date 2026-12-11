@@ -23,6 +23,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Performance\MetricPlan;
 use UAMSWeb\Aether\People\ListingsManagement\Performance\MetricSync;
 use UAMSWeb\Aether\People\ListingsManagement\Performance\SyncMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
@@ -53,6 +54,9 @@ final class FakePerformance
     /** @var list<array{listing: string, from: string, to: string}> */
     public array $asked = [];
 
+    /** @var list<string> The metrics reads as sent. */
+    public array $urls = [];
+
     public FakeTransport $transport;
 
     /** Run once while the next metrics reply is on its way. */
@@ -70,6 +74,7 @@ final class FakePerformance
             }
 
             $listing = $match[1];
+            $this->urls[] = $url;
             $from = self::date($url, 'startDate');
             $to = self::date($url, 'endDate');
             $this->asked[] = ['listing' => $listing, 'from' => $from->format('Y-m-d'), 'to' => $to->format('Y-m-d')];
@@ -167,6 +172,99 @@ beforeEach(function (): void {
         }
     });
     app()->bind(PerformanceGateway::class, static fn (): PerformanceGateway => new PerformanceGateway(app(Client::class), (new Gateways)->budget()));
+});
+
+// A mutant can stop a listing from ever being read, or have a short read write
+// years of rows. These come first and read a set number, so they fail on it
+// before a test that reads to the end can hang.
+test('a read from a day already reached stores what changed and finishes the listing', function (): void {
+    $store = app(MetricStore::class);
+    $this->google->values = ['locations/1 CALL_CLICKS 2026-03-08' => 5, 'locations/1 CALL_CLICKS 2026-03-09' => 2];
+    $store->save(new DailyMetric('locations/1', 'CALL_CLICKS', '2026-03-07', 4), now()->toDateTimeImmutable());
+    metricSync()->plan();
+    MetricSyncRecord::query()->update(['read_through' => '2026-03-08']);
+
+    expect(metricSync()->read(1, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and(metricSync()->results()[0])->toMatchArray(['status' => 'done', 'readThrough' => '2026-03-09'])
+        ->and(figures())->toBe(['2026-03-08' => 5, '2026-03-09' => 2])
+        ->and(DailyMetricRecord::query()->count())->toBe(3);
+});
+
+test('a refused listing is failed by a single read', function (): void {
+    $this->google->answers['locations/1'] = FakeTransport::json(['error' => ['message' => 'No access']], 403);
+    metricSync()->plan();
+
+    expect(metricSync()->read(1, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and(metricSync()->results()[0])->toMatchArray(['status' => 'failed', 'reason' => 'Google API GET failed (403): No access']);
+});
+
+test('the ten current metrics are asked for in one call', function (): void {
+    metricSync()->plan();
+    metricSync()->read(1, now()->toDateTimeImmutable());
+
+    $url = $this->google->urls[0];
+    preg_match_all('/dailyMetrics=([A-Z_]+)/', $url, $asked);
+
+    expect($asked[1])->toBe([
+        'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
+        'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
+        'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
+        'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
+        'BUSINESS_DIRECTION_REQUESTS',
+        'CALL_CLICKS',
+        'WEBSITE_CLICKS',
+        'MESSAGING_CLICKS',
+        'BUSINESS_BOOKINGS',
+        'BUSINESS_FOOD_MENU_CLICKS',
+    ]);
+});
+
+test('yesterday is the day before the UTC date, wherever the clock is', function (): void {
+    metricSync()->plan();
+    metricSync()->read(1, new DateTimeImmutable('2026-03-10 20:00', new DateTimeZone('America/Chicago')));
+
+    expect($this->google->asked[0]['to'])->toBe('2026-03-10');
+});
+
+test('reading the same figures again saves nothing', function (): void {
+    $saves = new class(app(MetricStore::class)) implements MetricStore
+    {
+        public int $count = 0;
+
+        public function __construct(private readonly MetricStore $store) {}
+
+        public function save(DailyMetric $metric, DateTimeImmutable $now): bool
+        {
+            $this->count++;
+
+            return $this->store->save($metric, $now);
+        }
+
+        public function zero(string $location, string $metric, string $date): void
+        {
+            $this->store->zero($location, $metric, $date);
+        }
+
+        public function between(string $location, string $metric, string $from, string $to): array
+        {
+            return $this->store->between($location, $metric, $from, $to);
+        }
+
+        public function purge(DateTimeImmutable $now): int
+        {
+            return $this->store->purge($now);
+        }
+    };
+    app()->instance(MetricStore::class, $saves);
+    $this->google->values = ['locations/1 CALL_CLICKS 2026-03-09' => 2];
+
+    foreach ([1, 2] as $run) {
+        metricSync()->plan();
+        MetricSyncRecord::query()->update(['read_through' => '2026-03-09']);
+        metricSync()->read($run, now()->toDateTimeImmutable());
+    }
+
+    expect($saves->count)->toBe(1);
 });
 
 // A mutant can stop a listing from ever being read. This reads a set number, so
@@ -271,6 +369,7 @@ test('what Google leaves out is kept, and the listing is read again from the sam
     syncMetrics();
 
     expect(figures())->toBe(['2026-03-08' => 5])
+        ->and(metricSync()->results()[0]['reason'])->toStartWith('Google left out days of ')
         ->and(figures('WEBSITE_CLICKS'))->toBe(['2026-03-10' => 4])
         ->and(metricSync()->results()[0]['status'])->toBe('incomplete')
         ->and(metricSync()->results()[0]['readThrough'])->toStartWith('2026-03-09')
@@ -280,6 +379,13 @@ test('what Google leaves out is kept, and the listing is read again from the sam
     'a day' => ['absentDays', '2026-03-08'],
 ]);
 
+test('a reply without the last day asked for leaves the listing to be read again', function (): void {
+    $this->google->absentDays = ['2026-03-09'];
+    syncMetrics();
+
+    expect(metricSync()->results()[0]['status'])->toBe('incomplete');
+});
+
 test('a refused listing is recorded with the reason, and the next one is read', function (): void {
     $this->google->listings = ['locations/1', 'locations/2'];
     $this->google->answers['locations/1'] = FakeTransport::json(['error' => ['message' => 'No access']], 403);
@@ -288,7 +394,7 @@ test('a refused listing is recorded with the reason, and the next one is read', 
     expect(syncMetrics())->toContain('The metrics run is queued.')
         ->and(array_column(metricSync()->results(), 'status'))->toBe(['failed', 'done'])
         ->and(metricSync()->results()[0]['reason'])->toBe('Google API GET failed (403): No access')
-        ->and(syncMetrics(['--report' => true]))->toContain('locations/1', 'failed', 'No access', 'Read through');
+        ->and(syncMetrics(['--report' => true]))->toContain('Listing', 'Status', 'Read through', 'Note', 'locations/1', 'failed', 'No access');
 
     $log->shouldHaveReceived('info')->with('The metrics run finished.', ['listings' => 2])->once();
     $log->shouldHaveReceived('warning')->with('The metrics of locations/1 are failed: Google API GET failed (403): No access')->once();
@@ -468,7 +574,17 @@ test('a lock left behind does not stop a queue that runs the job at once', funct
         ->and($guard->expiresAfter)->toBe(900);
 });
 
+test('a queue that runs the job at once reads every listing', function (): void {
+    $this->google->listings = array_map(static fn (int $number): string => 'locations/'.$number, [1, 2, 3, 4, 5, 6]);
+    syncMetrics();
+
+    expect(array_column(metricSync()->results(), 'status'))->toBe(array_fill(0, 6, 'done'));
+});
+
 test('a job outlasts the read retries and gives up after repeated failures', function (): void {
+    // Runs a line of the job, so a mutation of its settings is tried against this test
+    expect((new SyncMetrics)->middleware())->toHaveCount(1);
+
     $setting = static fn (string $attribute): mixed => new ReflectionClass(SyncMetrics::class)->getAttributes($attribute)[0]->getArguments()[0];
 
     expect([$setting(Backoff::class), $setting(MaxExceptions::class), $setting(Timeout::class), $setting(Tries::class)])->toBe([60, 5, 300, 0])

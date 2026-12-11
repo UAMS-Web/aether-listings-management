@@ -20,10 +20,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
-use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Import\SyncedListings;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
-use UAMSWeb\Aether\People\ListingsManagement\Performance\MetricSync;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
@@ -154,32 +152,23 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
-     * Bind the review import, each part only where the site has not.
+     * Bind how the review import reads, where the site has not. The import itself
+     * is built from what is bound.
      */
     private function bindReviewImport(): void
     {
         $this->app->bindIf(ReviewsGateway::class, static fn (Application $app): ReviewsGateway => new V4ReviewsGateway($app->make(Client::class)), true);
 
-        $this->app->bindIf(ReviewImport::class, static fn (Application $app): ReviewImport => new ReviewImport(
-            $app->make(SyncedListings::class),
-            $app->make(ReviewsGateway::class),
-            $app->make(ReviewStore::class),
-        ));
     }
 
     /**
-     * Bind the metrics run, each part only where the site has not.
+     * Bind how the metrics run reads, where the site has not. The run itself is
+     * built from what is bound.
      */
     private function bindMetricSync(): void
     {
         // Kept for the life of the process, so a queue worker keeps the pace of reads
         $this->app->bindIf(PerformanceGateway::class, static fn (Application $app): PerformanceGateway => new PerformanceGateway($app->make(Client::class)), true);
-
-        $this->app->bindIf(MetricSync::class, static fn (Application $app): MetricSync => new MetricSync(
-            $app->make(SyncedListings::class),
-            $app->make(PerformanceGateway::class),
-            $app->make(MetricStore::class),
-        ));
     }
 
     /**

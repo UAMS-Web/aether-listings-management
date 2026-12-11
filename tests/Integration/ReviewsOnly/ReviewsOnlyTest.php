@@ -5,6 +5,9 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Permission;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 
@@ -30,4 +33,14 @@ it('registers the review permissions and no statistics ones', function (): void 
     Permission::boot();
 
     expect(Permission::all()->keys()->all())->toContain('view reviews')->not->toContain('view performance metrics', 'export performance metrics');
+});
+
+it('builds the review import with a client kept for the process', function (): void {
+    bindGoogleForTest();
+
+    // Builds only where everything it takes is bound
+    app(ReviewImport::class);
+
+    expect(app(Client::class))->toBe(app(Client::class))
+        ->and(app(ReviewsGateway::class))->toBe(app(ReviewsGateway::class));
 });
