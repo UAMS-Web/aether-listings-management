@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Statamic\Entries\Entry as EntryItem;
 use Statamic\Facades\Collection;
 use Statamic\Structures\CollectionStructure;
@@ -72,7 +73,7 @@ function fakeGoogleListingInventory(array $listings): void
 
         if ($path === '/v1/accounts') {
             return Http::response(['accounts' => array_map(
-                static fn (string $account): array => ['name' => $account, 'accountName' => $account, 'type' => 'LOCATION_GROUP'],
+                static fn (string $account): array => ['name' => $account, 'accountName' => 'Clinic group for '.$account, 'type' => 'LOCATION_GROUP'],
                 array_values(array_unique(array_column($listings, 'account'))),
             )]);
         }
@@ -114,6 +115,7 @@ it('connects the review lookup to the same match for a clinic and a provider at 
         ['account' => 'accounts/102', 'listing' => ['name' => 'locations/3', 'storeCode' => 'jane_doe_east']],
     ];
     fakeGoogleListingInventory($records);
+    $log = Log::spy();
     $lookup = app(ReviewListingLookup::class);
     $inventory = new ListingIndex($records);
 
@@ -121,6 +123,7 @@ it('connects the review lookup to the same match for a clinic and a provider at 
         ->and($lookup->entriesFor('accounts/102/locations/2'))->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => 'people-jane_doe'])
         ->and($lookup->entriesFor('accounts/102/locations/3'))->toBe(app(ListingEntryMatcher::class)->match($inventory, 'accounts/102', 'locations/3', 'jane_doe_east'))
         ->toBe(['locationEntryId' => 'clinical_locations-east', 'providerEntryId' => 'people-jane_doe']);
+    $log->shouldNotHaveReceived('notice');
 });
 
 it('keeps excluded, unpublished, unrelated and wrong-account listings out of review intake', function (): void {
@@ -156,7 +159,11 @@ it('refuses a duplicate store code even when the other Google account is outside
         ['account' => 'accounts/999', 'listing' => ['name' => 'locations/2', 'storeCode' => 'west']],
     ]);
 
+    $log = Log::spy();
     expect(app(ReviewListingLookup::class)->entriesFor('accounts/101/locations/1'))->toBeNull();
+    $log->shouldHaveReceived('notice')->once()->with('Skipped a Google listing without one eligible entry match.', [
+        'location' => 'accounts/101/locations/1',
+    ]);
 });
 
 it('refuses to attach a review when Google does not confirm the listing identity', function (array $identity): void {
@@ -166,12 +173,55 @@ it('refuses to attach a review when Google does not confirm the listing identity
         'https://mybusinessbusinessinformation.googleapis.com/v1/locations/1?*' => Http::response($identity),
     ]);
 
+    $log = Log::spy();
     expect(app(ReviewListingLookup::class)->entriesFor('accounts/101/locations/1'))->toBeNull();
     Http::assertSentCount(2);
+    $log->shouldHaveReceived('notice')->once()->with('Skipped a Google listing without a confirmed store code.', [
+        'location' => 'accounts/101/locations/1',
+    ]);
 })->with([
     'missing store code' => [['name' => 'locations/1']],
     'wrong listing name' => [['name' => 'locations/2', 'storeCode' => 'west']],
 ]);
+
+it('refuses a review with an invalid resource name before asking Google', function (): void {
+    Http::fake([]);
+    $log = Log::spy();
+
+    expect(app(ReviewListingLookup::class)->entriesFor('accounts/101/locations/west'))->toBeNull();
+    Http::assertNothingSent();
+    $log->shouldHaveReceived('notice')->once()->with('Skipped a review for a listing without one configured account owner.');
+});
+
+it('does not attach a review to another listing with the same code after its original listing goes missing', function (): void {
+    saveListingMatchEntry('clinical_locations', 'west');
+    $inventory = new ListingIndex([
+        ['account' => 'accounts/101', 'listing' => ['name' => 'locations/2', 'storeCode' => 'west']],
+    ]);
+
+    expect(app(ListingEntryMatcher::class)->match($inventory, 'accounts/101', 'locations/1', 'west'))->toBeNull();
+});
+
+it('does not match a normally eligible provider barred by the host or by the provider entry', function (): void {
+    saveListingMatchEntry('clinical_locations', 'west');
+    saveListingMatchEntry('people', 'allowed', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-west'],
+    ]);
+    saveListingMatchEntry('people', 'barred', [
+        'clinical_locations' => ['clinical_locations-west'],
+    ]);
+    saveListingMatchEntry('people', 'declined', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-west'],
+        'google_business_profile_clinical_exclude_query' => true,
+    ]);
+    $matcher = app(ListingEntryMatcher::class);
+    expect($matcher->matchContent('accounts/102', 'allowed_west'))
+        ->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => 'people-allowed'])
+        ->and($matcher->matchContent('accounts/102', 'barred_west'))->toBeNull()
+        ->and($matcher->matchContent('accounts/102', 'declined_west'))->toBeNull();
+});
 
 it('uses the parent-prefixed clinic code, inherits exclusion and resolves the brand entry', function (): void {
     saveListingMatchEntry('organizations', 'partner');
@@ -227,6 +277,34 @@ it('refuses two published provider pairs that generate the same store code', fun
     fakeGoogleListingInventory([['account' => 'accounts/102', 'listing' => ['name' => 'locations/30', 'storeCode' => 'jane_west_side']]]);
 
     expect(app(ReviewListingLookup::class)->entriesFor('accounts/102/locations/30'))->toBeNull();
+});
+
+it('keeps a parent-prefixed store code with its own brand when a different brand has the same slug', function (): void {
+    saveListingMatchEntry('organizations', 'partner');
+    saveListingMatchEntry('clinical_locations', 'campus_west', [
+        'brand_organization_query' => true,
+        'brand_organization' => 'organizations-partner',
+    ]);
+    saveListingMatchEntry('clinical_locations', 'campus');
+    saveListingMatchEntry('clinical_locations', 'west');
+    $structure = Collection::findByHandle('clinical_locations')?->structure();
+    if (! $structure instanceof CollectionStructure) {
+        throw new RuntimeException('The clinical location tree is missing.');
+    }
+    $tree = $structure->makeTree('default', [
+        ['entry' => 'clinical_locations-campus_west'],
+        ['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-west']]],
+    ]);
+    if (! $tree instanceof CollectionTree) {
+        throw new RuntimeException('The clinical location tree did not initialize.');
+    }
+    $tree->save();
+
+    $matcher = app(ListingEntryMatcher::class);
+    expect($matcher->matchContent('accounts/101', 'campus_west'))
+        ->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => null])
+        ->and($matcher->matchContent('accounts/201', 'campus_west'))
+        ->toBe(['locationEntryId' => 'clinical_locations-campus_west', 'providerEntryId' => null]);
 });
 
 it('rejects a listing when two silos claim its group in either configuration order', function (bool $reverse): void {
