@@ -253,6 +253,7 @@ it('lists only its own for a location in a collection with no structure', functi
     $collection = Collection::make('clinical_locations');
     $collection->sites(['default']);
     $collection->save();
+
     $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
 
     expect(codes($campus))->toBe(['campus']);
