@@ -44,9 +44,12 @@ final class DatabaseReviewStore implements ReviewStore
                 $row->setAttribute('stored_at', Timestamps::column($now));
             }
 
-            $row->setAttribute('reply_stored_at', $merge->carried && $newest instanceof ReviewVersionRecord
-                ? $newest->getAttribute('reply_stored_at') ?? $newest->getAttribute('stored_at')
-                : null);
+            // A reply neither carried here nor read again keeps its age
+            if ($merge->carried && $newest instanceof ReviewVersionRecord) {
+                $row->setAttribute('reply_stored_at', $newest->getAttribute('reply_stored_at') ?? $newest->getAttribute('stored_at'));
+            } elseif ($merge->brought) {
+                $row->setAttribute('reply_stored_at', null);
+            }
 
             $this->write($row, $merge->row);
 
@@ -77,13 +80,22 @@ final class DatabaseReviewStore implements ReviewStore
     public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void
     {
         $this->locked($location, $reviewId, function (ReviewStateRecord $state) use ($location, $reviewId, $confirmedAt, $deleted): bool {
-            $newest = $this->newest($location, $reviewId);
-            $through = max(Timestamps::text($confirmedAt).'000', $deleted?->replyVersion() ?? '', Values::str($state->getAttribute('reply_deleted_through')));
-            $current = $newest instanceof ReviewVersionRecord ? $this->review($newest->getAttributes()) : null;
+            // The reply deleted bounds it where it is known; otherwise the time of the confirmation does
+            $known = $deleted?->replyVersion() ?? '';
+            $through = max($known === '' ? Timestamps::text($confirmedAt).'000' : $known, Values::str($state->getAttribute('reply_deleted_through')));
 
-            // A reply written after the one deleted stays
-            if ($newest instanceof ReviewVersionRecord && $current instanceof StoredReview && $current->replyVersion() <= $through) {
-                $this->write($newest, $current->withReply(null));
+            // Earlier versions lose it too, or one would bring it back once the newest is purged
+            foreach ($this->rows($location, $reviewId)->get() as $row) {
+                $review = $this->review($row->getAttributes());
+
+                if ($review->replyVersion() <= $through) {
+                    $this->write($row, $review->withReply(null));
+                }
+            }
+
+            $newest = $this->newest($location, $reviewId);
+
+            if ($newest instanceof ReviewVersionRecord && $this->review($newest->getAttributes())->replyComment === null) {
                 $state->setAttribute('reply_conflict', false);
             }
 
@@ -213,17 +225,26 @@ final class DatabaseReviewStore implements ReviewStore
                 $count++;
             });
 
-        // A reply kept from an earlier copy goes when that copy would have
-        ReviewVersionRecord::query()
-            ->where('reply_stored_at', '<=', Timestamps::cutoff($now, $days))
-            ->update(['reply_comment' => null, 'reply_updated_at' => null, 'reply_updated_nanos' => null, 'reply_state' => null, 'reply_policy_violation' => null, 'reply_stored_at' => null]);
+        $cutoff = Timestamps::cutoff($now, $days);
 
-        // A review with no version left takes its state with it. A confirmed reply
-        // deletion is kept, so a late read cannot bring the reply back
-        $this->orphans()
-            ->whereNotNull('reply_deleted_through')
-            ->update(['acknowledged_by' => null, 'acknowledged_at' => null, 'needs_reply' => null, 'needs_reply_set_by' => null, 'needs_reply_set_at' => null, 'reply_conflict' => false]);
-        $this->orphans()->whereNull('reply_deleted_through')->delete();
+        // Tried again on a deadlock with a save running meanwhile
+        new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff): void {
+            // A reply kept from an earlier copy goes when that copy would have
+            ReviewVersionRecord::query()
+                ->where('reply_stored_at', '<=', $cutoff)
+                ->update(['reply_comment' => null, 'reply_updated_at' => null, 'reply_updated_nanos' => null, 'reply_state' => null, 'reply_policy_violation' => null, 'reply_stored_at' => null]);
+
+            // A review with no version left takes its state with it. A confirmed reply
+            // deletion is kept for the limit's length, so a late read cannot bring it back
+            $this->orphans()
+                ->where('reply_deleted_through', '>', $cutoff)
+                ->update(['acknowledged_by' => null, 'acknowledged_at' => null, 'needs_reply' => null, 'needs_reply_set_by' => null, 'needs_reply_set_at' => null, 'reply_conflict' => false]);
+            $this->orphans()
+                ->where(function (EloquentBuilder $state) use ($cutoff): void {
+                    $state->whereNull('reply_deleted_through')->orWhere('reply_deleted_through', '<=', $cutoff);
+                })
+                ->delete();
+        }, self::ATTEMPTS);
 
         return $count;
     }

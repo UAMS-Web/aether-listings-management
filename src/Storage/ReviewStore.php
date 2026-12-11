@@ -70,15 +70,16 @@ interface ReviewStore
     public function delete(string $location, string $reviewId): void;
 
     /**
-     * Clear the current reply once Google confirms it is deleted. A reply no newer
-     * than the confirmation, or than the reply deleted, is not stored again. A
-     * reply newer than both is kept.
+     * Clear a reply once Google confirms it is deleted, from every version. A reply
+     * no newer than the one deleted is not stored again, and a newer one is kept.
+     * Where the deleted reply is not given, the time of the confirmation stands
+     * for it, which reads wrong by as much as this clock differs from Google's.
      *
      * @param  string  $location  The location resource name.
      * @param  string  $reviewId  Google's id for the review.
      * @param  DateTimeImmutable  $confirmedAt  When the deletion was confirmed.
      * @param  ?StoredReview  $deleted  The review as read with the reply that was deleted, where the
-     *                                  caller has it. It covers a clock behind Google's.
+     *                                  caller has it. Pass it wherever it is known.
      */
     public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void;
 

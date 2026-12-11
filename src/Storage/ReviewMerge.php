@@ -17,13 +17,15 @@ final readonly class ReviewMerge
      * @param  ?StoredReview  $newest  The newest version rewritten, where an older one was observed.
      * @param  ?bool  $conflict  Whether the reply's moderation state is in doubt now, or null for no change.
      * @param  bool  $carried  Whether the row takes a reply this observation did not bring, from the newest version.
-     * @param  bool  $replaced  Whether the rewritten newest version takes the observation's reply.
+     * @param  bool  $brought  Whether the observation itself carried a reply, so the row's copy is read again.
+     * @param  bool  $replaced  Whether the rewritten newest version takes another reply from the observation.
      */
     private function __construct(
         public StoredReview $row,
         public ?StoredReview $newest,
         public ?bool $conflict,
         public bool $carried,
+        public bool $brought,
         public bool $replaced,
     ) {}
 
@@ -74,11 +76,14 @@ final readonly class ReviewMerge
             && ($seen->replyComment === null || $seen->compareReply($newest) !== 0);
 
         if (! $newest instanceof StoredReview || $seen->compareVersion($newest) >= 0) {
-            return new self($seen->withReply($reply), null, $conflict, $carried, false);
+            return new self($seen->withReply($reply), null, $conflict, $carried, $seen->replyComment !== null, false);
         }
 
         // An older version keeps the reply seen with it, as part of its history
-        return new self($seen->withReply($seen->replyComment === null ? $same : $seen), $newest->withReply($reply), $conflict, false, $reply === $seen);
+        // The same reply read again does not renew the copy the newest version holds
+        $replaced = $reply === $seen && ($newest->replyComment === null || $seen->compareReply($newest) !== 0);
+
+        return new self($seen->withReply($seen->replyComment === null ? $same : $seen), $newest->withReply($reply), $conflict, false, $seen->replyComment !== null, $replaced);
     }
 
     /**

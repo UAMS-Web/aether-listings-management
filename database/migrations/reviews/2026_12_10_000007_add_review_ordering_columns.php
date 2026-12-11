@@ -27,13 +27,14 @@ return new class extends Migration
 
         Schema::table('listings_review_imports', function (Blueprint $table): void {
             $table->boolean('settled')->default(false);
+            $table->unsignedInteger('settle_pages')->default(0);
         });
     }
 
     public function down(): void
     {
         Schema::table('listings_review_imports', function (Blueprint $table): void {
-            $table->dropColumn('settled');
+            $table->dropColumn(['settled', 'settle_pages']);
         });
 
         Schema::table('listings_review_states', function (Blueprint $table): void {

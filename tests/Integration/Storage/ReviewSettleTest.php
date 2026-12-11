@@ -11,6 +11,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableExceptio
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
@@ -182,6 +183,38 @@ it('stops asking about a review the list no longer holds', function (string $nex
         ->and($this->google->reads)->toBeLessThanOrEqual(3)
         ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
 })->with(['the list ends' => '', 'a token handed back' => 'p2']);
+
+it('stores an edit made between the import and the fresh read', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $edited = FakeTransport::json(['reviews' => [[
+        'name' => 'accounts/1/locations/1/reviews/a',
+        'reviewId' => 'a',
+        'starRating' => 'ONE',
+        'createTime' => '2026-01-01T00:00:00Z',
+        'updateTime' => '2026-01-05T00:00:00Z',
+    ]]]);
+    $this->google->lists = [repliedPage('APPROVED'), $edited];
+    $this->google->reads = 0;
+    importOnce();
+
+    expect(app(ReviewStore::class)->find('locations/1', 'a'))->rating->toBe(1)
+        ->and(app(ReviewStore::class)->conflicts())->toBe([]);
+});
+
+it('gives up a list that goes round without the review', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: 'p1', id: 'other'), repliedPage('APPROVED', next: 'p2', id: 'other')];
+    $this->google->reads = 0;
+
+    app(ReviewImport::class)->plan();
+    app(ReviewImport::class)->read(1, now()->toDateTimeImmutable());
+    ReviewImportRecord::query()->update(['settle_pages' => Client::MAX_PAGES - 1]);
+
+    expect(app(ReviewImport::class)->read(5, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and($this->google->reads)->toBe(2);
+});
 
 it('keeps the nanoseconds Google sends', function (): void {
     $this->google->lists = [repliedPage('PENDING', '2026-01-03T00:00:00.1234569Z')];

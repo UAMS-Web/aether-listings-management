@@ -191,17 +191,20 @@ final readonly class ReviewImport
                 continue;
             }
 
-            // A newer reply is stored as any other observation is
-            if (! $this->store->resolveReply($fresh)) {
-                $this->store->save($fresh, $now);
-            }
+            // Stored first, as any read is, so a newer edit or reply is not lost
+            $this->store->save($fresh, $now);
+            $this->store->resolveReply($fresh);
 
             unset($open[$review->reviewId]);
         }
 
-        $ended = $open === [] || $page->nextPageToken === '' || $page->nextPageToken === $token;
+        // PHP adds a numeric string and an integer the same way
+        // @pest-mutate-ignore: RemoveIntegerCast
+        $read = (int) Values::str($row['settle_pages'] ?? null) + 1;
+        // A list that goes round, or never ends, is given up as the import gives one up
+        $ended = $open === [] || $page->nextPageToken === '' || $page->nextPageToken === $token || $read >= Client::MAX_PAGES;
 
-        $record->forceFill(['settled' => $ended, 'page_token' => $ended ? null : $page->nextPageToken])->save();
+        $record->forceFill(['settled' => $ended, 'settle_pages' => $read, 'page_token' => $ended ? null : $page->nextPageToken])->save();
     }
 
     /**

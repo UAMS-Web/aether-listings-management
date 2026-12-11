@@ -44,17 +44,20 @@ final class InMemoryReviewStore implements ReviewStore
         $held = $newest instanceof StoredReview ? $this->reviews[$key][$newest->version()] : null;
         $merge = ReviewMerge::of($review, $same, $newest, $this->deleted[$key] ?? '');
         $storedAt = Timestamps::text($now);
+        $replyStoredAt = null;
 
         // The same version may be named anew, where its nanoseconds were not known before
         if ($same instanceof StoredReview) {
             $storedAt = $this->reviews[$key][$same->version()]['storedAt'];
+            // A reply neither carried here nor read again keeps its age
+            $replyStoredAt = $merge->brought ? null : $this->reviews[$key][$same->version()]['replyStoredAt'];
             unset($this->reviews[$key][$same->version()]);
         }
 
         $this->reviews[$key][$merge->row->version()] = [
             'review' => $merge->row,
             'storedAt' => $storedAt,
-            'replyStoredAt' => $merge->carried && $held !== null ? $held['replyStoredAt'] ?? $held['storedAt'] : null,
+            'replyStoredAt' => $merge->carried && $held !== null ? $held['replyStoredAt'] ?? $held['storedAt'] : $replyStoredAt,
         ];
 
         if ($merge->newest instanceof StoredReview && $held !== null) {
@@ -75,12 +78,18 @@ final class InMemoryReviewStore implements ReviewStore
     public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void
     {
         $key = $this->key($location, $reviewId);
-        $current = $this->find($location, $reviewId);
-        $through = max(Timestamps::text($confirmedAt).'000', $deleted?->replyVersion() ?? '', $this->deleted[$key] ?? '');
+        $known = $deleted?->replyVersion() ?? '';
+        $through = max($known === '' ? Timestamps::text($confirmedAt).'000' : $known, $this->deleted[$key] ?? '');
 
-        // A reply written after the one deleted stays
-        if ($current instanceof StoredReview && $current->replyVersion() <= $through) {
-            $this->reviews[$key][$current->version()]['review'] = $current->withReply(null);
+        foreach ($this->reviews[$key] ?? [] as $version => $row) {
+            if ($row['review']->replyVersion() <= $through) {
+                $this->reviews[$key][$version]['review'] = $row['review']->withReply(null);
+            }
+        }
+
+        $current = $this->find($location, $reviewId);
+
+        if ($current instanceof StoredReview && $current->replyComment === null) {
             $this->conflicted[$key] = null;
         }
 
@@ -185,6 +194,13 @@ final class InMemoryReviewStore implements ReviewStore
             // A review with no version left takes its state with it; a confirmed reply deletion is kept
             if ($this->reviews[$key] === []) {
                 unset($this->reviews[$key], $this->states[$key], $this->conflicted[$key]);
+            }
+        }
+
+        // A deletion recorded for a review with nothing stored is forgotten after the limit
+        foreach ($this->deleted as $key => $through) {
+            if (($this->reviews[$key] ?? []) === [] && $through <= $cutoff) {
+                unset($this->deleted[$key]);
             }
         }
 

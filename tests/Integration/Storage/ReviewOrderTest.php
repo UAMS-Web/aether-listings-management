@@ -143,6 +143,49 @@ it('clears the reply named as deleted though it reads later than the confirmatio
     expect(observe($store, $held)?->replyComment)->toBeNull();
 })->with('ordering stores');
 
+it('keeps a reply written after the named one, though before the confirmation', function (string $class): void {
+    $store = orderingStore($class);
+    $old = seen(replied: '2026-01-02 10:00:00', reply: 'Old');
+    $newer = seen(replied: '2026-01-02 10:01:00', reply: 'Newer');
+    observe($store, $old, $newer);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-02 10:02:00'), $old);
+
+    expect(observe($store, $newer)?->replyComment)->toBe('Newer');
+})->with('ordering stores');
+
+it('clears a deleted reply from earlier versions too', function (string $class): void {
+    $store = orderingStore($class);
+    $reply = ['replied' => '2026-01-02', 'reply' => 'Gone'];
+    $store->save(seen('2026-01-20', 'Edited', ...$reply), moment('2026-01-01'));
+    $store->save(seen(...$reply), moment('2026-01-20'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-21'));
+    $store->purge(moment('2026-02-01'));
+
+    expect($store->find('locations/1', 'r1'))->comment->toBe('First')->replyComment->toBeNull();
+})->with('ordering stores');
+
+it('does not renew a carried reply when an older copy of the review is read again', function (string $class, bool $withReply): void {
+    $store = orderingStore($class);
+    $reply = ['replied' => '2026-01-02', 'reply' => 'Thanks'];
+    $store->save(seen(...$reply), moment('2026-01-01'));
+    $store->save(seen('2026-01-11', 'Second'), moment('2026-01-11'));
+    $store->save(seen('2026-01-21', 'Third'), moment('2026-01-21'));
+    // An older version read late, with the reply or without it
+    $store->save($withReply ? seen(...$reply) : seen('2026-01-11', 'Second'), moment('2026-01-30'));
+    $store->purge(moment('2026-02-05'));
+
+    expect($store->find('locations/1', 'r1'))->comment->toBe('Third')->replyComment->toBeNull()
+        ->and(array_column($store->versions('locations/1', 'r1'), 'replyComment'))->toBe([null, null]);
+})->with('ordering stores')->with(['with the reply' => true, 'without it' => false]);
+
+it('forgets a deletion once the limit has passed', function (string $class): void {
+    $store = orderingStore($class);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+    $store->purge(moment('2026-03-01'));
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBe('Old');
+})->with('ordering stores');
+
 it('remembers a deletion through a purge that runs before the review is saved', function (string $class): void {
     $store = orderingStore($class);
     $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
