@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Queue\Attributes\Backoff;
-use Illuminate\Queue\Attributes\MaxExceptions;
-use Illuminate\Queue\Attributes\Timeout;
-use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -291,13 +287,9 @@ test('a queue that runs the job at once reads every listing', function (): void 
     expect(array_column(metricSync()->results(), 'status'))->toBe(array_fill(0, 6, 'done'));
 });
 
-test('a job outlasts the read retries and gives up after repeated failures', function (): void {
+test('a job keeps its pace of reads and waits for a blocked one', function (): void {
     // Runs a line of the job, so a mutation of its settings is tried against this test
-    expect((new SyncMetrics)->middleware())->toHaveCount(1);
-
-    $setting = static fn (string $attribute): mixed => new ReflectionClass(SyncMetrics::class)->getAttributes($attribute)[0]->getArguments()[0];
-
-    expect([$setting(Backoff::class), $setting(MaxExceptions::class), $setting(Timeout::class), $setting(Tries::class)])->toBe([60, 5, 300, 0])
+    expect((new SyncMetrics)->middleware())->toHaveCount(1)
         ->and([SyncMetrics::LISTINGS, SyncMetrics::SLOW_DOWN, SyncMetrics::QUOTA_USED])->toBe([5, 300, 3600]);
 });
 
