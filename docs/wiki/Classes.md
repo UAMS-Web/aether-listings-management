@@ -35,7 +35,9 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 
 Use `Client::listingIdentity()` to read a Google listing's name and store code. Use `Client::listingIdentitiesForStoreCode()` to find every exact match in one account group. The lookup follows every page and checks letter case. Both methods only read listing data.
 
-A site can implement `Notifications\ReviewListingLookup::entriesFor()` to match a review to its clinic and, where applicable, its provider. Return `null` for an excluded, unowned, unmatched or ambiguous listing. Use `Silos::owners()` to check for a single account owner and `FieldMapper::locationExcluded()` or `FieldMapper::providerExcluded()` to apply the same exclusions as the sync.
+`ListingSync\ListingEntryMatcher` matches a store code to published Statamic entries. The listing sync uses it to prepare work, and the default `Notifications\ReviewListingLookup` uses it to match reviews to the same entries. The lookup returns `null` for excluded, unowned, unmatched or ambiguous listings. A site can bind a different lookup.
+
+`ListingSync\ListingSyncEntries` prepares the listings for a saved entry. `ListingSync\ListingSyncRunner` holds the shared lock, skips unchanged settled inputs, and preserves state for partially completed writes.
 
 ## Access
 
@@ -70,7 +72,7 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 
 | Class | What it is for |
 | --- | --- |
-| `Notifications\ReviewListingLookup` | The interface the site binds: `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
+| `Notifications\ReviewListingLookup` | `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. The add-on supplies a default that the host can override. |
 | `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
 | `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
 | `Import\ImportReviews` | The queued job that carries the import on. |
@@ -95,7 +97,7 @@ See [Performance metrics](Configuration.md#performance-metrics).
 
 - The entries, read into `EntryData`, and the decision of when a run happens (on a save, or by a queue or command of the site's).
 - A `Transport`.
-- For the review import and the metrics run, a `ReviewListingLookup` and a queue worker.
+- A queue worker for the scheduled metrics run.
 - A `CreateQuotaStore` that outlives a request, such as the cache.
 - The record of photo addresses already sent, kept from each outcome's `photos_sent`.
 - The activity log, fed by the logger closure passed to `Sync`.

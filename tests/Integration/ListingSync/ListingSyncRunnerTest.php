@@ -1,0 +1,452 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Statamic\Entries\Entry;
+use Statamic\Facades\Collection;
+use Statamic\Facades\Site;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SpecialHours;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ListingSyncRunner;
+use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ProviderEligibility;
+use UAMSWeb\Aether\People\ListingsManagement\ListingSync\SpecialHoursSource;
+use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingSyncTestCase;
+
+uses(ListingSyncTestCase::class);
+
+covers(
+    ListingSyncEntries::class,
+    ListingSyncRunner::class,
+);
+
+beforeEach(function (): void {
+    foreach (['clinical_locations', 'people'] as $name) {
+        $collection = Collection::make($name);
+        $collection->sites(['default']);
+        $collection->save();
+    }
+
+    config()->set([
+        'app.url' => 'https://sync.example.test',
+        'cache.default' => 'array',
+        'aether-listings-management.production_host' => 'sync.example.test',
+        'aether-listings-management.modes' => ['uams' => 'live'],
+        'aether-listings-management.silos' => ['uams' => ['brand' => null, 'accounts' => ['location' => 'accounts/101', 'provider' => 'accounts/102']]],
+        'aether-listings-management.mapping.location.street' => 'street',
+        'aether-listings-management.mapping.location.city' => 'city',
+        'aether-listings-management.mapping.location.state' => 'state',
+        'aether-listings-management.mapping.location.postal_code' => 'postal',
+        'aether-listings-management.mapping.provider.name' => 'person_name',
+        'aether-listings-management.mapping.provider.short_name' => 'person_name',
+    ]);
+    Site::setSites([
+        'default' => ['name' => 'Default', 'url' => '/', 'locale' => 'en_US'],
+        'health' => ['name' => 'UAMS Health', 'url' => 'https://uamshealth.com/', 'locale' => 'en_US'],
+    ]);
+    Http::preventStrayRequests();
+});
+
+/** @param array<string, mixed> $fields */
+function listingSyncFixture(string $collection, string $slug, array $fields = []): Entry
+{
+    $entry = new Entry;
+    $entry->collection($collection);
+    $entry->id($collection.'-'.$slug);
+    $entry->locale('default');
+    $entry->slug($slug);
+    $entry->published(true);
+    $entry->data($fields + ['title' => ucfirst($slug)]);
+    $entry->saveQuietly();
+
+    return $entry;
+}
+
+/** @param array<string, list<array<string, mixed>>> $groups */
+function fakeListingSyncGoogle(array $groups, int $patchStatus = 200): void
+{
+    Http::fake(static function (Request $request) use ($groups, &$patchStatus) {
+        $path = parse_url($request->url(), PHP_URL_PATH);
+        if ($path === '/token') {
+            return Http::response(['access_token' => 'fake-token', 'expires_in' => 3600]);
+        }
+
+        if ($path === '/v1/accounts') {
+            return Http::response(['accounts' => array_map(
+                static fn (string $account): array => ['name' => $account, 'type' => 'LOCATION_GROUP'],
+                array_keys($groups),
+            )]);
+        }
+
+        if (\is_string($path) && preg_match('~\A/v1/(accounts/[0-9]+)/locations\z~', $path, $match) === 1) {
+            if ($request->method() === 'POST') {
+                return Http::response(['name' => 'locations/100']);
+            }
+
+            return Http::response(['locations' => $groups[$match[1]] ?? []]);
+        }
+
+        if (\is_string($path)) {
+            foreach ($groups as $listings) {
+                foreach ($listings as $listing) {
+                    if ($path === '/v1/'.Values::str($listing['name'] ?? null)) {
+                        if ($request->method() === 'PATCH' && $patchStatus !== 200) {
+                            $failed = Http::response(['error' => ['message' => 'Per-minute limit']], $patchStatus);
+                            $patchStatus = 200;
+
+                            return $failed;
+                        }
+
+                        return Http::response($listing);
+                    }
+                }
+            }
+        }
+
+        throw new RuntimeException('Unexpected Google request '.$request->url());
+    });
+}
+
+/** @return array{text: string} */
+function listingSyncPersonName(): array
+{
+    return ['text' => 'Jane Doe'];
+}
+
+it('does not contact Google when the listing mode is off', function (): void {
+    config()->set('aether-listings-management.modes', []);
+    $clinic = listingSyncFixture('clinical_locations', 'west');
+    Http::fake([]);
+
+    expect(app(ListingSyncRunner::class)->run('missing-entry'))->toBeNull()
+        ->and(app(ListingSyncRunner::class)->run(Values::str($clinic->id())))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('uses the review match for the same provider listing and skips unchanged settled inputs', function (): void {
+    listingSyncFixture('clinical_locations', 'west');
+    $person = listingSyncFixture('people', 'jane', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-west'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+    fakeListingSyncGoogle([
+        'accounts/101' => [],
+        'accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west', 'title' => 'Old title']],
+    ]);
+
+    expect(app(ReviewListingLookup::class)->entriesFor('accounts/102/locations/2'))
+        ->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => 'people-jane']);
+
+    $runner = app(ListingSyncRunner::class);
+    $runner->run('people-jane');
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && str_contains($request->url(), '/locations/2')
+        && str_starts_with(Values::str($request['websiteUri']), 'https://uamshealth.com/provider/jane/'));
+    $count = Http::recorded()->count();
+
+    $runner->run('people-jane');
+    Http::assertSentCount($count);
+
+    $person->set('bio_clinical_short', 'Updated provider bio.');
+    $person->saveQuietly();
+
+    $runner->run('people-jane');
+    expect(Http::recorded(static fn (Request $request): bool => $request->method() === 'PATCH'))->toHaveCount(2);
+});
+
+it('lets updates through while a create is paused and returns the exact resume time', function (): void {
+    listingSyncFixture('clinical_locations', 'west');
+    listingSyncFixture('clinical_locations', 'east', ['street' => '1 Main St', 'city' => 'Little Rock', 'state' => 'AR', 'postal' => '72201']);
+    $person = listingSyncFixture('people', 'jane', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-east', 'clinical_locations-west'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+    fakeListingSyncGoogle([
+        'accounts/101' => [],
+        'accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west', 'title' => 'Old title']],
+    ]);
+
+    $items = app(ListingSyncEntries::class)->items($person);
+    expect(array_column($items, 'storeCode'))->toBe(['jane_east', 'jane_west'])
+        ->and($items[0]->fields)->toHaveKeys(['title', 'storefrontAddress', 'categories']);
+
+    $resume = time() + 120;
+    app(CreateQuotaStore::class)->pauseUntil($resume);
+    $runner = app(ListingSyncRunner::class);
+    expect($runner->run('people-jane'))->toBe($resume)
+        ->and(Http::recorded(static fn (Request $request): bool => $request->method() === 'PATCH'))->toHaveCount(1);
+
+    Http::assertNotSent(static fn (Request $request): bool => $request->method() === 'POST' && str_contains($request->url(), '/locations'));
+    app(CreateQuotaStore::class)->pauseUntil(0);
+    expect($runner->run('people-jane'))->toBeNull();
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST' && ($request->data()['storeCode'] ?? null) === 'jane_east');
+    expect(Http::recorded(static fn (Request $request): bool => $request->method() === 'PATCH'))->toHaveCount(1);
+});
+
+it('waits for the shared lock and repeats dry runs off the production host without writing', function (): void {
+    config()->set('aether-listings-management.production_host', 'other.example.test');
+    $clinic = listingSyncFixture('clinical_locations', 'west');
+    listingSyncFixture('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+    fakeListingSyncGoogle([
+        'accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west']],
+        'accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west']],
+    ]);
+
+    expect(array_column(app(ListingSyncEntries::class)->items($clinic), 'storeCode'))->toBe(['west', 'jane_west']);
+
+    $lock = Cache::lock(ListingSyncRunner::LOCK, 60);
+    expect($lock->get())->toBeTrue();
+    try {
+        expect(app(ListingSyncRunner::class)->run('clinical_locations-west'))->toBeGreaterThan(time());
+        Http::assertNothingSent();
+    } finally {
+        $lock->release();
+    }
+
+    $runner = app(ListingSyncRunner::class);
+    $runner->run('clinical_locations-west');
+
+    $count = Http::recorded()->count();
+    $runner->run('clinical_locations-west');
+    expect(Http::recorded()->count())->toBeGreaterThan($count);
+    Http::assertNotSent(static fn (Request $request): bool => in_array($request->method(), ['PATCH', 'DELETE'], true)
+        || ($request->method() === 'POST' && str_contains($request->url(), '/locations')));
+});
+
+it('makes no Google request for an excluded clinic or a provider barred at that clinic', function (): void {
+    listingSyncFixture('clinical_locations', 'west', [
+        'google_business_profile_exclude_query' => true,
+        'google_business_profile_exclude_providers_query' => true,
+    ]);
+    listingSyncFixture('people', 'jane', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-west'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+    Http::fake([]);
+
+    $runner = app(ListingSyncRunner::class);
+    expect($runner->run('clinical_locations-west'))->toBeNull()
+        ->and($runner->run('people-jane'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('retries a rate-limited update without settling its inputs', function (): void {
+    listingSyncFixture('clinical_locations', 'west');
+    $groups = ['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old title']]];
+    fakeListingSyncGoogle($groups, 429);
+    $runner = app(ListingSyncRunner::class);
+
+    expect(static fn (): ?int => $runner->run('clinical_locations-west'))->toThrow(RateLimitedException::class);
+    expect($runner->run('clinical_locations-west'))->toBeNull();
+    expect(Http::recorded(static fn (Request $request): bool => $request->method() === 'PATCH'))->toHaveCount(2);
+});
+
+/** @return array{street: string, city: string, state: string, postal: string} */
+function listingRetryAddress(): array
+{
+    return ['street' => '1 Main St', 'city' => 'Little Rock', 'state' => 'AR', 'postal' => '72201'];
+}
+
+function fakeListingRetryGoogle(Closure $listingRequest): void
+{
+    Http::fake(static fn (Request $request) => match (parse_url($request->url(), PHP_URL_PATH)) {
+        '/token' => Http::response(['access_token' => 'fake-token', 'expires_in' => 3600]),
+        '/v1/accounts' => Http::response(['accounts' => [['name' => 'accounts/101', 'type' => 'LOCATION_GROUP']]]),
+        '/v1/attributes' => Http::response(['attributeMetadata' => [
+            ['valueType' => 'BOOL', 'parent' => 'attributes/has_wheelchair_accessible_entrance'],
+        ]]),
+        default => $listingRequest($request),
+    });
+}
+
+it('does not create again while a partially configured listing is missing from Google inventory', function (): void {
+    listingSyncFixture('clinical_locations', 'west', listingRetryAddress() + [
+        'google_business_profile_has_wheelchair_accessible_entrance' => true,
+    ]);
+    $inventory = new class
+    {
+        public ?string $visibleName = null;
+
+        /** @var array<array-key, mixed> */
+        public array $created = [];
+    };
+    fakeListingRetryGoogle(static function (Request $request) use ($inventory) {
+        $path = parse_url($request->url(), PHP_URL_PATH);
+        if ($path === '/v1/accounts/101/locations') {
+            if ($request->method() === 'POST') {
+                $inventory->created = $request->data() + ['name' => 'locations/9'];
+
+                return Http::response(['name' => 'locations/9']);
+            }
+
+            return Http::response(['locations' => $inventory->visibleName === null ? [] : [['name' => $inventory->visibleName] + $inventory->created]]);
+        }
+
+        if ($path === '/v1/locations/9/attributes') {
+            if ($request->method() === 'GET') {
+                return Http::response(['attributes' => []]);
+            }
+            if ($inventory->visibleName === null) {
+                return Http::response(['error' => ['message' => 'Per-minute limit']], 429);
+            }
+
+            return Http::response([]);
+        }
+
+        throw new RuntimeException('Unexpected Google listing request '.$request->method().' '.$request->url());
+    });
+
+    $runner = app(ListingSyncRunner::class);
+    $run = static fn (): ?int => $runner->run('clinical_locations-west');
+    $isCreate = static fn (Request $request): bool => $request->method() === 'POST' && ($request->data()['storeCode'] ?? null) === 'west';
+    $isAttributeUpdate = static fn (Request $request): bool => $request->method() === 'PATCH'
+        && parse_url($request->url(), PHP_URL_PATH) === '/v1/locations/9/attributes';
+    expect($run)->toThrow(RateLimitedException::class);
+    expect($run)->toThrow(RateLimitedException::class);
+    expect(Http::recorded($isCreate))->toHaveCount(1);
+
+    $inventory->visibleName = 'locations/99';
+    expect($run())->toBeNull();
+    expect(Http::recorded($isAttributeUpdate))->toHaveCount(1);
+
+    $inventory->visibleName = 'locations/9';
+    expect($run())->toBeNull();
+    expect(Http::recorded($isAttributeUpdate))->toHaveCount(2)
+        ->and(Http::recorded($isCreate))->toHaveCount(1);
+    $count = Http::recorded()->count();
+    expect($run())->toBeNull();
+    Http::assertSentCount($count);
+});
+
+it('repairs a partial update after an editor restores the previously settled title', function (): void {
+    $entry = listingSyncFixture('clinical_locations', 'west', listingRetryAddress());
+    $item = app(ListingSyncEntries::class)->items($entry)[0];
+    $remote = $item->fields + ['name' => 'locations/9', 'storeCode' => 'west'];
+    $previousTitle = $remote['title'];
+    fakeListingRetryGoogle(static function (Request $request) use (&$remote) {
+        return match ([parse_url($request->url(), PHP_URL_PATH), $request->method()]) {
+            ['/v1/accounts/101/locations', 'GET'] => Http::response(['locations' => [$remote]]),
+            ['/v1/locations/9/attributes', 'GET'] => Http::response(['attributes' => []]),
+            ['/v1/locations/9', 'PATCH'] => Http::response($remote = array_replace($remote, $request->data())),
+            ['/v1/locations/9/attributes', 'PATCH'] => Http::response(['error' => ['message' => 'Per-minute limit']], 429),
+            default => throw new RuntimeException('Unexpected Google listing request '.$request->method().' '.$request->url()),
+        };
+    });
+
+    $runner = app(ListingSyncRunner::class);
+    $run = static fn (): ?int => $runner->run('clinical_locations-west');
+    expect($run())->toBeNull();
+    $count = Http::recorded()->count();
+    expect($run())->toBeNull();
+    Http::assertSentCount($count);
+
+    $entry->set('title', 'Changed clinic title');
+    $entry->set('google_business_profile_has_wheelchair_accessible_entrance', true);
+    $entry->saveQuietly();
+
+    expect($run)->toThrow(RateLimitedException::class);
+    expect($remote['title'])->toBe('Changed clinic title');
+
+    $entry->set('title', $previousTitle);
+    $entry->set('google_business_profile_has_wheelchair_accessible_entrance', null);
+    $entry->saveQuietly();
+
+    expect($run())->toBeNull();
+    expect($remote['title'])->toBe($previousTitle);
+    expect(Http::recorded(static fn (Request $request): bool => $request->method() === 'PATCH'
+        && parse_url($request->url(), PHP_URL_PATH) === '/v1/locations/9'))->toHaveCount(2);
+});
+
+it('blocks a live provider write if the health site would change the public provider URL', function (): void {
+    Site::setSites([
+        'default' => ['name' => 'Default', 'url' => '/', 'locale' => 'en_US'],
+        'health' => ['name' => 'UAMS Health', 'url' => 'https://sync.example.test/health/', 'locale' => 'en_US'],
+    ]);
+    listingSyncFixture('clinical_locations', 'west');
+    listingSyncFixture('people', 'jane', [
+        'clinical_role_query' => true,
+        'clinical_locations' => ['clinical_locations-west'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+    Http::fake([]);
+
+    expect(app(ListingSyncRunner::class)->run('people-jane'))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('uses the configured collections, relationship and public root without an eligibility binding', function (): void {
+    config()->set([
+        'aether-listings-management.listing_sync.location_collection' => 'practices',
+        'aether-listings-management.listing_sync.provider_collection' => 'clinicians',
+        'aether-listings-management.listing_sync.provider_locations_field' => 'practices',
+        'aether-listings-management.listing_sync.public_site' => 'care',
+        'aether-listings-management.listing_sync.public_root' => 'https://care.example.test/health/',
+    ]);
+    Site::setSites([
+        'default' => ['name' => 'Default', 'url' => '/', 'locale' => 'en_US'],
+        'care' => ['name' => 'Care', 'url' => 'https://care.example.test/health/', 'locale' => 'en_US'],
+    ]);
+    config()->set('aether-listings-management.mapping.tracking', []);
+    foreach (['practices', 'clinicians'] as $handle) {
+        $collection = Collection::make($handle);
+        $collection->sites(['default']);
+        $collection->save();
+    }
+    $practice = listingSyncFixture('practices', 'east');
+    $clinician = listingSyncFixture('clinicians', 'jane', [
+        'practices' => ['practices-east'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+    $ignored = listingSyncFixture('people', 'unused', ['practices' => ['practices-east']]);
+
+    $entries = app(ListingSyncEntries::class);
+    $listings = $entries->items($practice);
+    expect(array_column($listings, 'storeCode'))->toBe(['east', 'jane_east'])
+        ->and($entries->items($clinician)[0]->fields['websiteUri'] ?? null)->toBe('https://care.example.test/health/provider/jane/')
+        ->and($entries->items($ignored))->toBe([]);
+
+    app()->instance(ProviderEligibility::class, new class implements ProviderEligibility
+    {
+        public function qualifies(Entry $provider): bool
+        {
+            return false;
+        }
+    });
+    expect(app(ListingSyncEntries::class)->items($clinician))->toBe([]);
+});
+
+it('omits special hours without a host source and uses the rows supplied by a host', function (): void {
+    $today = SpecialHours::today();
+    $rows = [['type' => 'holiday', 'rules' => [['date' => $today, 'status' => 'closed']]]];
+    $location = listingSyncFixture('clinical_locations', 'east', [
+        'regular_hours' => [['days' => ['monday'], 'status' => 'open_24h']],
+        'special_hours' => $rows,
+    ]);
+
+    $item = app(ListingSyncEntries::class)->items($location)[0];
+    expect($item->fields)->toHaveKey('regularHours')->not->toHaveKey('specialHours');
+
+    app()->instance(SpecialHoursSource::class, new class($rows) implements SpecialHoursSource
+    {
+        /** @param array<array-key, mixed> $rows */
+        public function __construct(private array $rows) {}
+
+        /** @return array<array-key, mixed> */
+        public function forLocation(Entry $location): array
+        {
+            return $this->rows;
+        }
+    });
+    $expected = SpecialHours::fromRows($rows, $today);
+    expect($expected['specialHourPeriods'])->toHaveCount(1);
+    expect(app(ListingSyncEntries::class)->items($location)[0]->fields['specialHours'] ?? null)->toBe($expected);
+});

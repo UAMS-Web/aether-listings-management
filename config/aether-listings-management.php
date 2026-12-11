@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use UAMSWeb\Aether\People\ListingsManagement\ListingSync\EntrySettings;
+
 /*
 |--------------------------------------------------------------------------
 | Add-on configuration
@@ -60,6 +62,9 @@ return [
     | run. Empty means no host is production, so nothing is ever written.
     */
     'production_host' => env('BUSINESS_PROFILE_PRODUCTION_HOST', ''),
+
+    /* The collections, provider relationship field and public provider site. */
+    'listing_sync' => EntrySettings::DEFAULTS,
 
     /*
     | The silos: one brand's pair of Google account groups each, one for

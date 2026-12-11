@@ -23,8 +23,8 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  *   listing carries the hours of the location it is at. A location marked as
  *   having variable hours, or with no open day, states no hours of either
  *   kind, so the sync leaves whatever hours its listings already have. A
- *   location that states regular hours always states its special hours, none
- *   included, so a closure deleted from the entry is cleared from the listing.
+ *   location that states regular hours also states its special hours, none
+ *   included, when the host supplies them.
  * - Every listing gets the configured logo. A location's cover is its featured
  *   image and its other photos are its gallery; a provider's cover is the
  *   wide portrait, and the location's wayfinding photo is added to it: as the
@@ -43,8 +43,9 @@ final readonly class FieldMapper
     /**
      * @param  array<array-key, mixed>  $config  The add-on's `mapping` setting: `location` and `provider` handles, `default_categories`, `tracking` and `logo`.
      * @param  ?string  $today  Today, `YYYY-MM-DD`, the first date special hours are written for; by default today in SpecialHours::TIMEZONE.
+     * @param  bool  $includeSpecialHours  Whether the host supplies special hours to compare and write.
      */
-    public function __construct(private array $config, private ?string $today = null) {}
+    public function __construct(private array $config, private ?string $today = null, private bool $includeSpecialHours = true) {}
 
     /**
      * A location's store code: its slug, or its parent's slug and its own joined by `_`.
@@ -295,10 +296,14 @@ final readonly class FieldMapper
             return [];
         }
 
-        return [
+        $hours = [
             'regularHours' => $regular,
-            'specialHours' => SpecialHours::fromRows($location->get($handles['special_hours'] ?? null), $this->today ?? SpecialHours::today()),
         ];
+        if ($this->includeSpecialHours) {
+            $hours['specialHours'] = SpecialHours::fromRows($location->get($handles['special_hours'] ?? null), $this->today ?? SpecialHours::today());
+        }
+
+        return $hours;
     }
 
     /**

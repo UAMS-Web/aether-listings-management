@@ -23,6 +23,22 @@ No credential or account group identifier belongs in the file shipped with the a
 
 | `access.unscoped` | boolean | `BUSINESS_PROFILE_ACCESS_UNSCOPED`, else `false` | Shows every listing to everyone holding the permission. See [Review and statistics access](#review-and-statistics-access). |
 
+## Listing sync entries
+
+| Key under `listing_sync` | Default | Purpose |
+| --- | --- | --- |
+| `location_collection` | `clinical_locations` | Entries that represent locations. |
+| `provider_collection` | `people` | Entries that represent providers. |
+| `organization_collection` | `organizations` | Entries that name the brands used to select a silo. |
+| `provider_locations_field` | `clinical_locations` | The relationship field on a provider entry that links to its locations. |
+| `public_site` | `health` | The Statamic site that serves provider profiles. |
+| `public_root` | `https://uamshealth.com` | The public root of that site. If the roots differ, the sync skips live provider writes. The `production_host` setting separately guards all live listing writes. |
+
+Host bindings use the namespace `UAMSWeb\Aether\People\ListingsManagement\ListingSync`.
+
+- `ProviderEligibility::qualifies()` applies any site-specific eligibility rules. Without a binding, every published provider is eligible, subject to the listing exclusions and account checks.
+- `SpecialHoursSource::forLocation()` supplies the rows for a location, including the site-wide closures it observes. Without a binding, the sync leaves Google special hours alone. With a binding, an empty set clears special hours if there are regular hours to send.
+
 ## Review and statistics access
 
 Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
@@ -50,7 +66,7 @@ The add-on has no review or statistics screens yet; the permissions and the scop
 
 ## Importing existing reviews
 
-With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site supplies two bindings: a `Transport`, and `Notifications\ReviewListingLookup`, which names the location entry, and for a provider's listing the provider entry, of each Google location. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
+With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site supplies a `Transport`. The default `Notifications\ReviewListingLookup` matches each Google location to its location entry and, for a provider listing, its provider entry. A host can bind a different lookup. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
 
 The command lists the listings and queues the reading, so a queue worker has to be running. The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that. A `sync` queue reads everything inside the command, which fails with Google's message when a read cannot be made; the place is kept.
 
@@ -65,7 +81,7 @@ A review edited since it was stored keeps its earlier text as a version of its o
 
 ## Performance metrics
 
-With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. The site supplies the same two bindings as for the review import, `Transport` and `Notifications\ReviewListingLookup`; without them the scheduled run is skipped.
+With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. It uses the same `Transport` and listing lookup as the review import. Without a transport binding, the scheduled run is skipped.
 
 - A listing read for the first time gets every day Google still returns. Google was seen to keep about 18 months.
 - Later runs start two weeks before the last day reached, so a day Google processes late or revises within that time is stored, and a missed run loses nothing. A day processed later than that needs `--backfill`.

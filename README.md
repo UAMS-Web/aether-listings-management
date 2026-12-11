@@ -25,6 +25,12 @@ The host application discovers the service provider through `extra.laravel.provi
 php artisan vendor:publish --tag=aether-listings-management-config
 ```
 
+## Listing sync host bindings
+
+The add-on matches published providers to their locations and uses the same match for review intake. The host can bind `ListingSync\ProviderEligibility` to exclude providers through its own rules. Without that binding, every published provider is eligible, subject to the listing exclusions and account checks.
+
+Bind `ListingSync\SpecialHoursSource` to supply a location's special hours, including site-wide closures. Without it, the add-on leaves Google special hours alone. See [the configuration guide](https://github.com/UAMS-Web/aether-listings-management/wiki/Configuration#listing-sync-entries) for the collection handles and the public provider site.
+
 ## Development
 
 [The development guide](docs/DEVELOPMENT.md) covers running the add-on against a host application, and [the submission checklist](docs/SUBMISSION.md) covers Packagist and the Marketplace. `composer ci` runs the gate, and `AGENTS.md` lists what each script does.
