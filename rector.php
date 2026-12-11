@@ -127,9 +127,13 @@ return RectorConfig::configure()
         // __DIR__.'/tests/Integration/vendor',
         ...$neverRules,
         ...($isSweepProfile ? [] : $sweepOnlyRules),
-        // The sync job's limits are properties, for Laravel 12, assigned in its
-        // constructor so that mutation testing can check them
-        InlineConstructorDefaultToPropertyRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
+        // The queued jobs' limits are properties, for Laravel 12, assigned in their
+        // constructors so that mutation testing can check them
+        InlineConstructorDefaultToPropertyRector::class => [
+            __DIR__.'/src/Listings/SyncListingEntry.php',
+            __DIR__.'/src/Import/ImportReviews.php',
+            __DIR__.'/src/Performance/SyncMetrics.php',
+        ],
     ])
     ->withPreparedSets(
         deadCode: true,

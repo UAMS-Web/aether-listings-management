@@ -6,10 +6,6 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Performance;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Queue\Attributes\Backoff;
-use Illuminate\Queue\Attributes\MaxExceptions;
-use Illuminate\Queue\Attributes\Timeout;
-use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Log;
@@ -23,25 +19,21 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedExceptio
  * limited instead. The timeout leaves room for the pauses between the retries of
  * a refused read.
  */
-#[Backoff(SyncMetrics::RETRY_AFTER)]
-#[MaxExceptions(SyncMetrics::FAILURES)]
-#[Timeout(SyncMetrics::TIMEOUT)]
-#[Tries(SyncMetrics::TRIES)]
 final class SyncMetrics implements ShouldQueue
 {
     use Queueable;
 
-    /** The seconds before a failed run is tried again. */
-    public const int RETRY_AFTER = 60;
+    /** No limit on tries. */
+    public int $tries;
 
     /** The failures after which the job is given up. */
-    public const int FAILURES = 5;
+    public int $maxExceptions;
 
-    /** The seconds one run may take; a first read stores thousands of figures a listing. */
-    public const int TIMEOUT = 300;
+    /** The seconds one run may take, a first read storing thousands of figures a listing. */
+    public int $timeout;
 
-    /** No limit on tries. */
-    public const int TRIES = 0;
+    /** The seconds before a failed run is tried again. */
+    public int $backoff;
 
     /** The listings read before the job hands the worker back. */
     public const int LISTINGS = 5;
@@ -51,6 +43,14 @@ final class SyncMetrics implements ShouldQueue
 
     /** The seconds to wait after a day's quota is used up. */
     public const int QUOTA_USED = 3600;
+
+    public function __construct()
+    {
+        $this->tries = 0;
+        $this->maxExceptions = 5;
+        $this->timeout = 300;
+        $this->backoff = 60;
+    }
 
     /**
      * Keep two workers from reading at once, so the pace of reads holds.

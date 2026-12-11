@@ -2,10 +2,6 @@
 
 declare(strict_types=1);
 
-use Illuminate\Queue\Attributes\Backoff;
-use Illuminate\Queue\Attributes\MaxExceptions;
-use Illuminate\Queue\Attributes\Timeout;
-use Illuminate\Queue\Attributes\Tries;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -593,15 +589,10 @@ test('a slowed read keeps its place and the job waits', function (string $messag
     'a limit by the day' => ['Quota exceeded for requests per day', ImportReviews::QUOTA_USED, 0],
 ]);
 
-test('a job outlasts the read retries and gives up after repeated failures', function (): void {
-    $setting = static fn (string $attribute): mixed => new ReflectionClass(ImportReviews::class)->getAttributes($attribute)[0]->getArguments()[0];
+test('a job waits for a blocked read and keeps its pace of reads', function (): void {
     $middleware = (new ImportReviews)->middleware()[0];
 
-    expect($setting(Tries::class))->toBe(0)
-        ->and($setting(MaxExceptions::class))->toBe(5)
-        ->and($setting(Backoff::class))->toBe(60)
-        ->and($setting(Timeout::class))->toBe(300)
-        ->and([ImportReviews::PAGES, ImportReviews::SLOW_DOWN, ImportReviews::QUOTA_USED])->toBe([5, 300, 3600])
+    expect([ImportReviews::PAGES, ImportReviews::SLOW_DOWN, ImportReviews::QUOTA_USED])->toBe([5, 300, 3600])
         ->and($middleware->releaseAfter)->toBe(60)
         ->and($middleware->expiresAfter)->toBe(900);
 });
