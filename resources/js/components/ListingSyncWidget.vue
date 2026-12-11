@@ -38,8 +38,8 @@ const bar = (share) => ({ height: `${share * 100}%`, background: 'currentColor',
                         <div aria-hidden="true" style="display: flex; align-items: flex-end; height: 2rem">
                             <div style="width: 100%" :style="bar(day.created / busiestDay)"></div>
                         </div>
-                        <Text size="sm" :text="`${day.created}`" />
-                        <Text size="sm" :text="day.day.slice(5)" />
+                        <div class="text-sm">{{ day.created }}<span class="sr-only"> creates on</span></div>
+                        <div class="text-sm">{{ day.day.slice(5) }}</div>
                     </li>
                 </ul>
             </section>
