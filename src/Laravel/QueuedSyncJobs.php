@@ -9,6 +9,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Laravel;
 use Exception;
 use Illuminate\Queue\DatabaseQueue;
 use Illuminate\Queue\RedisQueue;
+use Illuminate\Redis\Connections\Connection;
 use Illuminate\Redis\Connections\PhpRedisClusterConnection;
 use Illuminate\Redis\Connections\PredisClusterConnection;
 use Illuminate\Support\Facades\Log;
@@ -52,7 +53,11 @@ final readonly class QueuedSyncJobs
      */
     private static function database(DatabaseQueue $driver, ?string $queue): array
     {
-        $table = Values::str(config('queue.connections.'.$driver->getConnectionName().'.table')) ?: 'jobs';
+        $config = 'queue.connections.'.$driver->getConnectionName();
+        $table = Values::str(config($config.'.table')) ?: 'jobs';
+        $retryAfter = config($config.'.retry_after', 60);
+        // A job reserved this long ago was lost by its worker, and may be run again
+        $lost = is_numeric($retryAfter) ? now()->getTimestamp() - (int) $retryAfter : 0;
         $waiting = [];
         $running = 0;
 
@@ -63,7 +68,9 @@ final readonly class QueuedSyncJobs
                 continue;
             }
 
-            if (($job['reserved_at'] ?? null) === null) {
+            $reserved = $job['reserved_at'] ?? null;
+
+            if ($reserved === null || self::time($reserved) <= $lost) {
                 $waiting[] = self::time($job['available_at'] ?? null);
             } else {
                 $running++;
@@ -88,15 +95,37 @@ final readonly class QueuedSyncJobs
         // A job in the plain list may start now
         $waiting = array_map(static fn (mixed $payload): int => 0, self::syncOnly(Values::arr($redis->command('lrange', [$key, 0, -1]))));
 
-        foreach (Values::arr($redis->command('zrangebyscore', [$key.':delayed', '-inf', '+inf', ['withscores' => true]])) as $payload => $score) {
+        foreach (self::scored($redis, $key.':delayed') as $payload => $score) {
             if (self::isSync($payload)) {
                 $waiting[] = self::time($score);
             }
         }
 
-        $running = \count(self::syncOnly(Values::arr($redis->command('zrange', [$key.':reserved', 0, -1]))));
+        $running = 0;
+        $now = now()->getTimestamp();
+
+        // The score of a reserved job is when its worker is given up on
+        foreach (self::scored($redis, $key.':reserved') as $payload => $score) {
+            if (! self::isSync($payload)) {
+                continue;
+            }
+
+            if (self::time($score) > $now) {
+                $running++;
+            } else {
+                $waiting[] = 0;
+            }
+        }
 
         return ['waiting' => array_values($waiting), 'running' => $running];
+    }
+
+    /**
+     * @return array<array-key, mixed> The members of a sorted set, each with its score.
+     */
+    private static function scored(Connection $redis, string $key): array
+    {
+        return Values::arr($redis->command('zrangebyscore', [$key, '-inf', '+inf', ['withscores' => true]]));
     }
 
     /**

@@ -110,6 +110,9 @@ class ServiceProvider extends AddonServiceProvider
         $this->bindListingSync();
         // By hand, whatever the switches say: only a silo with a mode is written
         $this->commands([SyncListings::class]);
+        // A dashboard that lists a widget nothing registered fails to load, and a
+        // site's environments share its config: the widget hides itself instead
+        ListingSyncWidget::register();
 
         if ($this->switchedOn('sync')) {
             $this->bootControlPanel();
@@ -173,7 +176,6 @@ class ServiceProvider extends AddonServiceProvider
     private function bootControlPanel(): void
     {
         Permissions::registerSync();
-        ListingSyncWidget::register();
 
         $this->registerCpRoutes(static function (): void {
             Route::middleware('can:'.Permissions::MANAGE_SYNC)->prefix('listings-management')->name('listings-management.')->group(static function (): void {

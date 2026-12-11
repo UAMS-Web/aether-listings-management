@@ -132,7 +132,7 @@ final readonly class SyncOverview
             }
 
             // A job released to the reset can land a second or so before it
-            if ($resume !== null && $time >= $resume - 60) {
+            if ($resume !== null && abs($time - $resume) <= 60) {
                 $atReset++;
             }
 
@@ -147,7 +147,7 @@ final readonly class SyncOverview
         $hours = [];
 
         foreach ($counts as $hour => $jobs) {
-            $hours[] = ['hour' => Carbon::createFromTimestamp($now + $hour * 3600, $zone)->format('D g:i A'), 'jobs' => $jobs];
+            $hours[] = ['hour' => Carbon::createFromTimestamp($now + $hour * 3600, $zone)->format('D g:i A T'), 'jobs' => $jobs];
         }
 
         return ['ready' => $ready, 'delayed' => \count($waiting) - $ready, 'atReset' => $atReset, 'hours' => $hours];

@@ -207,7 +207,7 @@ it('counts the sync jobs the queue holds, by when they may start', function (): 
 
     expect([$queue['ready'], $queue['delayed'], $queue['atReset']])->toBe([2, 4, 0])
         ->and(array_column($hours, 'jobs'))->toBe([3, 1, ...array_fill(0, 21, 0), 1])
-        ->and([$hours[0], $hours[23]])->toBe([['hour' => 'Tue 12:00 PM', 'jobs' => 3], ['hour' => 'Wed 11:00 AM', 'jobs' => 1]])
+        ->and([$hours[0], $hours[23]])->toBe([['hour' => 'Tue 12:00 PM CDT', 'jobs' => 3], ['hour' => 'Wed 11:00 AM CDT', 'jobs' => 1]])
         ->and(app(QueuedSyncJobs::class)->read()['running'] ?? null)->toBe(1);
 });
 
@@ -217,8 +217,38 @@ it('counts the jobs that wait for the reset while creates are paused', function 
     widgetJob($reset);
     widgetJob($reset - 60);
     widgetJob($reset - 61);
+    widgetJob($reset + 60);
+    widgetJob($reset + 61);
 
-    expect(Values::arr(widgetData()['queue'])['atReset'])->toBe(2);
+    expect(Values::arr(widgetData()['queue'])['atReset'])->toBe(3);
+});
+
+it('counts a job its worker lost as ready again', function (): void {
+    config()->set('queue.connections.database.retry_after', 90);
+    widgetJob(-200, reserved: now()->getTimestamp() - 90);
+    widgetJob(-200, reserved: now()->getTimestamp() - 89);
+
+    expect(app(QueuedSyncJobs::class)->read())->toBe(['waiting' => [now()->getTimestamp() - 200], 'running' => 1]);
+
+    // No retry time means a reservation never lapses
+    config()->set('queue.connections.database.retry_after');
+    expect(app(QueuedSyncJobs::class)->read()['running'] ?? null)->toBe(2);
+});
+
+it('shows no widget with the sync switched off, even to a super user', function (): void {
+    $user = User::make();
+
+    if (! $user instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its users in files.');
+    }
+
+    $user->email('super@example.com');
+    $user->makeSuper();
+    test()->actingAs($user);
+    expect(app(ListingSyncWidget::class)->component())->not->toBeNull();
+
+    config()->set('aether-listings-management.sync.enabled', false);
+    expect(app(ListingSyncWidget::class)->component())->toBeNull();
 });
 
 it('reads the configured queue and table', function (): void {
@@ -247,13 +277,14 @@ it('reads a Redis queue without taking a job', function (): void {
     $redis = Mockery::mock(Connection::class);
     $redis->shouldReceive('command')->with('lrange', ['queues:default', 0, -1])->andReturn([$sync, $other]);
     $redis->shouldReceive('command')->with('zrangebyscore', ['queues:default:delayed', '-inf', '+inf', ['withscores' => true]])->andReturn([$sync.' ' => '500', $other => 600]);
-    $redis->shouldReceive('command')->with('zrange', ['queues:default:reserved', 0, -1])->andReturn([$sync, $other]);
+    $redis->shouldReceive('command')->with('zrangebyscore', ['queues:default:reserved', '-inf', '+inf', ['withscores' => true]])
+        ->andReturn([$other => now()->getTimestamp() + 60, $sync => now()->getTimestamp() + 1, $sync.' ' => now()->getTimestamp()]);
     $driver = Mockery::mock(RedisQueue::class);
     $driver->shouldReceive('getConnection')->andReturn($redis);
     $driver->shouldReceive('getQueue')->with(null)->andReturn('queues:default');
     Queue::shouldReceive('connection')->with(null)->andReturn($driver);
 
-    expect(app(QueuedSyncJobs::class)->read())->toBe(['waiting' => [0, 500], 'running' => 1]);
+    expect(app(QueuedSyncJobs::class)->read())->toBe(['waiting' => [0, 500, 0], 'running' => 1]);
 });
 
 it('gives no count for a Redis cluster', function (string $cluster): void {

@@ -14,17 +14,20 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncOverview;
  * The `listing_sync` dashboard widget: the sync's status, quota, queue and
  * recent outcomes, behind the permission of the pages it links to.
  *
- * It sits outside `Widgets`, which Statamic registers whatever the sync's switch says.
+ * It is registered whatever the sync's switch says, and shows nothing while the sync is off.
  */
 final class ListingSyncWidget extends Widget
 {
     /**
-     * Null for a user without the permission, which leaves the widget off the dashboard.
+     * Null with the sync switched off or for a user without the permission, either of
+     * which leaves the widget off the dashboard.
      */
     #[\Override]
     public function component(): ?VueComponent
     {
-        if (! Gate::allows(Permissions::MANAGE_SYNC)) {
+        // The switch is asked first: a super user passes the gate whether or not the
+        // permission is registered
+        if (! filter_var(config('aether-listings-management.sync.enabled'), FILTER_VALIDATE_BOOL) || ! Gate::allows(Permissions::MANAGE_SYNC)) {
             return null;
         }
 
