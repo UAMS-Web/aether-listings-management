@@ -5,7 +5,10 @@ declare(strict_types=1);
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Statamic\Assets\Asset;
+use Statamic\Assets\AssetContainer;
 use Statamic\Entries\Entry;
+use Statamic\Facades\Collection;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
@@ -312,6 +315,103 @@ it('remembers the photos sent to a listing', function (): void {
     runListings('clinical_locations-west');
 
     expect(array_filter($google->writes(), static fn (array $request): bool => str_ends_with($request['url'], '/media')))->toHaveCount(1);
+});
+
+/** @return list<mixed> Addresses in the media uploads sent to one listing. */
+function listingPhotoUploads(FakeTransport $google, string $listing): array
+{
+    return array_map(
+        static fn (array $request): mixed => data_get(json_decode((string) $request['body'], true), 'sourceUrl'),
+        ListingContent::sent($google, 'POST', '/'.$listing.'/media'),
+    );
+}
+
+it('retries only the photo Google refused after accepting the first one', function (int $status): void {
+    $logo = 'https://images.example.test/logo.png';
+    $cover = 'https://images.example.test/front.jpg';
+    config()->set([
+        'aether-listings-management.mapping.logo' => $logo,
+        'filesystems.disks.listing_photos' => [
+            'driver' => 'local',
+            'root' => sys_get_temp_dir().'/'.uniqid('listing-photos-', true),
+            'url' => 'https://images.example.test',
+        ],
+    ]);
+    $container = new AssetContainer;
+    $container->handle('listing_photos');
+    $container->disk('listing_photos');
+    $container->save();
+
+    $asset = new Asset;
+    $asset->container($container);
+    $asset->path('front.jpg');
+    Collection::computed('clinical_locations', 'featured_image', static fn (): array => [$asset]);
+    ListingContent::entry('clinical_locations', 'west', ['featured_image' => ['front.jpg']]);
+
+    $reply = new class
+    {
+        public bool $refuseCover = true;
+    };
+    $google = ListingContent::google(static fn (string $method, string $path, array $query, array $body): ?HttpResponse => match ([$method, $path]) {
+        ['GET', '/v1/accounts'] => ListingContent::accounts('accounts/101'),
+        ['GET', '/v1/accounts/101/locations'] => FakeTransport::json(['locations' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'West']]]),
+        ['GET', '/v4/accounts/101/locations/1/media'] => FakeTransport::json(['mediaItems' => []]),
+        ['PATCH', '/v1/locations/1'] => FakeTransport::json(['name' => 'locations/1']),
+        ['POST', '/v4/accounts/101/locations/1/media'] => $reply->refuseCover && ($body['sourceUrl'] ?? null) === $cover
+            ? FakeTransport::json(['error' => ['message' => 'Photo refused']], $status)
+            : FakeTransport::json(['name' => 'media/1']),
+        default => null,
+    });
+
+    if ($status === 429) {
+        expect(fn (): ?int => runListings('clinical_locations-west'))->toThrow(RateLimitedException::class);
+    } else {
+        expect(runListings('clinical_locations-west'))->toBeNull();
+    }
+
+    $key = 'gbp-listings:photos:'.hash('sha256', 'locations/1');
+    expect(listingPhotoUploads($google, 'locations/1'))->toBe([$logo, $cover])
+        ->and(Cache::get($key))->toBe([$logo]);
+
+    $reply->refuseCover = false;
+    expect(runListings('clinical_locations-west'))->toBeNull()
+        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$logo, $cover, $cover])
+        ->and(Cache::get($key))->toBe([$logo, $cover]);
+})->with(['refused' => 400, 'rate limited' => 429]);
+
+it('uploads a photo-only change and gives a replacement listing its own photo history', function (): void {
+    $first = 'https://images.example.test/first.png';
+    $second = 'https://images.example.test/second.png';
+    config()->set('aether-listings-management.mapping.logo', $first);
+    ListingContent::entry('clinical_locations', 'west');
+    $listing = 'locations/1';
+    $google = ListingContent::google(static function (string $method, string $path) use (&$listing): ?HttpResponse {
+        return match ([$method, $path]) {
+            ['GET', '/v1/accounts'] => ListingContent::accounts('accounts/101'),
+            ['GET', '/v1/accounts/101/locations'] => FakeTransport::json(['locations' => [['name' => $listing, 'storeCode' => 'west', 'title' => 'West']]]),
+            ['GET', '/v4/accounts/101/'.$listing.'/media'] => FakeTransport::json(['mediaItems' => []]),
+            ['POST', '/v4/accounts/101/'.$listing.'/media'] => FakeTransport::json(['name' => 'media/1']),
+            ['PATCH', '/v1/'.$listing] => FakeTransport::json(['name' => $listing]),
+            default => null,
+        };
+    });
+
+    runListings('clinical_locations-west');
+    $key = settledKey('accounts/101', 'west');
+    $fingerprint = data_get(Cache::get($key), 'fingerprint');
+    expect($fingerprint)->toBeString()->not->toBeEmpty()
+        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first]);
+
+    config()->set('aether-listings-management.mapping.logo', $second);
+    runListings('clinical_locations-west');
+    expect(data_get(Cache::get($key), 'fingerprint'))->not->toBe($fingerprint)
+        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first, $second]);
+
+    $listing = 'locations/2';
+    app(ListingSyncRunner::class)->run('clinical_locations-west', recheck: true);
+    expect(listingPhotoUploads($google, 'locations/2'))->toBe([$second])
+        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/2')))->toBe([$second])
+        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([$first, $second]);
 });
 
 function settledKey(string $account, string $storeCode): string
