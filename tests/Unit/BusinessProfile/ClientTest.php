@@ -506,3 +506,27 @@ it('sends nothing with a credential missing', function (string $id, string $secr
     expect(fn (): array => $client->categories())->toThrow(UnavailableException::class, 'Google token exchange failed: configure the Business Profile credentials.')
         ->and($transport->requests)->toBe([]);
 })->with([['', 'secret', 'refresh'], ['id', '', 'refresh'], ['id', 'secret', '']]);
+
+it('lists the URL attributes of a listing by name, without the prefix, and none for a listing with none', function (): void {
+    $transport = new FakeTransport(fn (string $method, string $url): ?HttpResponse => str_ends_with($url, '/attributes') ? FakeTransport::json(['attributes' => [
+        ['name' => 'attributes/url_appointment', 'valueType' => 'URL', 'values' => [['uriValue' => 'https://example.test']]],
+        ['name' => 'url_menu', 'valueType' => 'URL'],
+        ['name' => 'attributes/has_restroom', 'valueType' => 'BOOL', 'values' => [true]],
+    ]]) : null);
+
+    expect(clientWith($transport)->urlAttributes('locations/3'))->toBe(['url_appointment', 'url_menu'])
+        ->and(clientWith(new FakeTransport)->urlAttributes('locations/3'))->toBe([]);
+});
+
+it('clears attributes by sending each with no values and a mask naming exactly them', function (): void {
+    $transport = new FakeTransport;
+    clientWith($transport)->clearAttributes('locations/3', ['url_appointment', 'url_menu']);
+    $request = $transport->writes()[0];
+
+    expect($request['method'])->toBe('PATCH')
+        ->and($request['url'])->toContain('/locations/3/attributes')->toContain('attributeMask='.rawurlencode('attributes/url_appointment,attributes/url_menu'))
+        ->and(json_decode((string) $request['body'], true))->toBe(['name' => 'locations/3/attributes', 'attributes' => [
+            ['name' => 'attributes/url_appointment', 'values' => []],
+            ['name' => 'attributes/url_menu', 'values' => []],
+        ]]);
+});

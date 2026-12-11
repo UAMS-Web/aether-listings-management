@@ -59,7 +59,7 @@ final readonly class Outcome
     {
         return match ($this->action) {
             Action::Noop, Action::Skip => true,
-            Action::Update, Action::Create => $this->written,
+            Action::Update, Action::Create, Action::Close => $this->written,
             Action::Review, Action::Error, Action::Deferred => false,
         };
     }

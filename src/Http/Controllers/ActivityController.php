@@ -13,13 +13,15 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 
 /**
  * The listing sync activity log, filtered by action and silo.
  */
 final class ActivityController extends CpController
 {
-    public function index(Request $request, ActivityLog $log, Silos $silos): Response
+    public function index(Request $request, ActivityLog $log, Silos $silos, OrphanListings $orphans, OrphanRecords $records): Response
     {
         $action = Action::tryFrom(Values::str($request->query('action')))->value ?? '';
         $silo = Values::str($request->query('silo'));
@@ -28,6 +30,8 @@ final class ActivityController extends CpController
             'unreadable' => ! $log->readable(),
             'recent' => self::rows($log->recent(), $action, $silo),
             'attention' => self::rows($log->attention(), $action, $silo),
+            'orphansUnreadable' => ! $records->readable(),
+            'orphans' => $records->readable() ? self::orphans($orphans->report(Carbon::now()->getTimestamp()), $silo) : [],
             'actions' => array_column(array_filter(Action::cases(), static fn (Action $case): bool => $case !== Action::Noop), 'value'),
             'silos' => array_map(strval(...), array_keys($silos->silos)),
             'action' => $action,
@@ -35,6 +39,23 @@ final class ActivityController extends CpController
             'url' => cp_route('listings-management.activity'),
             'settingsUrl' => cp_route('listings-management.settings'),
         ]);
+    }
+
+    /**
+     * The orphaned listings the silo filter keeps, their times written out.
+     *
+     * @param  list<array{store_code: string, silo: ?string, kind: string, cause: string, since: int, days_left: int, closed: ?int}>  $report
+     * @return list<array<string, mixed>>
+     */
+    private static function orphans(array $report, string $silo): array
+    {
+        $zone = Values::str(config('app.timezone'));
+
+        return array_values(array_map(static fn (array $row): array => [
+            ...$row,
+            'since' => Carbon::createFromTimestamp($row['since'], $zone)->format('Y-m-d'),
+            'closed' => $row['closed'] === null ? null : Carbon::createFromTimestamp($row['closed'], $zone)->format('Y-m-d'),
+        ], array_filter($report, static fn (array $row): bool => $silo === '' || $row['silo'] === $silo)));
     }
 
     /**

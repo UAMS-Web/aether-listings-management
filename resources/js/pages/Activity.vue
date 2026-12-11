@@ -2,7 +2,7 @@
 import { Head, Link, router } from '@statamic/cms/inertia'
 import { Alert, Header, Panel, Select, Table, TableCell, TableColumn, TableColumns, TableRow, TableRows, Text } from '@statamic/cms/ui'
 
-const props = defineProps(['unreadable', 'recent', 'attention', 'actions', 'silos', 'action', 'silo', 'url', 'settingsUrl'])
+const props = defineProps(['unreadable', 'recent', 'attention', 'orphans', 'orphansUnreadable', 'actions', 'silos', 'action', 'silo', 'url', 'settingsUrl'])
 
 // A dropdown takes no option with an empty value, so every one has its own
 const EVERY = '*'
@@ -26,6 +26,30 @@ function filter(change) {
     </div>
 
     <Alert v-if="unreadable" variant="error" text="The log could not be read, so nothing is listed. The next run starts it over." />
+
+    <Alert v-if="orphansUnreadable" variant="error" text="The orphan records could not be read, so no orphaned listings are listed." />
+
+    <Panel heading="Orphaned listings" subheading="Listings no published entry stands behind. A listing is closed on Google after 14 days, never deleted. A slug change is reported and left for a person.">
+        <Text v-if="!orphans.length" text="No orphaned listings." />
+        <Table v-else>
+            <TableColumns>
+                <TableColumn>Store code</TableColumn>
+                <TableColumn>Silo</TableColumn>
+                <TableColumn>Cause</TableColumn>
+                <TableColumn>Since</TableColumn>
+                <TableColumn>Status</TableColumn>
+            </TableColumns>
+            <TableRows>
+                <TableRow v-for="row in orphans" :key="row.store_code">
+                    <TableCell>{{ row.store_code }}</TableCell>
+                    <TableCell>{{ row.silo }}</TableCell>
+                    <TableCell>{{ row.cause }}</TableCell>
+                    <TableCell>{{ row.since }}</TableCell>
+                    <TableCell>{{ row.closed ? 'Closed ' + row.closed : row.cause === 'slug changed' ? 'Needs a person' : row.days_left + ' days left' }}</TableCell>
+                </TableRow>
+            </TableRows>
+        </Table>
+    </Panel>
 
     <Panel
         v-for="list in [

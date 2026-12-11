@@ -47,6 +47,7 @@ See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
 | `Listings\QueueAllListings` | `queue()` queues every published location and provider, spaced out. |
 | `Listings\ListingSyncQueue`, `Listings\SyncStep` | The configured queue, and what a run did with one listing. Internal. |
 | `Console\SyncListings` | `php please listings-management:sync`. |
+| `Listings\OrphanListings`, `OrphanRecords`, `FileOrphanRecords` | `check()` records which listings no published entry stands behind and reports each with its cause and days left; `close()` closes those past 14 days (a dry run only logs). `OrphanRecords` keeps where each listing came from and when each orphan was first found; `FileOrphanRecords` keeps them in a file under storage. `ListingCloser` writes the closure and never deletes. |
 | `Listings\ListingSyncRunner` | `run($entryId)` syncs one saved entry, one run at a time. A run whose inputs have not changed since a settled one makes no request. |
 | `Listings\ModeStore` | The modes saved in the Control Panel. The container is given `Laravel\FileModeStore`. |
 | `Listings\ActivityLog` | What runs did, and the listings that need a person. The container is given `Laravel\FileActivityLog`. |

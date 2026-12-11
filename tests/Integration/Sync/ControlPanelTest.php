@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Carbon\Carbon;
 use Illuminate\Contracts\Filesystem\LockTimeoutException;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Filesystem\LockableFile;
@@ -39,6 +40,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -479,7 +481,7 @@ it('logs what a run did and lists it by action and silo', function (): void {
 
     expect($listed($all, 'recent'))->toBe(['far', 'west'])
         ->and(Values::arr(Values::arr($all['recent'])[1] ?? null))->toMatchArray(['time' => '2030-01-02 09:04', 'action' => 'update', 'silo' => 'uams', 'entry' => 'clinical_locations-west'])
-        ->and($all['actions'])->toBe(['skip', 'update', 'create', 'review', 'error', 'deferred'])
+        ->and($all['actions'])->toBe(['skip', 'update', 'create', 'review', 'error', 'deferred', 'close'])
         ->and($all['silos'])->toBe(['uams', 'partner'])
         ->and($all['unreadable'])->toBeFalse()
         ->and([$all['action'], $all['silo'], $all['url'], $all['settingsUrl']])->toBe(['', '', $url, panelUrl('settings')]);
@@ -538,4 +540,31 @@ it('does not hold a rate-limited run for a person', function (): void {
 
     expect(fn () => app(ListingSyncRunner::class)->run('clinical_locations-west'))->toThrow(RateLimitedException::class)
         ->and(app(ActivityLog::class)->attention())->toBe([]);
+});
+
+it('lists the orphaned listings on the activity page, filtered by silo, with the days left', function (): void {
+    $this->travelTo('2030-01-20 12:00:00 UTC');
+    $records = app(OrphanRecords::class);
+    $row = static fn (string $silo): array => ['kind' => 'location', 'silo' => $silo, 'location' => 'x', 'provider' => null, 'slugs' => ['x', '', '']];
+    $records->remember(['west' => $row('uams'), 'far' => $row('partner'), 'gone' => $row('uams')]);
+    $records->record([
+        'west' => ['cause' => 'unpublished', 'since' => Carbon::parse('2030-01-15 12:00:00 UTC')->getTimestamp(), 'closed' => null],
+        'far' => ['cause' => 'deleted', 'since' => Carbon::parse('2030-01-01 12:00:00 UTC')->getTimestamp(), 'closed' => Carbon::parse('2030-01-15 12:00:00 UTC')->getTimestamp()],
+        'unlisted' => ['cause' => 'deleted', 'since' => 1, 'closed' => null],
+    ]);
+    panelUser('manage listing sync');
+    $url = panelUrl('activity');
+
+    $all = pageProps($url, 'Activity');
+    $ours = pageProps($url.'?silo=uams', 'Activity');
+
+    expect(array_column(Values::arr($all['orphans']), 'store_code'))->toBe(['far', 'west'])
+        ->and(Values::arr(Values::arr($all['orphans'])[1] ?? null))->toMatchArray(['silo' => 'uams', 'cause' => 'unpublished', 'days_left' => 9, 'closed' => null])
+        ->and(Values::arr(Values::arr($all['orphans'])[0] ?? null))->toMatchArray(['days_left' => 0, 'closed' => '2030-01-15'])
+        ->and(array_column(Values::arr($ours['orphans']), 'store_code'))->toBe(['west'])
+        ->and($all['orphansUnreadable'])->toBeFalse();
+
+    File::put(statePath('orphans.json'), 'not json');
+
+    expect(pageProps($url, 'Activity'))->toMatchArray(['orphans' => [], 'orphansUnreadable' => true]);
 });
