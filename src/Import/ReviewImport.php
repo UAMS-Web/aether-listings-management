@@ -106,14 +106,105 @@ final readonly class ReviewImport
             $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('attempts')->orderBy('id')->first();
 
             if ($listing === null) {
-                return false;
+                return $this->settle($pages, $now);
             }
 
             $this->page($listing, $now);
             $pages--;
         }
 
-        return $this->unfinished();
+        return $this->unfinished() || $this->unsettled() !== null;
+    }
+
+    /**
+     * Settle the replies seen with two moderation states, from a fresh list read,
+     * carrying on where the last call stopped. One that cannot be settled stays
+     * for the next import.
+     *
+     * @param  int  $pages  The most pages to read.
+     * @param  DateTimeImmutable  $now  When they are fetched.
+     * @return bool Whether any listing is still to be read again.
+     *
+     * @throws UnavailableException When Google cannot be reached or refuses the sign-in.
+     */
+    public function settle(int $pages, DateTimeImmutable $now): bool
+    {
+        while ($pages > 0) {
+            $next = $this->unsettled();
+
+            if ($next === null) {
+                return false;
+            }
+
+            $this->settlePage($next[0], $next[1], $now);
+            $pages--;
+        }
+
+        return $this->unsettled() !== null;
+    }
+
+    /**
+     * The first listing still to be read again for a reply in doubt, with those reviews' ids.
+     *
+     * @return ?array{ReviewImportRecord, array<string, string>}
+     */
+    private function unsettled(): ?array
+    {
+        $open = [];
+
+        foreach ($this->store->conflicts() as $conflict) {
+            $open[$conflict['location']][$conflict['reviewId']] = $conflict['reviewId'];
+        }
+
+        $record = ReviewImportRecord::query()->where('settled', false)->whereIn('listing', array_keys($open))->orderBy('id')->first();
+
+        return $record === null ? null : [$record, $open[Values::str($record->getAttribute('listing'))]];
+    }
+
+    /**
+     * Read one page again for the replies in doubt. The listing is done with once
+     * they are all met, its list ends or Google refuses the read.
+     *
+     * @param  array<string, string>  $open  The ids of its reviews in doubt, each under itself.
+     */
+    private function settlePage(ReviewImportRecord $record, array $open, DateTimeImmutable $now): void
+    {
+        $row = $record->getAttributes();
+        $listing = Values::str($row['listing'] ?? null);
+        $token = Values::str($row['page_token'] ?? null);
+
+        try {
+            $page = $this->reviews->page(Values::str($row['account'] ?? null), $listing, $token);
+        } catch (UnavailableException $unavailableException) {
+            throw $unavailableException;
+        } catch (ApiException) {
+            // A refusal or a limit is not asked again in this import, so it cannot go on without end
+            $record->forceFill(['settled' => true, 'page_token' => null])->save();
+
+            return;
+        }
+
+        foreach ($page->reviews as $review) {
+            $fresh = isset($open[$review->reviewId]) ? $this->stored($review, $listing, $row) : null;
+
+            if (! $fresh instanceof StoredReview) {
+                continue;
+            }
+
+            // Stored first, as any read is, so a newer edit or reply is not lost
+            $this->store->save($fresh, $now);
+            $this->store->resolveReply($fresh);
+
+            unset($open[$review->reviewId]);
+        }
+
+        // PHP adds a numeric string and an integer the same way
+        // @pest-mutate-ignore: RemoveIntegerCast
+        $read = (int) Values::str($row['settle_pages'] ?? null) + 1;
+        // A list that goes round, or never ends, is given up as the import gives one up
+        $ended = $open === [] || $page->nextPageToken === '' || $page->nextPageToken === $token || $read >= Client::MAX_PAGES;
+
+        $record->forceFill(['settled' => $ended, 'settle_pages' => $read, 'page_token' => $ended ? null : $page->nextPageToken])->save();
     }
 
     /**
@@ -229,15 +320,32 @@ final readonly class ReviewImport
      */
     private function keep(Review $review, string $listing, array $row, DateTimeImmutable $now): string
     {
-        $updated = $this->time($review->updateTime) ?? $this->time($review->createTime);
+        $fetched = $this->stored($review, $listing, $row);
+
+        if (! $fetched instanceof StoredReview) {
+            return self::UNUSABLE;
+        }
+
+        return $this->store->save($fetched, $now) ? self::RETAINED : self::SKIPPED;
+    }
+
+    /**
+     * A review as it is stored, or null where it lacks what a stored review needs.
+     *
+     * @param  array<array-key, mixed>  $row  The listing's import row.
+     */
+    private function stored(Review $review, string $listing, array $row): ?StoredReview
+    {
+        $edited = $this->time($review->updateTime) instanceof DateTimeImmutable ? $review->updateTime : $review->createTime;
+        $updated = $this->time($edited);
 
         if ($review->rating === null || $review->reviewId === '' || ! $updated instanceof DateTimeImmutable) {
-            return self::UNUSABLE;
+            return null;
         }
 
         $provider = $row['provider_entry_id'] ?? null;
 
-        $stored = $this->store->save(new StoredReview(
+        return new StoredReview(
             $listing,
             $review->reviewId,
             $review->rating,
@@ -253,9 +361,17 @@ final readonly class ReviewImport
             Values::str($row['location_entry_id'] ?? null),
             $provider === null ? null : Values::str($provider),
             $review->reviewer->anonymous,
-        ), $now);
+            $this->nanos($edited),
+            $this->nanos($review->reply?->updateTime),
+        );
+    }
 
-        return $stored ? self::RETAINED : self::SKIPPED;
+    /**
+     * The nanoseconds Google's text gives past the microsecond, which a time does not hold.
+     */
+    private function nanos(?string $text): int
+    {
+        return preg_match('/\.\d{6}(\d{1,3})/', (string) $text, $match) === 1 ? (int) str_pad($match[1], 3, '0') : 0;
     }
 
     /**

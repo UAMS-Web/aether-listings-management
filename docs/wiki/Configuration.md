@@ -79,6 +79,8 @@ The command lists the listings and queues the reading, so a queue worker has to 
 
 A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
 
+Reads can finish in any order. The latest edit stays current, and the reply keeps its own latest version, so an older read changes neither. A read with no reply leaves the stored one: only a confirmed deletion (`ReviewStore::deleteReply()`) clears it, and no screen or sweep calls that yet. A confirmed deletion is remembered for the storage limit, so a late read cannot bring the reply back. Where two list reads give one reply different moderation states, the import reads that listing's list again once its own pages are done and applies the state it finds.
+
 ## Performance metrics
 
 With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. It uses the same `Transport` and listing lookup as the review import. Without a transport binding, the scheduled run is skipped.
@@ -104,7 +106,7 @@ Changing the limit takes a site-wide administrator permission, read as Statamic'
 
 - The limit covers reviews, their earlier versions and replies, and daily metrics. It does not cover what people record about a review, which goes when the review's last version does.
 - The days count from when a copy was first stored. Fetching it again does not restart the count.
-- A copy is one version of a review, told apart by when its author last changed it, or one metric value for a location, metric and day. A new reply, a changed reviewer name or photo, or a revised metric value updates the stored copy and keeps its date.
+- A copy is one version of a review, told apart by when its author last changed it, or one metric value for a location, metric and day. A new reply, a changed reviewer name or photo, or a revised metric value updates the stored copy and keeps its date. A reply kept on a later edit of the review without being read again with it expires when the copy it came from would have.
 - A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
 - Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
 
