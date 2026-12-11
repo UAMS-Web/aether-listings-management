@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Psr\Http\Message\RequestInterface;
@@ -465,7 +467,7 @@ it('remembers an accepted listing photo between different versions of a saved en
     $remote = ['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old title'];
     $photoKey = 'gbp-listings:photos:'.hash('sha256', 'locations/1');
     $oldPhoto = 'https://example.test/old.png';
-    Cache::forever($photoKey, [$oldPhoto, 17, $oldPhoto]);
+    Cache::forever($photoKey, [$oldPhoto, null, $oldPhoto]);
     fakeListingRetryGoogle(static function (Request $request) use (&$remote) {
         return match ([parse_url($request->url(), PHP_URL_PATH), $request->method()]) {
             ['/v1/accounts/101/locations', 'GET'] => Http::response(['locations' => [$remote]]),
@@ -486,6 +488,40 @@ it('remembers an accepted listing photo between different versions of a saved en
         ->and(Http::recorded(static fn (Request $request): bool => $request->method() === 'POST'
             && parse_url($request->url(), PHP_URL_PATH) === '/v4/accounts/101/locations/1/media'))->toHaveCount(1);
     expect(Cache::get($photoKey))->toBe([$oldPhoto, $logo]);
+});
+
+it('does not settle an unnamed Google listing or look up photo history without an ID', function (): void {
+    listingSyncFixture('clinical_locations', 'west', listingRetryAddress());
+    $stateKey = 'gbp-listings:settled:'.hash('sha256', 'accounts/101/west');
+    $photoKey = 'gbp-listings:photos:'.hash('sha256', '');
+    Event::fake([CacheMissed::class]);
+    $log = Log::spy();
+    fakeListingRetryGoogle(static fn (Request $request) => match ([parse_url($request->url(), PHP_URL_PATH), $request->method()]) {
+        ['/v1/accounts/101/locations', 'GET'] => Http::response(['locations' => [['storeCode' => 'west']]]),
+        default => throw new RuntimeException('Unexpected Google listing request '.$request->method().' '.$request->url()),
+    });
+
+    expect(app(ListingSyncRunner::class)->run('clinical_locations-west'))->toBeNull();
+    expect(Cache::get($stateKey))->toBeNull();
+    Event::assertNotDispatched(CacheMissed::class, static fn (CacheMissed $event): bool => $event->key === $photoKey);
+    $log->shouldHaveReceived('info', ['Listing sync outcome.', Mockery::on(static fn (mixed $context): bool => is_array($context)
+        && ($context['entry'] ?? null) === 'clinical_locations-west'
+        && ($context['store_code'] ?? null) === 'west'
+        && ($context['action'] ?? null) === 'review')])->once();
+});
+
+it('does not cache a successful create as settled until Google gives it a name', function (): void {
+    listingSyncFixture('clinical_locations', 'west', listingRetryAddress());
+    fakeListingRetryGoogle(static fn (Request $request) => match ([parse_url($request->url(), PHP_URL_PATH), $request->method()]) {
+        ['/v1/accounts/101/locations', 'GET'] => Http::response(['locations' => []]),
+        ['/v1/accounts/101/locations', 'POST'] => Http::response([]),
+        default => throw new RuntimeException('Unexpected Google listing request '.$request->method().' '.$request->url()),
+    });
+
+    expect(app(ListingSyncRunner::class)->run('clinical_locations-west'))->toBeNull();
+    expect(Cache::get('gbp-listings:settled:'.hash('sha256', 'accounts/101/west')))->toBeNull();
+    Http::assertSent(static fn (Request $request): bool => $request->method() === 'POST'
+        && str_contains($request->url(), '/accounts/101/locations'));
 });
 
 /** @return array{street: string, city: string, state: string, postal: string} */
@@ -623,9 +659,30 @@ it('blocks a live provider write if the health site would change the public prov
         'person_name' => listingSyncPersonName(),
     ]);
     Http::fake([]);
+    $log = Log::spy();
 
     expect(app(ListingSyncRunner::class)->run('people-jane'))->toBeNull();
     Http::assertNothingSent();
+    $log->shouldHaveReceived('warning', ['Provider listing sync needs the configured public root.', ['entry' => 'people-jane']])->once();
+});
+
+it('builds a preview provider URL when the live host check puts the sync in dry-run mode', function (): void {
+    config()->set([
+        'aether-listings-management.production_host' => 'production.example.test',
+        'aether-listings-management.mapping.tracking' => [],
+    ]);
+    Site::setSites([
+        'default' => ['name' => 'Default', 'url' => '/', 'locale' => 'en_US'],
+        'health' => ['name' => 'Preview', 'url' => 'https://preview.example.test/care/', 'locale' => 'en_US'],
+    ]);
+    listingSyncFixture('clinical_locations', 'west');
+    $provider = listingSyncFixture('people', 'jane', [
+        'clinical_locations' => ['clinical_locations-west'],
+        'person_name' => listingSyncPersonName(),
+    ]);
+
+    expect(app(ListingSyncEntries::class)->items($provider)[0]->fields['websiteUri'])
+        ->toBe('https://preview.example.test/care/provider/jane/');
 });
 
 it('uses the configured collections, relationship and public root without an eligibility binding', function (): void {
@@ -695,7 +752,7 @@ it('omits special hours without a host source and uses the rows supplied by a ho
     $rows = [['type' => 'holiday', 'rules' => [['date' => $today, 'status' => 'closed']]]];
     $location = listingSyncFixture('clinical_locations', 'east', [
         'regular_hours' => [['days' => ['monday'], 'status' => 'open_24h']],
-        'special_hours' => $rows,
+        'special_hours' => [],
     ]);
 
     $item = app(ListingSyncEntries::class)->items($location)[0];

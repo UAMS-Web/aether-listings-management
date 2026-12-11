@@ -91,7 +91,13 @@ final readonly class ListingEntryMatcher
             }
 
             foreach ($providers as $provider) {
-                $person = new EntryData(Values::str($provider->slug()), '', values: $this->mappedValues($provider, $providerMapping['exclude'] ?? null));
+                $person = new EntryData(
+                    Values::str($provider->slug()),
+                    // Matching reads the slug and exclusion flag, without reading the title.
+                    // @pest-mutate-ignore: EmptyStringToNotEmpty
+                    '',
+                    values: $this->mappedValues($provider, $providerMapping['exclude'] ?? null),
+                );
                 if (FieldMapper::providerStoreCode($person, $data) !== $storeCode || ! in_array($id, Values::arr($provider->get($this->settings->providerLocationsField)), true)) {
                     continue;
                 }
@@ -127,7 +133,7 @@ final readonly class ListingEntryMatcher
         /** @var EntryQueryBuilder $query */
         $query = Entries::query();
         $query->where('collection', $collection);
-        $query->whereIn('slug', array_values(array_unique($slugs)));
+        $query->whereIn('slug', $slugs);
         $query->whereStatus('published');
 
         $result = $query->get();

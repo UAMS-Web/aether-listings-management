@@ -5,8 +5,11 @@ declare(strict_types=1);
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Mockery\MockInterface;
 use Statamic\Entries\Entry as EntryItem;
 use Statamic\Facades\Collection;
+use Statamic\Facades\Entry as Entries;
+use Statamic\Stache\Query\EntryQueryBuilder;
 use Statamic\Structures\CollectionStructure;
 use Statamic\Structures\CollectionTree;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingIndex;
@@ -57,6 +60,99 @@ function saveListingMatchEntry(string $collection, string $slug, array $fields =
     $entry->data(['title' => $slug] + $fields);
     $entry->saveQuietly();
 }
+
+/**
+ * @param  list<string>  $slugs
+ * @param  list<EntryItem|string>  $rows
+ */
+function listingMatchQuery(string $collection, array $slugs, array $rows): MockInterface
+{
+    $query = Mockery::mock(EntryQueryBuilder::class);
+    $query->shouldReceive('where')->once()->with('collection', $collection);
+    $query->shouldReceive('whereIn')->once()->with('slug', $slugs);
+    $query->shouldReceive('whereStatus')->once()->with('published');
+    $query->shouldReceive('get')->once()->andReturn(collect($rows));
+
+    return $query;
+}
+
+function listingMatchRow(string $collection, string $slug, ?string $id): EntryItem
+{
+    $entry = new class extends EntryItem
+    {
+        #[Override]
+        public function parent(): null
+        {
+            return null;
+        }
+    };
+    $entry->collection($collection);
+    $entry->slug($slug);
+    $entry->id($id);
+
+    return $entry;
+}
+
+it('ignores a blank or invalid field mapping and does not look up an absent brand reference', function (): void {
+    config()->set('aether-listings-management.mapping.location', [
+        'exclude' => '',
+        'exclude_providers' => ['invalid'],
+        'brand_query' => 'has_brand',
+        'brand' => '',
+    ]);
+    $location = listingMatchRow('clinical_locations', 'west', 'location-west');
+    $location->set('has_brand', true);
+    Entries::partialMock()->shouldNotReceive('find');
+
+    expect(app(ListingEntryMatcher::class)->locationData($location)->values)->toBe(['has_brand' => true]);
+
+    config()->set('aether-listings-management.mapping.location.brand', 'organization');
+    expect(app(ListingEntryMatcher::class)->locationData($location)->values)->toBe([
+        'has_brand' => true, 'organization' => null,
+    ]);
+});
+
+it('queries only viable slug splits and continues past invalid rows and suffix-only clinic matches', function (): void {
+    $wrong = listingMatchRow('clinical_locations', 'west', 'location-west');
+    $missingId = listingMatchRow('clinical_locations', 'jane_west', null);
+    $emptyId = listingMatchRow('clinical_locations', 'jane_west', '');
+    $valid = listingMatchRow('clinical_locations', 'jane_west', 'location-jane-west');
+    $locations = listingMatchQuery('clinical_locations', ['jane_west', 'west'], ['invalid row', $missingId, $wrong, $emptyId, $valid]);
+    $providers = listingMatchQuery('people', ['jane'], []);
+    Entries::partialMock()->shouldReceive('query')->twice()->andReturn($locations, $providers);
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/101', 'jane_west'))->toBe([
+        'locationEntryId' => 'location-jane-west', 'providerEntryId' => null,
+    ]);
+});
+
+it('does not query providers when a store code has no provider split', function (): void {
+    $west = listingMatchRow('clinical_locations', 'west', 'location-west');
+    $locations = listingMatchQuery('clinical_locations', ['west'], [$west]);
+    Entries::partialMock()->shouldReceive('query')->once()->andReturn($locations);
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/101', 'west'))->toBe([
+        'locationEntryId' => 'location-west', 'providerEntryId' => null,
+    ]);
+});
+
+it('uses the default eligibility rule and ignores candidate providers without an identifier', function (): void {
+    app()->forgetInstance(ProviderEligibility::class);
+    $west = listingMatchRow('clinical_locations', 'west', 'location-west');
+    $noId = listingMatchRow('people', 'jane', null);
+    $emptyId = listingMatchRow('people', 'jane', '');
+    $valid = listingMatchRow('people', 'jane', 'provider-jane');
+    foreach ([$noId, $emptyId, $valid] as $person) {
+        $person->set('clinical_locations', ['location-west']);
+    }
+    $locations = listingMatchQuery('clinical_locations', ['jane_west', 'west'], [$west]);
+    $providers = listingMatchQuery('people', ['jane'], [$noId, $emptyId, $valid]);
+    Entries::partialMock()->shouldReceive('query')->twice()->andReturn($locations, $providers);
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/102', 'jane_west'))->toBe([
+        'locationEntryId' => 'location-west', 'providerEntryId' => 'provider-jane',
+    ]);
+});
 
 /**
  * @param  list<array{account: string, listing: array{name: string, storeCode: string}}>  $listings
@@ -249,6 +345,15 @@ it('uses the parent-prefixed clinic code, inherits exclusion and resolves the br
     }
 
     $tree->save();
+
+    $child = $tree->find('clinical_locations-child')?->entry();
+    if (! $child instanceof EntryItem) {
+        throw new RuntimeException('The child clinic is missing.');
+    }
+    $identity = app(ListingEntryMatcher::class)->locationData($child);
+    expect($identity->title)->toBe('')
+        ->and($identity->parent?->slug)->toBe('campus')
+        ->and($identity->parent?->title)->toBe('');
 
     fakeGoogleListingInventory([
         ['account' => 'accounts/201', 'listing' => ['name' => 'locations/20', 'storeCode' => 'campus_child']],

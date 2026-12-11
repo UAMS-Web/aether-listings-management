@@ -48,7 +48,7 @@ final readonly class ListingSyncEntries
 
         $items = [];
         if ($entry->collectionHandle() === $this->settings->locationCollection) {
-            $items[] = $this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos);
+            $items[] = $this->mapper->locationItem($this->locationData($entry), $this->silos);
             $entryId = $entry->id();
             if (! \is_string($entryId)) {
                 return [];
@@ -125,7 +125,7 @@ final readonly class ListingSyncEntries
             return null;
         }
 
-        $locationData = $this->data($location, Kind::Location);
+        $locationData = $this->locationData($location);
         $silo = $this->mapper->silo($locationData, $this->silos);
         if ($silo !== null && $this->silos->mode($silo) === Mode::Live && rtrim($base, '/') !== $this->settings->publicRoot) {
             Log::warning('Provider listing sync needs the configured public root.', ['entry' => $person->id()]);
@@ -138,7 +138,17 @@ final readonly class ListingSyncEntries
         return $this->mapper->providerItems($profile, [$locationData], $this->silos)[0] ?? null;
     }
 
-    private function data(Entry $entry, Kind $kind, ?string $website = null, bool $includeParent = true): EntryData
+    /** Only the immediate parent supplies inherited listing fields. */
+    private function locationData(Entry $entry): EntryData
+    {
+        $page = $entry->parent();
+        $parent = $page instanceof Page ? $page->entry() : null;
+        $parentData = $parent instanceof Entry ? $this->data($parent, Kind::Location) : null;
+
+        return $this->data($entry, Kind::Location, parent: $parentData);
+    }
+
+    private function data(Entry $entry, Kind $kind, ?string $website = null, ?EntryData $parent = null): EntryData
     {
         $identity = $kind === Kind::Location ? $this->matcher->locationData($entry) : null;
         $handles = Values::arr($this->mapping[$kind->value] ?? null);
@@ -156,15 +166,12 @@ final readonly class ListingSyncEntries
             }
         }
 
-        $parent = $includeParent && $kind === Kind::Location ? $entry->parent() : null;
-        $parentEntry = $parent instanceof Page ? $parent->entry() : null;
-
         return new EntryData(
             Values::str($entry->slug()),
             Values::str($entry->get('title')),
             $website ?? Values::str($entry->absoluteUrl()),
             array_replace($values, $identity->values ?? []),
-            $parentEntry instanceof Entry ? $this->data($parentEntry, Kind::Location, includeParent: false) : null,
+            $parent,
         );
     }
 
@@ -207,9 +214,14 @@ final readonly class ListingSyncEntries
             }, $terms);
         }
 
-        return array_values(array_filter(array_map(
-            static fn (mixed $asset): string => $asset instanceof Asset ? Values::str($asset->absoluteUrl()) : '',
-            $this->lists->normalize($value),
-        ), static fn (string $url): bool => $url !== ''));
+        $addresses = [];
+        foreach ($this->lists->normalize($value) as $asset) {
+            if ($asset instanceof Asset) {
+                $addresses[] = Values::str($asset->absoluteUrl());
+            }
+        }
+
+        // FieldMapper drops assets whose public address is empty.
+        return $addresses;
     }
 }

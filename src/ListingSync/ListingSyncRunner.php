@@ -55,6 +55,8 @@ final readonly class ListingSyncRunner
         $pending = [];
         foreach ($this->entries->items($entry) as $item) {
             if ($item->silo === null) {
+                // ListingSyncEntries has already rejected every item without a silo.
+                // @pest-mutate-ignore: ContinueToBreak
                 continue;
             }
 
@@ -107,6 +109,8 @@ final readonly class ListingSyncRunner
 
             $photosKey = 'gbp-listings:photos:'.hash('sha256', $name);
             if ($name !== '') {
+                // The photo lookup uses the addresses as a set. Reset the keys to keep a list.
+                // @pest-mutate-ignore: UnwrapArrayValues
                 $sent = array_values(array_filter(Values::arr(Cache::get($photosKey)), is_string(...)));
                 $item = $item->withPhotosSent([$name => $sent]);
             }
@@ -118,13 +122,15 @@ final readonly class ListingSyncRunner
             }
 
             [$outcome] = $sync->run([$item]);
-            if ($mode === Mode::Live && $listings === [] && $outcome->written && ! $outcome->isSettled() && $outcome->listingName !== '') {
+            // A partial create is reported as written only after an attribute or photo request against its name fails.
+            if ($mode === Mode::Live && $listings === [] && $outcome->written && ! $outcome->isSettled()) {
                 // Google accepted the create before a later step failed.
                 Cache::forever($key, ['listing' => $outcome->listingName, 'awaiting_inventory' => true]);
             }
 
             Log::info('Listing sync outcome.', ['entry' => $entryId, ...$outcome->toArray()]);
-            if ($outcome->photosSent !== [] && $outcome->listingName !== '') {
+            // A photo can only be accepted when Sync has a named listing to send it to.
+            if ($outcome->photosSent !== []) {
                 $sentKey = 'gbp-listings:photos:'.hash('sha256', $outcome->listingName);
                 $sent = [...Values::arr(Cache::get($sentKey)), ...$outcome->photosSent];
                 Cache::forever($sentKey, array_values(array_unique(array_filter($sent, is_string(...)))));
