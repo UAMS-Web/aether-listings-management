@@ -199,7 +199,7 @@ final class InMemoryReviewStore implements ReviewStore
 
         // A deletion recorded for a review with nothing stored is forgotten after the limit
         foreach ($this->deleted as $key => $through) {
-            if (($this->reviews[$key] ?? []) === [] && $through <= $cutoff) {
+            if (($this->reviews[$key] ?? []) === [] && $through <= $cutoff.'000') {
                 unset($this->deleted[$key]);
             }
         }

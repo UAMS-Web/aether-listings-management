@@ -146,14 +146,14 @@ final readonly class ReviewImport
     /**
      * The first listing still to be read again for a reply in doubt, with those reviews' ids.
      *
-     * @return ?array{ReviewImportRecord, array<string, true>}
+     * @return ?array{ReviewImportRecord, array<string, string>}
      */
     private function unsettled(): ?array
     {
         $open = [];
 
         foreach ($this->store->conflicts() as $conflict) {
-            $open[$conflict['location']][$conflict['reviewId']] = true;
+            $open[$conflict['location']][$conflict['reviewId']] = $conflict['reviewId'];
         }
 
         $record = ReviewImportRecord::query()->where('settled', false)->whereIn('listing', array_keys($open))->orderBy('id')->first();
@@ -165,7 +165,7 @@ final readonly class ReviewImport
      * Read one page again for the replies in doubt. The listing is done with once
      * they are all met, its list ends or Google refuses the read.
      *
-     * @param  array<string, true>  $open  The ids of its reviews in doubt.
+     * @param  array<string, string>  $open  The ids of its reviews in doubt, each under itself.
      */
     private function settlePage(ReviewImportRecord $record, array $open, DateTimeImmutable $now): void
     {

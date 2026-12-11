@@ -72,7 +72,7 @@ final readonly class ReviewMerge
         [$reply, $conflict] = self::reply($newest, $seen);
 
         // A reply kept from storage, rather than brought again, keeps its age
-        $carried = $newest instanceof StoredReview && $reply === $newest && $newest->replyComment !== null
+        $carried = $newest instanceof StoredReview && $reply === $newest
             && ($seen->replyComment === null || $seen->compareReply($newest) !== 0);
 
         if (! $newest instanceof StoredReview || $seen->compareVersion($newest) >= 0) {
@@ -106,8 +106,12 @@ final readonly class ReviewMerge
 
         $order = $seen->compareReply($held);
 
-        if ($order !== 0) {
-            return $order > 0 ? [$seen, false] : [$held, null];
+        if ($order > 0) {
+            return [$seen, false];
+        }
+
+        if ($order < 0) {
+            return [$held, null];
         }
 
         // The same reply: a single-review read has no state, and two lists may disagree

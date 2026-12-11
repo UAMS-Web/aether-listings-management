@@ -26,10 +26,17 @@ final class DatabaseReviewStore implements ReviewStore
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
         return $this->locked($review->location, $review->reviewId, function (ReviewStateRecord $state) use ($review, $now): bool {
-            $rows = $this->rows($review->location, $review->reviewId)->orderBy('review_updated_at')->orderBy('review_updated_nanos')->get()->values()->all();
-            $versions = array_values(array_map(fn (ReviewVersionRecord $row): StoredReview => $this->review($row->getAttributes()), $rows));
+            $rows = [];
+            $versions = [];
+
+            foreach ($this->rows($review->location, $review->reviewId)->orderBy('review_updated_at')->orderBy('review_updated_nanos')->get() as $stored) {
+                $rows[] = $stored;
+                $versions[] = $this->review($stored->getAttributes());
+            }
+
             $index = ReviewMerge::same($versions, $review);
-            $newest = $rows === [] ? null : $rows[count($rows) - 1];
+            // Read only where the merge says a version is stored
+            $newest = $rows === [] ? new ReviewVersionRecord : $rows[count($rows) - 1];
             $merge = ReviewMerge::of(
                 $review,
                 $index === null ? null : $versions[$index],
@@ -45,7 +52,7 @@ final class DatabaseReviewStore implements ReviewStore
             }
 
             // A reply neither carried here nor read again keeps its age
-            if ($merge->carried && $newest instanceof ReviewVersionRecord) {
+            if ($merge->carried) {
                 $row->setAttribute('reply_stored_at', $newest->getAttribute('reply_stored_at') ?? $newest->getAttribute('stored_at'));
             } elseif ($merge->brought) {
                 $row->setAttribute('reply_stored_at', null);
@@ -61,7 +68,7 @@ final class DatabaseReviewStore implements ReviewStore
                 return false;
             }
 
-            if ($merge->newest instanceof StoredReview && $newest instanceof ReviewVersionRecord) {
+            if ($merge->newest instanceof StoredReview) {
                 if ($merge->replaced) {
                     $newest->setAttribute('reply_stored_at', null);
                 }
@@ -79,7 +86,7 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void
     {
-        $this->locked($location, $reviewId, function (ReviewStateRecord $state) use ($location, $reviewId, $confirmedAt, $deleted): bool {
+        $this->locked($location, $reviewId, function (ReviewStateRecord $state) use ($location, $reviewId, $confirmedAt, $deleted): void {
             // The reply deleted bounds it where it is known; otherwise the time of the confirmation does
             $known = $deleted?->replyVersion() ?? '';
             $through = max($known === '' ? Timestamps::text($confirmedAt).'000' : $known, Values::str($state->getAttribute('reply_deleted_through')));
@@ -101,8 +108,6 @@ final class DatabaseReviewStore implements ReviewStore
 
             $state->setAttribute('reply_deleted_through', $through);
             $state->save();
-
-            return true;
         });
     }
 
@@ -121,11 +126,12 @@ final class DatabaseReviewStore implements ReviewStore
     {
         return $this->locked($fresh->location, $fresh->reviewId, function (ReviewStateRecord $state) use ($fresh): bool {
             $newest = $this->newest($fresh->location, $fresh->reviewId);
-            $current = $newest instanceof ReviewVersionRecord ? $this->review($newest->getAttributes()) : null;
 
-            if (! $newest instanceof ReviewVersionRecord || ! $current instanceof StoredReview) {
+            if (! $newest instanceof ReviewVersionRecord) {
                 return false;
             }
+
+            $current = $this->review($newest->getAttributes());
 
             if ($fresh->replyComment !== null) {
                 if ($current->compareReply($fresh) !== 0) {
@@ -227,8 +233,11 @@ final class DatabaseReviewStore implements ReviewStore
 
         $cutoff = Timestamps::cutoff($now, $days);
 
+        // A deletion is recorded to the nanosecond, so the cutoff is compared the same way
+        $forgotten = $cutoff.'000';
+
         // Tried again on a deadlock with a save running meanwhile
-        new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff): void {
+        new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff, $forgotten): void {
             // A reply kept from an earlier copy goes when that copy would have
             ReviewVersionRecord::query()
                 ->where('reply_stored_at', '<=', $cutoff)
@@ -237,11 +246,11 @@ final class DatabaseReviewStore implements ReviewStore
             // A review with no version left takes its state with it. A confirmed reply
             // deletion is kept for the limit's length, so a late read cannot bring it back
             $this->orphans()
-                ->where('reply_deleted_through', '>', $cutoff)
+                ->where('reply_deleted_through', '>', $forgotten)
                 ->update(['acknowledged_by' => null, 'acknowledged_at' => null, 'needs_reply' => null, 'needs_reply_set_by' => null, 'needs_reply_set_at' => null, 'reply_conflict' => false]);
             $this->orphans()
-                ->where(function (EloquentBuilder $state) use ($cutoff): void {
-                    $state->whereNull('reply_deleted_through')->orWhere('reply_deleted_through', '<=', $cutoff);
+                ->where(function (EloquentBuilder $state) use ($forgotten): void {
+                    $state->whereNull('reply_deleted_through')->orWhere('reply_deleted_through', '<=', $forgotten);
                 })
                 ->delete();
         }, self::ATTEMPTS);
@@ -267,15 +276,18 @@ final class DatabaseReviewStore implements ReviewStore
     /**
      * Run a change to one review while no other change to it can run.
      *
-     * @param  Closure(ReviewStateRecord): bool  $change  The change, given the review's state row.
+     * @template TResult
+     *
+     * @param  Closure(ReviewStateRecord): TResult  $change  The change, given the review's state row.
+     * @return TResult
      */
-    private function locked(string $location, string $reviewId, Closure $change): bool
+    private function locked(string $location, string $reviewId, Closure $change): mixed
     {
         $connection = new ReviewStateRecord()->getConnection();
         $key = ['location' => $location, 'review_id' => $reviewId];
 
         // The write comes first, so a second writer waits here even where there is no row yet
-        return $connection->transaction(function () use ($key, $change): bool {
+        return $connection->transaction(function () use ($key, $change): mixed {
             // An upsert takes the write lock at once; an ignored insert only shares it, and two writers then deadlock
             ReviewStateRecord::query()->upsert([$key], ['location', 'review_id'], ['location']);
 

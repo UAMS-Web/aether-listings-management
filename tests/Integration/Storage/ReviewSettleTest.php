@@ -61,6 +61,9 @@ beforeEach(function (): void {
         public array $lists = [];
 
         public int $reads = 0;
+
+        /** @var list<string> */
+        public array $urls = [];
     };
     $google = $this->google;
     $gateways = new Gateways;
@@ -72,6 +75,7 @@ beforeEach(function (): void {
         if (str_contains($url, '/reviews')) {
             $answer = $google->lists[min($google->reads, count($google->lists) - 1)];
             $google->reads++;
+            $google->urls[] = $url;
 
             return $answer;
         }
@@ -131,7 +135,7 @@ it('stores a reply that has changed since the disagreement', function (): void {
 it('leaves the disagreement for the next run where the fresh read fails', function (HttpResponse $failure): void {
     $this->google->lists = [repliedPage('PENDING')];
     importOnce();
-    $this->google->lists = [repliedPage('APPROVED'), $failure];
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: 'p2', id: 'other'), $failure];
     $this->google->reads = 0;
 
     try {
@@ -141,6 +145,8 @@ it('leaves the disagreement for the next run where the fresh read fails', functi
     }
 
     expect(heldState())->toBe('PENDING')
+        // The read refused, or cut off, is not asked again by this run
+        ->and($this->google->reads)->toBe(3)
         ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
 
     $this->google->lists = [repliedPage('APPROVED')];
@@ -180,7 +186,7 @@ it('stops asking about a review the list no longer holds', function (string $nex
     app(ReviewImport::class)->plan();
 
     expect(app(ReviewImport::class)->read(10, now()->toDateTimeImmutable()))->toBeFalse()
-        ->and($this->google->reads)->toBeLessThanOrEqual(3)
+        ->and($this->google->reads)->toBe($next === '' ? 2 : 3)
         ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
 })->with(['the list ends' => '', 'a token handed back' => 'p2']);
 
@@ -214,6 +220,40 @@ it('gives up a list that goes round without the review', function (): void {
 
     expect(app(ReviewImport::class)->read(5, now()->toDateTimeImmutable()))->toBeFalse()
         ->and($this->google->reads)->toBe(2);
+});
+
+it('reads the account again and meets a doubted review that follows another', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $two = FakeTransport::json(['reviews' => [
+        ['name' => 'accounts/1/locations/1/reviews/other', 'reviewId' => 'other', 'starRating' => 'FOUR', 'createTime' => '2026-01-01T00:00:00Z'],
+        ['name' => 'accounts/1/locations/1/reviews/a', 'reviewId' => 'a', 'starRating' => 'FOUR', 'createTime' => '2026-01-01T00:00:00Z', 'updateTime' => '2026-01-02T00:00:00Z', 'reviewReply' => ['comment' => 'Thanks', 'updateTime' => '2026-01-03T00:00:00.123456001Z', 'reviewReplyState' => 'APPROVED']],
+    ]]);
+    $this->google->lists = [repliedPage('APPROVED'), $two];
+    $this->google->reads = 0;
+    importOnce();
+
+    expect(heldState())->toBe('APPROVED')
+        ->and(implode(' ', array_slice($this->google->urls, -1)))->toContain('accounts/1/locations/1/reviews');
+});
+
+it('counts the pages read again, and keeps no place for a listing it is done with', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: 'p2', id: 'other'), FakeTransport::json(['error' => ['message' => 'No access']], 403)];
+    $this->google->reads = 0;
+
+    app(ReviewImport::class)->plan();
+    app(ReviewImport::class)->read(2, now()->toDateTimeImmutable());
+
+    $record = ReviewImportRecord::query()->firstOrFail();
+
+    expect([$record->getAttribute('settle_pages'), $record->getAttribute('page_token')])->toEqual([1, 'p2']);
+
+    app(ReviewImport::class)->read(1, now()->toDateTimeImmutable());
+
+    expect($record->refresh()->getAttribute('page_token'))->toBeNull()
+        ->and((bool) $record->getAttribute('settled'))->toBeTrue();
 });
 
 it('keeps the nanoseconds Google sends', function (): void {

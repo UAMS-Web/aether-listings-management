@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\DB;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
@@ -177,6 +179,78 @@ it('does not renew a carried reply when an older copy of the review is read agai
     expect($store->find('locations/1', 'r1'))->comment->toBe('Third')->replyComment->toBeNull()
         ->and(array_column($store->versions('locations/1', 'r1'), 'replyComment'))->toBe([null, null]);
 })->with('ordering stores')->with(['with the reply' => true, 'without it' => false]);
+
+it('forgets a deletion exactly when the limit has passed, with nothing stored', function (string $class): void {
+    $store = orderingStore($class);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+    $store->purge(moment('2026-02-02'));
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBe('Old');
+})->with('ordering stores');
+
+it('remembers a deletion for as long as the review is stored', function (string $class): void {
+    $store = orderingStore($class);
+    $store->save(seen(), moment('2026-02-20'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+    $store->purge(moment('2026-03-01'));
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('does not move a deletion back for an earlier confirmation', function (string $class): void {
+    $store = orderingStore($class);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-05'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-01'));
+
+    expect(observe($store, seen(replied: '2026-01-03', reply: 'Old'))?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('renews a carried reply that is read again', function (string $class, StoredReview $again): void {
+    $store = orderingStore($class);
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks'), moment('2026-01-01'));
+    $store->save(seen('2026-01-11', 'Second'), moment('2026-01-11'));
+    $store->save($again, moment('2026-01-12'));
+    // The first copy expires, and the reply stays with the second
+    $store->purge(moment('2026-02-01'));
+
+    expect($store->find('locations/1', 'r1')?->comment)->toBe('Second')
+        ->and($store->find('locations/1', 'r1')?->replyComment)->toBe($again->replyComment);
+})->with('ordering stores')->with([
+    'with its own version' => [fn (): StoredReview => seen('2026-01-11', 'Second', '2026-01-02', 'Thanks')],
+    'a newer one, with an older version' => [fn (): StoredReview => seen(replied: '2026-01-09', reply: 'New')],
+]);
+
+it('clears everything about a carried reply when it expires, on the day', function (string $class): void {
+    $store = orderingStore($class);
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks', state: 'REJECTED', violation: 'SPAM', replyNanos: 5), moment('2026-01-01'));
+    $store->save(seen('2026-01-20', 'Edited'), moment('2026-01-20'));
+    $store->purge(moment('2026-01-31'));
+
+    expect($store->find('locations/1', 'r1'))->comment->toBe('Edited')->replyComment->toBeNull()->replyUpdatedAt->toBeNull()
+        ->replyUpdatedNanos->toBeNull()->replyState->toBeNull()->replyPolicyViolation->toBeNull();
+})->with('ordering stores');
+
+it('drops what was recorded about a review but its deletion, once no version is left', function (string $class): void {
+    $store = orderingStore($class);
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks', state: 'PENDING'), moment('2026-01-01'));
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED'), moment('2026-01-01'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-01'));
+    $store->saveState('locations/1', 'r1', new ReviewState('ann', moment('2026-01-02'), true, 'bob', moment('2026-01-02')));
+    $store->purge(moment('2026-01-31'));
+
+    expect($store->state('locations/1', 'r1'))->toEqual(new ReviewState)
+        ->and($store->conflicts())->toBe([]);
+})->with('ordering stores');
+
+it('leaves no reply age behind once a reply has expired', function (): void {
+    $store = new DatabaseReviewStore(new FixedRetention(30));
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks'), moment('2026-01-01'));
+    $store->save(seen('2026-01-20', 'Edited'), moment('2026-01-20'));
+    $store->purge(moment('2026-01-31'));
+
+    expect(ReviewVersionRecord::query()->whereNotNull('reply_stored_at')->count())->toBe(0)
+        ->and(new ReflectionClass(DatabaseReviewStore::class)->getConstant('ATTEMPTS'))->toBe(3);
+});
 
 it('forgets a deletion once the limit has passed', function (string $class): void {
     $store = orderingStore($class);
