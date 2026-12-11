@@ -161,12 +161,34 @@ it('picks one status', function (Closure $set, string $state, string $label, str
     'every silo off, with nothing queued' => [static fn () => app(ModeStore::class)->save(['uams' => 'off', 'partner' => 'off']), 'off', 'Off'],
     'no silo live' => [static fn () => app(ModeStore::class)->save(['uams' => 'dry-run']), 'dry-run', 'Dry run'],
     'a refused run' => [static fn () => app(SyncBackoff::class)->record(now()->getTimestamp() + 60), 'backed-off', 'Backed off until Mar 10, 12:01 PM CDT'],
-    'a wait that is over' => [static fn () => app(SyncBackoff::class)->record(now()->getTimestamp()), 'idle', 'Idle'],
+    'a wait that ends now' => [static fn () => Cache::put('gbp-listings:backed-off-until', now()->getTimestamp()), 'idle', 'Idle'],
+    'a queue that cannot be read' => [static fn () => Schema::drop('jobs'), 'idle', 'Idle'],
     'creates paused for the day' => [
         static fn () => app(CreateQuotaStore::class)->pauseUntil(CreateQuota::nextReset(now()->getTimestamp())),
         'paused', 'Creates paused until Mar 11, 2:00 AM CDT (resets at Pacific midnight)', '14 hours left',
     ],
 ]);
+
+it('writes the time left in hours and minutes', function (): void {
+    config()->set('aether-listings-management.modes.uams', 'live');
+    Carbon::setTestNow(Carbon::parse('2026-03-10 17:30:15', 'UTC'));
+    app(CreateQuotaStore::class)->pauseUntil(CreateQuota::nextReset(now()->getTimestamp()));
+
+    expect(widgetData()['status']['detail'])->toBe('13 hours 29 minutes left');
+});
+
+it('takes the budget and a recorded wait given as text', function (): void {
+    config()->set('aether-listings-management.create_budget', '5');
+    Cache::put('gbp-listings:backed-off-until', '123');
+
+    expect(widgetData()['quota']['budget'])->toBe(5)->and(app(SyncBackoff::class)->until())->toBe(123);
+});
+
+it('names a silo by a number', function (): void {
+    config()->set('aether-listings-management.silos', [7 => config('aether-listings-management.silos.uams')]);
+
+    expect(widgetData()['status']['state'])->toBe('off');
+});
 
 it('draws the consumption from the create counter, which resets at Pacific midnight', function (): void {
     config()->set('aether-listings-management.create_budget', 5);
@@ -192,8 +214,10 @@ it('draws the consumption from the create counter, which resets at Pacific midni
 });
 
 it('counts the sync jobs the queue holds, by when they may start', function (): void {
+    // Seconds into the minute, so a drifting hour would change a label
+    Carbon::setTestNow(Carbon::parse('2026-03-10 17:00:50', 'UTC'));
     widgetJob(0);
-    widgetJob(-30);
+    widgetJob(-7200);
     widgetJob(60);
     widgetJob(3600);
     widgetJob(86399);
@@ -235,6 +259,21 @@ it('counts a job its worker lost as ready again', function (): void {
     expect(app(QueuedSyncJobs::class)->read()['running'] ?? null)->toBe(2);
 });
 
+it('gives a job 60 seconds where the connection names no retry time', function (): void {
+    config()->set('queue.connections.database', ['driver' => 'database', 'table' => 'jobs', 'queue' => 'default']);
+    widgetJob(0, reserved: now()->getTimestamp() - 60);
+    widgetJob(0, reserved: now()->getTimestamp() - 59);
+
+    expect(app(QueuedSyncJobs::class)->read()['running'] ?? null)->toBe(1);
+});
+
+it('reads a retry time given as text', function (): void {
+    config()->set('queue.connections.database.retry_after', '90.5');
+    widgetJob(0, reserved: now()->getTimestamp() - 90);
+
+    expect(app(QueuedSyncJobs::class)->read()['running'] ?? null)->toBe(0);
+});
+
 it('shows no widget with the sync switched off, even to a super user', function (): void {
     $user = User::make();
 
@@ -266,7 +305,8 @@ it('gives no count, and never fails the dashboard, where the queue cannot be rea
     $spy = Log::spy();
 
     expect(widgetData()['queue'])->toBeNull();
-    $spy->shouldHaveReceived('warning')->once();
+    $spy->shouldHaveReceived('warning')->once()->withArgs(static fn (string $message, array $context): bool => $message === 'Listing sync queue could not be read.'
+        && array_keys($context) === ['connection', 'error'] && $context['connection'] === null && $context['error'] !== '');
 
     config()->set('aether-listings-management.sync.queue.connection', 'sync');
     expect(app(QueuedSyncJobs::class)->read())->toBeNull();
@@ -276,24 +316,27 @@ it('reads a Redis queue without taking a job', function (): void {
     $sync = json_encode(['displayName' => SyncListingEntry::class]);
     $other = json_encode(['displayName' => 'App\\Jobs\\Other']);
     $redis = Mockery::mock(Connection::class);
-    $redis->shouldReceive('command')->with('lrange', ['queues:default', 0, -1])->andReturn([$sync, $other]);
-    $redis->shouldReceive('command')->with('zrangebyscore', ['queues:default:delayed', '-inf', '+inf', ['withscores' => true]])->andReturn([$sync.' ' => '500', $other => 600]);
+    $redis->shouldReceive('command')->with('lrange', ['queues:default', 0, -1])->andReturn([$other, $sync]);
+    $redis->shouldReceive('command')->with('zrangebyscore', ['queues:default:delayed', '-inf', '+inf', ['withscores' => true]])->andReturn([$sync.' ' => '500', $other => 600, $sync.'  ' => 'unknown']);
     $redis->shouldReceive('command')->with('zrangebyscore', ['queues:default:reserved', '-inf', '+inf', ['withscores' => true]])
-        ->andReturn([$other => now()->getTimestamp() + 60, $sync => now()->getTimestamp() + 1, $sync.' ' => now()->getTimestamp()]);
+        ->andReturn([$other => now()->getTimestamp() + 60, $sync => now()->getTimestamp() + 1, $sync.' ' => now()->getTimestamp() + 2, $sync.'  ' => now()->getTimestamp()]);
     $driver = Mockery::mock(RedisQueue::class);
     $driver->shouldReceive('getConnection')->andReturn($redis);
     $driver->shouldReceive('getQueue')->with(null)->andReturn('queues:default');
     Queue::shouldReceive('connection')->with(null)->andReturn($driver);
 
-    expect(app(QueuedSyncJobs::class)->read())->toBe(['waiting' => [0, 500, 0], 'running' => 1]);
+    expect(app(QueuedSyncJobs::class)->read())->toBe(['waiting' => [0, 500, 0, 0], 'running' => 2]);
 });
 
 it('gives no count for a Redis cluster', function (string $cluster): void {
     $driver = Mockery::mock(RedisQueue::class);
     $driver->shouldReceive('getConnection')->andReturn(Mockery::mock($cluster));
     Queue::shouldReceive('connection')->andReturn($driver);
+    $spy = Log::spy();
 
+    // Refused by what it is, not by a command failing
     expect(app(QueuedSyncJobs::class)->read())->toBeNull();
+    $spy->shouldNotHaveReceived('warning');
 })->with([PhpRedisClusterConnection::class, PredisClusterConnection::class]);
 
 it('counts the last day of outcomes, past the entries the log lists', function (): void {
@@ -317,10 +360,14 @@ it('counts the last day of outcomes, past the entries the log lists', function (
     Carbon::setTestNow(now()->addSeconds(86399));
     expect(widgetData()['outcomes']['create'])->toBe(0)->and(widgetData()['outcomes']['update'])->toBe(FileActivityLog::RECENT + 1);
 
+    // A write inside the day keeps what is a second short of a day old
+    $log->record($step('kept', Action::Error), 'e');
+    expect($log->counts(0)['update'])->toBe(FileActivityLog::RECENT + 1);
+
     // The next write drops what is over a day old
     Carbon::setTestNow(now()->addSecond());
     $log->record($step('late', Action::Error), 'e');
-    expect($log->counts(0))->toBe(['create' => 0, 'update' => 0, 'review' => 0, 'error' => 1]);
+    expect($log->counts(0))->toBe(['create' => 0, 'update' => 0, 'review' => 0, 'error' => 2]);
 });
 
 it('records the wait of a run Google refused, longer with each attempt', function (): void {
