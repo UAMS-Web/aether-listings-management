@@ -17,6 +17,7 @@ use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
+use Symfony\Component\Process\Process;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
@@ -277,6 +278,21 @@ it('excludes another save while reading and replacing saved modes', function ():
     } finally {
         $other->close();
     }
+});
+
+it('waits for another process that holds the lock', function (): void {
+    $store = app(ModeStore::class);
+    $store->save(['uams' => 'off']);
+
+    $hold = '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); echo "locked"; usleep(700000);';
+    $other = new Process([PHP_BINARY, '-r', $hold, statePath('modes.json').'.lock']);
+    $other->start();
+    $other->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'locked'));
+
+    $store->save(['partner' => 'dry-run']);
+    $other->wait();
+
+    expect($store->all())->toBe(['uams' => 'off', 'partner' => 'dry-run']);
 });
 
 it('treats a state file it cannot open as unreadable, without throwing', function (): void {

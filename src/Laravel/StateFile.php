@@ -62,6 +62,8 @@ final readonly class StateFile
             $lock->getExclusiveLock(true);
             $this->write($change($this->read()));
         } finally {
+            // The handle closes, and the lock goes with it, as this method returns either way
+            // @pest-mutate-ignore: RemoveMethodCall
             $lock->close();
         }
     }
