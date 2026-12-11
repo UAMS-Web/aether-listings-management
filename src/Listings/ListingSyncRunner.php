@@ -54,16 +54,14 @@ final readonly class ListingSyncRunner
     {
         $pending = [];
         foreach ($this->entries->items($entry) as $item) {
-            if ($item->silo === null) {
-                continue;
-            }
-
-            $mode = $this->silos->mode($item->silo);
+            // A silo-less item reads as an empty name, whose mode is off
+            $silo = Values::str($item->silo);
+            $mode = $this->silos->mode($silo);
             if ($mode === Mode::Off) {
                 continue;
             }
 
-            $account = $this->silos->account($item->silo, $item->kind);
+            $account = $this->silos->account($silo, $item->kind);
             $key = 'gbp-listings:settled:'.hash('sha256', $account.'/'.$item->storeCode);
             $fingerprint = hash('sha256', json_encode([$account, $item], JSON_THROW_ON_ERROR));
             $state = Values::arr(Cache::get($key));
@@ -106,10 +104,8 @@ final readonly class ListingSyncRunner
             }
 
             $photosKey = 'gbp-listings:photos:'.hash('sha256', $name);
-            if ($name !== '') {
-                $sent = array_values(array_filter(Values::arr(Cache::get($photosKey)), is_string(...)));
-                $item = $item->withPhotosSent([$name => $sent]);
-            }
+            // A listing yet to be created has no name, and nothing is kept under it
+            $item = $item->withPhotosSent([$name => self::addresses(Values::arr(Cache::get($photosKey)))]);
 
             // A failed or interrupted live update can leave some changes in Google.
             if ($mode === Mode::Live && isset($state['fingerprint'])) {
@@ -118,21 +114,21 @@ final readonly class ListingSyncRunner
             }
 
             [$outcome] = $sync->run([$item]);
-            if ($mode === Mode::Live && $listings === [] && $outcome->written && ! $outcome->isSettled() && $outcome->listingName !== '') {
+            // A create that is written but not settled failed after Google named the listing
+            if ($mode === Mode::Live && $listings === [] && $outcome->written && ! $outcome->isSettled()) {
                 // Google accepted the create before a later step failed.
                 Cache::forever($key, ['listing' => $outcome->listingName, 'awaiting_inventory' => true]);
             }
 
             Log::info('Listing sync outcome.', ['entry' => $entryId, ...$outcome->toArray()]);
-            if ($outcome->photosSent !== [] && $outcome->listingName !== '') {
+            // Photos are only sent to a listing that has a name
+            if ($outcome->photosSent !== []) {
                 $sentKey = 'gbp-listings:photos:'.hash('sha256', $outcome->listingName);
-                $sent = [...Values::arr(Cache::get($sentKey)), ...$outcome->photosSent];
-                Cache::forever($sentKey, array_values(array_unique(array_filter($sent, is_string(...)))));
+                Cache::forever($sentKey, self::addresses([...Values::arr(Cache::get($sentKey)), ...$outcome->photosSent]));
             }
 
-            if ($outcome->resumeAt !== null) {
-                $resume = $resume === null ? $outcome->resumeAt : min($resume, $outcome->resumeAt);
-            }
+            // One quota defers every create of a run to the same time
+            $resume = $outcome->resumeAt ?? $resume;
 
             $retry = $retry || $outcome->retryable;
             if ($mode === Mode::Live && $outcome->isSettled() && $outcome->action !== Action::Skip && $outcome->listingName !== '') {
@@ -145,5 +141,24 @@ final readonly class ListingSyncRunner
         }
 
         return $resume;
+    }
+
+    /**
+     * The photo addresses among cached values, each once.
+     *
+     * @param  array<array-key, mixed>  $values  What the cache holds.
+     * @return list<string>
+     */
+    private static function addresses(array $values): array
+    {
+        $addresses = [];
+
+        foreach ($values as $value) {
+            if (is_string($value) && ! in_array($value, $addresses, true)) {
+                $addresses[] = $value;
+            }
+        }
+
+        return $addresses;
     }
 }

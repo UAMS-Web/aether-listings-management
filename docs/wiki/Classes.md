@@ -92,7 +92,7 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 | `Import\ImportReviews` | The queued job that carries the import on. |
 | `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
 
-`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `Client`, `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
 
 ## Performance metrics
 
@@ -105,7 +105,7 @@ See [Performance metrics](Configuration.md#performance-metrics).
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
 
-`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `Client`, `SyncedListings`, `PerformanceGateway` and `MetricSync`, each only where the site has not.
+`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `PerformanceGateway` and `MetricSync`, each only where the site has not.
 
 ## What the site supplies
 

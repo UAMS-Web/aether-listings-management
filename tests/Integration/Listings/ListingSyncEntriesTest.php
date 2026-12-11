@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Log;
 use Statamic\Assets\Asset;
 use Statamic\Assets\AssetContainer;
 use Statamic\Entries\Entry as EntryItem;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Site;
+use Statamic\Facades\URL;
 use Statamic\Structures\CollectionStructure;
 use Statamic\Structures\CollectionTree;
 use Statamic\Taxonomies\Taxonomy;
@@ -248,4 +250,179 @@ it('reads photos as the public addresses of their assets', function (): void {
     $clinic = openClinic(['featured_image' => ['front.jpg']]);
 
     expect(array_map(static fn (Photo $photo): string => $photo->url, listingItems($clinic)[0]->photos))->toBe(['https://cdn.example.test/front.jpg']);
+});
+
+/** Run the public site at an address that is not its production one. */
+function awayFromProduction(): void
+{
+    config()->set('aether-listings-management.content.production_root', 'https://elsewhere.example.test');
+}
+
+it('asks only for the published providers listed at the location', function (): void {
+    ListingContent::collections('pages');
+    awayFromProduction();
+    $clinic = openClinic();
+    $at = static fn (string $location): array => ['clinical_role_query' => true, 'clinical_locations' => [$location]];
+    ListingContent::entry('people', 'jane', $at('clinical_locations-west'));
+    ListingContent::entry('people', 'gone', $at('clinical_locations-west'), false);
+    ListingContent::entry('people', 'away', $at('clinical_locations-east'));
+    ListingContent::entry('people', '', $at('clinical_locations-west'));
+    ListingContent::entry('pages', 'about', $at('clinical_locations-west'));
+    $draft = ListingContent::entry('clinical_locations', 'draft', published: false);
+    ListingContent::entry('people', 'early', $at('clinical_locations-draft'));
+    $log = Log::spy();
+
+    expect(codes($clinic))->toBe(['west']);
+    // A draft location and a page ask for nothing at all
+    listingItems($draft);
+    listingItems(ListingContent::entry('pages', 'other', $at('clinical_locations-west')));
+
+    $log->shouldHaveReceived('warning')->with('Provider listing sync needs the public site at its production address.', ['entry' => 'people-jane'])->once();
+    $log->shouldHaveReceived('warning')->once();
+});
+
+it('lists providers from a site away from its production address on a dry run', function (): void {
+    config()->set('aether-listings-management.modes', ['uams' => 'dry-run']);
+    awayFromProduction();
+    $clinic = openClinic();
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+
+    expect(codes($clinic))->toBe(['west', 'jane_west']);
+});
+
+it('builds one address whether or not the site adds trailing slashes', function (string $root): void {
+    config()->set('aether-listings-management.content.production_root', $root);
+    URL::enforceTrailingSlashes();
+
+    try {
+        $clinic = openClinic();
+        ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+        $items = listingItems($clinic);
+    } finally {
+        URL::enforceTrailingSlashes(false);
+    }
+
+    expect($items)->toHaveCount(2)
+        ->and($items[1]->fields['websiteUri'])->toStartWith('https://uamshealth.com/provider/jane');
+})->with(['https://uamshealth.com', 'https://uamshealth.com/']);
+
+it('lists no provider on a dry run where the public site is missing', function (): void {
+    config()->set('aether-listings-management.modes', ['uams' => 'dry-run']);
+    config()->set('aether-listings-management.content.public_site', 'nowhere');
+
+    $clinic = openClinic();
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+
+    expect(codes($clinic))->toBe(['west']);
+});
+
+it('keeps the providers of an excluded location in a plain list', function (): void {
+    $clinic = openClinic(['google_business_profile_exclude_query' => true]);
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+
+    expect(array_keys(listingItems($clinic)))->toBe([0])
+        ->and(codes($clinic))->toBe(['jane_west']);
+});
+
+it('ignores a location reference that is not an id', function (): void {
+    openClinic();
+    $person = ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => [['nested'], 'clinical_locations-west']]);
+
+    expect(codes($person))->toBe(['jane_west']);
+});
+
+it('lists nothing at a location whose brand has no silo', function (): void {
+    ListingContent::entry('organizations', 'nobody');
+    $clinic = openClinic(['brand_organization_query' => true, 'brand_organization' => ['organizations-nobody']]);
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+
+    expect(listingItems($clinic))->toBe([]);
+});
+
+it("puts a branded location in its brand's silo", function (): void {
+    ListingContent::entry('organizations', 'partner');
+    $clinic = openClinic(['brand_organization_query' => true, 'brand_organization' => ['organizations-partner']]);
+
+    expect(array_column(listingItems($clinic), 'silo'))->toBe(['partner']);
+});
+
+it('does not read special hours for a field the mapping leaves blank', function (): void {
+    config()->set('aether-listings-management.mapping.location.special_hours', '');
+    $source = new class implements SpecialHoursSource
+    {
+        public int $calls = 0;
+
+        public function rowsFor(EntryItem $location, mixed $rows): mixed
+        {
+            $this->calls++;
+
+            return [];
+        }
+    };
+    app()->instance(SpecialHoursSource::class, $source);
+
+    listingItems(openClinic());
+
+    expect($source->calls)->toBe(0);
+});
+
+it('reads a mapping entry given without a role', function (): void {
+    config()->set('aether-listings-management.mapping.location.0', 'street');
+
+    expect(codes(openClinic(ListingContent::address())))->toBe(['west']);
+});
+
+it('reads a computed short name', function (): void {
+    Collection::computed('people', 'display_name_short_with_prefix', static fn (): array => ['text' => 'Dr. Computed']);
+    $clinic = openClinic();
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']] + ListingContent::personName());
+
+    expect(json_encode(listingItems($clinic)[1]->fields, JSON_THROW_ON_ERROR))->toContain('Dr. Computed is a health care provider');
+});
+
+it('reads the cover, the other photos and the wayfinding photo from their assets', function (): void {
+    config()->set('filesystems.disks.photos', ['driver' => 'local', 'root' => sys_get_temp_dir().'/'.uniqid('photos-', true), 'url' => 'https://cdn.example.test']);
+    $container = new AssetContainer;
+    $container->handle('photos');
+    $container->disk('photos');
+    $container->save();
+    foreach (['featured_image' => 'cover.jpg', 'gallery_image' => 'other.jpg', 'wayfinding_image' => 'way.jpg'] as $field => $path) {
+        $asset = new Asset;
+        $asset->container($container);
+        $asset->path($path);
+        Collection::computed('clinical_locations', $field, static fn (): array => [$asset]);
+    }
+
+    $clinic = openClinic(['featured_image' => ['cover.jpg'], 'gallery_image' => ['other.jpg'], 'wayfinding_image' => ['way.jpg']]);
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+    $urls = array_map(static fn (SyncItem $item): array => array_map(static fn (Photo $photo): string => $photo->url, $item->photos), listingItems($clinic));
+
+    expect($urls)->toBe([
+        ['https://cdn.example.test/cover.jpg', 'https://cdn.example.test/other.jpg'],
+        ['https://cdn.example.test/way.jpg'],
+    ]);
+});
+
+it('keeps the category id and the title of each term', function (): void {
+    $taxonomy = new Taxonomy;
+    $taxonomy->handle('categories');
+    $taxonomy->sites(['default']);
+    $taxonomy->save();
+
+    $terms = [];
+
+    foreach (['by-id' => ['title' => 'Unknown title', 'gcid' => 'gcid:medical_clinic'], 'by-title' => ['title' => 'No such category']] as $slug => $data) {
+        $term = new Term;
+        $term->taxonomy('categories');
+        $term->slug($slug);
+        $term->dataForLocale('default', $data);
+        $term->save();
+        $terms[] = $term;
+    }
+
+    Collection::computed('clinical_locations', 'google_business_profile_categories', static fn (): array => $terms);
+    $item = listingItems(openClinic(['google_business_profile_categories' => ['by-id', 'by-title']]))[0];
+
+    expect(data_get($item->fields, 'categories.primaryCategory.name'))->toBe('categories/gcid:medical_clinic')
+        ->and($item->unresolvedCategories)->toBe(['No such category']);
 });

@@ -189,7 +189,7 @@ final class ListingContent
     public static function accounts(string ...$names): HttpResponse
     {
         return FakeTransport::json(['accounts' => array_map(
-            static fn (string $name): array => ['name' => $name, 'accountName' => $name, 'type' => 'LOCATION_GROUP'],
+            static fn (string $name): array => ['name' => $name, 'accountName' => 'Group of '.$name, 'type' => 'LOCATION_GROUP'],
             array_values($names),
         )]);
     }

@@ -24,6 +24,8 @@ final readonly class SyncItem
         public string $storeCode,
         public Kind $kind,
         public ?string $silo,
+        // Coverage records no hit on a parameter default's own line
+        // @pest-mutate-ignore: FalseToTrue
         public bool $excluded = false,
         public array $fields = [],
         public array $attributes = [],

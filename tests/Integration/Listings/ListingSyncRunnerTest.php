@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Statamic\Entries\Entry;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
@@ -258,7 +261,9 @@ it('repairs a partial update after an editor restores the previously settled tit
     $entry->saveQuietly();
 
     expect($run)->toThrow(RateLimitedException::class);
-    expect($remote['title'])->toBe('Changed clinic title');
+    expect($remote['title'])->toBe('Changed clinic title')
+        // A listing that was already there is never waited for as a new one
+        ->and(Cache::get(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/9']);
 
     $entry->set('title', $previous);
     $entry->set('google_business_profile_has_wheelchair_accessible_entrance', null);
@@ -307,4 +312,159 @@ it('remembers the photos sent to a listing', function (): void {
     runListings('clinical_locations-west');
 
     expect(array_filter($google->writes(), static fn (array $request): bool => str_ends_with($request['url'], '/media')))->toHaveCount(1);
+});
+
+function settledKey(string $account, string $storeCode): string
+{
+    return 'gbp-listings:settled:'.hash('sha256', $account.'/'.$storeCode);
+}
+
+/**
+ * @param  list<string>  $locations
+ * @param  array<string, mixed>  $fields
+ */
+function jane(array $locations, array $fields = []): Entry
+{
+    return ListingContent::entry('people', 'jane', $fields + ['clinical_role_query' => true, 'clinical_locations' => $locations] + ListingContent::personName());
+}
+
+it('holds its lock for two minutes', function (): void {
+    ListingContent::listings([]);
+    $lock = Mockery::mock(Lock::class);
+    $lock->shouldReceive('get')->once()->andReturnFalse();
+    Cache::shouldReceive('lock')->once()->with('gbp-listings:sync-write', 120)->andReturn($lock);
+
+    expect(runListings('clinical_locations-west'))->toBeInt();
+});
+
+it('keeps what a settled update sent, under the account and store code', function (): void {
+    $entry = ListingContent::entry('clinical_locations', 'west');
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);
+    $item = app(ListingSyncEntries::class)->items($entry)[0];
+
+    runListings('clinical_locations-west');
+
+    expect(Cache::get(settledKey('accounts/101', 'west')))->toBe([
+        'fingerprint' => hash('sha256', json_encode(['accounts/101', $item], JSON_THROW_ON_ERROR)),
+        'listing' => 'locations/1',
+    ])->and(Cache::has('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBeFalse();
+});
+
+it('writes the other listings of a provider when the first is in a silo that is off', function (): void {
+    ListingContent::entry('organizations', 'partner');
+    ListingContent::entry('clinical_locations', 'north', ['brand_organization_query' => true, 'brand_organization' => ['organizations-partner']]);
+    ListingContent::entry('clinical_locations', 'west');
+    jane(['clinical_locations-north', 'clinical_locations-west']);
+    $google = ListingContent::listings(['accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west', 'title' => 'Old']]]);
+
+    runListings('people-jane');
+
+    expect(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(1);
+});
+
+it('writes a changed listing that follows a settled one', function (): void {
+    ListingContent::entry('clinical_locations', 'west');
+    $person = jane(['clinical_locations-west']);
+    $google = ListingContent::listings([
+        'accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west']],
+        'accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west']],
+    ]);
+    runListings('clinical_locations-west');
+    $person->set('bio_clinical_short', 'Updated provider bio.');
+    $person->saveQuietly();
+
+    runListings('clinical_locations-west');
+
+    expect(ListingContent::sent($google, 'PATCH', '/locations/1'))->toHaveCount(1)
+        ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(2);
+});
+
+it('writes the listings that follow one still awaited in the inventory', function (): void {
+    ListingContent::entry('clinical_locations', 'east');
+    ListingContent::entry('clinical_locations', 'west');
+    jane(['clinical_locations-east', 'clinical_locations-west']);
+    Cache::forever(settledKey('accounts/102', 'jane_east'), ['listing' => 'locations/9', 'awaiting_inventory' => true]);
+    $google = ListingContent::listings(['accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west']]]);
+
+    expect(static fn (): ?int => runListings('people-jane'))->toThrow(RateLimitedException::class)
+        ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(1);
+});
+
+it('writes nothing to an account group it cannot see, and carries on with the others', function (): void {
+    Log::spy();
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    jane(['clinical_locations-west']);
+    $google = ListingContent::listings(['accounts/102' => [['name' => 'locations/2', 'storeCode' => 'jane_west']]]);
+
+    expect(runListings('clinical_locations-west'))->toBeNull()
+        ->and(ListingContent::sent($google, 'POST', '/locations'))->toBe([])
+        ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(1);
+});
+
+it('does not create a listing again once a settled one is gone', function (): void {
+    $log = Log::spy();
+    $entry = ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west']]]);
+    runListings('clinical_locations-west');
+    $google = ListingContent::listings(['accounts/101' => []]);
+    app()->forgetInstance(Client::class);
+    $entry->set('title', 'Changed');
+    $entry->saveQuietly();
+
+    runListings('clinical_locations-west');
+
+    expect(ListingContent::sent($google, 'POST', '/locations'))->toBe([]);
+    $log->shouldHaveReceived('warning')->with('Listing sync needs review before writing.', ['entry' => 'clinical_locations-west', 'store_code' => 'west'])->once();
+});
+
+it('leaves the settled record as it is on a dry run', function (): void {
+    ListingContent::entry('clinical_locations', 'west');
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west']]]);
+    Cache::forever(settledKey('accounts/101', 'west'), ['fingerprint' => 'earlier', 'listing' => 'locations/1']);
+    config()->set('aether-listings-management.modes', ['uams' => 'dry-run']);
+
+    runListings('clinical_locations-west');
+
+    expect(Cache::get(settledKey('accounts/101', 'west')))->toBe(['fingerprint' => 'earlier', 'listing' => 'locations/1']);
+});
+
+it('creates within the configured daily budget, given as text', function (string $budget, int $creates): void {
+    config()->set('aether-listings-management.create_budget', $budget);
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    $google = ListingContent::listings(['accounts/101' => []]);
+
+    runListings('clinical_locations-west');
+
+    expect(ListingContent::sent($google, 'POST', '/locations'))->toHaveCount($creates);
+})->with([['0', 0], ['1', 1]]);
+
+it('keeps no record of a listing Google creates without a name', function (): void {
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    ListingContent::google(static fn (string $method, string $path): HttpResponse => match (true) {
+        $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+        $method === 'POST' => FakeTransport::json(['storeCode' => 'west']),
+        default => FakeTransport::json(['locations' => []]),
+    });
+
+    runListings('clinical_locations-west');
+
+    expect(Cache::has(settledKey('accounts/101', 'west')))->toBeFalse();
+});
+
+it('keeps each photo address once, and only addresses', function (): void {
+    config()->set('aether-listings-management.mapping.logo', 'https://uamshealth.com/logo.png');
+    ListingContent::entry('clinical_locations', 'west');
+    $key = 'gbp-listings:photos:'.hash('sha256', 'locations/1');
+    Cache::forever($key, [5, 'https://old.example.test/a.png', 'https://old.example.test/a.png']);
+    ListingContent::google(static fn (string $method, string $path): HttpResponse => match (true) {
+        $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+        str_ends_with($path, '/media') && $method === 'GET' => FakeTransport::json(['mediaItems' => []]),
+        str_ends_with($path, '/media') => FakeTransport::json(['name' => 'media/1']),
+        $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => [['name' => 'locations/1', 'storeCode' => 'west']]]),
+        default => FakeTransport::json(['name' => 'locations/1']),
+    });
+
+    runListings('clinical_locations-west');
+
+    expect(Cache::get($key))->toBe(['https://old.example.test/a.png', 'https://uamshealth.com/logo.png']);
 });

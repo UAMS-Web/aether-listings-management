@@ -211,3 +211,28 @@ it('reads the collections and the provider field from the configuration', functi
     expect($matcher->matchContent('accounts/201', 'west'))->toBe(['locationEntryId' => 'clinics-west', 'providerEntryId' => null])
         ->and($matcher->matchContent('accounts/202', 'jane_west'))->toBe(['locationEntryId' => 'clinics-west', 'providerEntryId' => 'doctors-jane']);
 });
+
+it('keeps out a provider whose entry is excluded', function (): void {
+    ListingContent::entry('clinical_locations', 'west');
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west'], 'google_business_profile_clinical_exclude_query' => true]);
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/102', 'jane_west'))->toBeNull();
+});
+
+it('goes past the locations that do not claim the code', function (bool $branded): void {
+    ListingContent::entry('organizations', 'partner');
+    // Read first: it is another brand's, or its own code is shorter
+    ListingContent::entry('clinical_locations', 'a', $branded ? ['brand_organization_query' => true, 'brand_organization' => ['organizations-partner']] : []);
+    ListingContent::entry('clinical_locations', 'z_a');
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/101', 'z_a'))->toBe(['locationEntryId' => 'clinical_locations-z_a', 'providerEntryId' => null]);
+})->with([true, false]);
+
+it('says no more about a listing Google gives no store code for', function (): void {
+    $google = inventory([['accounts/101', 'locations/1', '']]);
+    $log = Log::spy();
+
+    expect(entriesFor('accounts/101/locations/1'))->toBeNull()
+        ->and(ListingContent::sent($google, 'GET', '/v1/accounts'))->toBe([]);
+    $log->shouldHaveReceived('notice')->once();
+});

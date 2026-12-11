@@ -62,12 +62,7 @@ final readonly class ListingSyncEntries
         $items = [];
         if ($entry->collectionHandle() === $this->content->locations) {
             $items[] = $this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos);
-            $entryId = $entry->id();
-            if (! \is_string($entryId)) {
-                return [];
-            }
-
-            $related = $this->providersAt($entryId);
+            $related = $this->providersAt(Values::str($entry->id()));
             foreach ($related as $provider) {
                 $item = $this->providerItem($provider, $entry);
                 if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
@@ -120,6 +115,8 @@ final readonly class ListingSyncEntries
         $providers = [];
         if (is_iterable($rows)) {
             foreach ($rows as $entry) {
+                // The query returns entries only; the check narrows the type
+                // @pest-mutate-ignore: InstanceOfToTrue
                 if ($entry instanceof Entry) {
                     $providers[] = $entry;
                 }
@@ -151,7 +148,7 @@ final readonly class ListingSyncEntries
         return $this->mapper->providerItems($profile, [$locationData], $this->silos)[0] ?? null;
     }
 
-    private function data(Entry $entry, Kind $kind, ?string $website = null, bool $includeParent = true): EntryData
+    private function data(Entry $entry, Kind $kind, ?string $website = null): EntryData
     {
         $identity = $kind === Kind::Location ? $this->matcher->locationData($entry) : null;
         $handles = Values::arr($this->mapping[$kind->value] ?? null);
@@ -169,7 +166,7 @@ final readonly class ListingSyncEntries
             }
         }
 
-        $parent = $includeParent && $kind === Kind::Location ? $entry->parent() : null;
+        $parent = $kind === Kind::Location ? $entry->parent() : null;
         $parentEntry = $parent instanceof Page ? $parent->entry() : null;
 
         return new EntryData(
@@ -177,7 +174,7 @@ final readonly class ListingSyncEntries
             Values::str($entry->get('title')),
             $website ?? Values::str($entry->absoluteUrl()),
             array_replace($values, $identity->values ?? []),
-            $parentEntry instanceof Entry ? $this->data($parentEntry, Kind::Location, includeParent: false) : null,
+            $parentEntry instanceof Entry ? $this->data($parentEntry, Kind::Location) : null,
         );
     }
 
@@ -204,12 +201,12 @@ final readonly class ListingSyncEntries
         }
 
         $augmented = $entry->augmentedValue($handle);
+        // Statamic returns a Value here; the check narrows the type
+        // @pest-mutate-ignore: InstanceOfToTrue
         $value = $augmented instanceof Value ? $augmented->value() : $raw;
         if ($role === 'categories') {
-            $terms = FieldList::of($value);
-            if ($terms === [] && FieldList::of($raw) !== []) {
-                $terms = FieldList::of($raw);
-            }
+            // Where nothing augments, the stored names stand
+            $terms = FieldList::of($value) ?: FieldList::of($raw);
 
             return array_map(static function (mixed $term): array {
                 $localized = $term instanceof Term ? $term->inDefaultLocale() : $term;
@@ -220,9 +217,14 @@ final readonly class ListingSyncEntries
             }, $terms);
         }
 
-        return array_values(array_filter(array_map(
-            static fn (mixed $asset): string => $asset instanceof Asset ? Values::str($asset->absoluteUrl()) : '',
-            FieldList::of($value),
-        ), static fn (string $url): bool => $url !== ''));
+        $urls = [];
+
+        foreach (FieldList::of($value) as $asset) {
+            if ($asset instanceof Asset) {
+                $urls[] = Values::str($asset->absoluteUrl());
+            }
+        }
+
+        return $urls;
     }
 }

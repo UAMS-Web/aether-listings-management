@@ -62,7 +62,8 @@ final readonly class ListingEntryMatcher
         $locationSlugs = [$storeCode];
         $providerSlugs = [];
         $pieces = explode('_', $storeCode);
-        for ($split = 1; $split < count($pieces); $split++) {
+        // The split before the first piece only asks the query for a provider with no slug
+        foreach (array_keys($pieces) as $split) {
             $providerSlugs[] = implode('_', array_slice($pieces, 0, $split));
             $locationSlugs[] = implode('_', array_slice($pieces, $split));
         }
@@ -77,10 +78,7 @@ final readonly class ListingEntryMatcher
                 continue;
             }
 
-            $id = $entry->id();
-            if (! \is_string($id) || $id === '') {
-                continue;
-            }
+            $id = self::idOf($entry);
 
             if ($this->silos->account($owner, Kind::Location) === $account && FieldMapper::locationStoreCode($data) === $storeCode) {
                 $matches[] = ['locationEntryId' => $id, 'providerEntryId' => null, 'excluded' => $this->mapper->locationExcluded($data)];
@@ -91,19 +89,16 @@ final readonly class ListingEntryMatcher
             }
 
             foreach ($providers as $provider) {
-                $person = new EntryData(Values::str($provider->slug()), '', values: $this->mappedValues($provider, $providerMapping['exclude'] ?? null));
+                $person = self::identity($provider, $this->mappedValues($provider, $providerMapping['exclude'] ?? null));
                 if (FieldMapper::providerStoreCode($person, $data) !== $storeCode || ! in_array($id, Values::arr($provider->get($this->content->providerLocations)), true)) {
                     continue;
                 }
 
-                $providerId = $provider->id();
-                if (\is_string($providerId) && $providerId !== '') {
-                    $matches[] = [
-                        'locationEntryId' => $id,
-                        'providerEntryId' => $providerId,
-                        'excluded' => $this->mapper->providerExcluded($person, $data) || ! $this->providerEligibility->qualifies($provider),
-                    ];
-                }
+                $matches[] = [
+                    'locationEntryId' => $id,
+                    'providerEntryId' => self::idOf($provider),
+                    'excluded' => $this->mapper->providerExcluded($person, $data) || ! $this->providerEligibility->qualifies($provider),
+                ];
             }
         }
 
@@ -119,15 +114,13 @@ final readonly class ListingEntryMatcher
      */
     private function publishedEntries(string $collection, array $slugs): array
     {
-        if ($slugs === []) {
-            return [];
-        }
-
         $entries = [];
         /** @var EntryQueryBuilder $query */
         $query = Entries::query();
         $query->where('collection', $collection);
-        $query->whereIn('slug', array_values(array_unique($slugs)));
+        // Only narrows the query: the store code comparison decides which entries match
+        // @pest-mutate-ignore: RemoveMethodCall
+        $query->whereIn('slug', $slugs);
         $query->whereStatus('published');
 
         $result = $query->get();
@@ -136,6 +129,8 @@ final readonly class ListingEntryMatcher
         }
 
         foreach ($result as $entry) {
+            // The query returns entries only; the check narrows the type
+            // @pest-mutate-ignore: InstanceOfToTrue
             if ($entry instanceof Entry) {
                 $entries[] = $entry;
             }
@@ -150,22 +145,49 @@ final readonly class ListingEntryMatcher
         $exclude = $handles['exclude'] ?? null;
         $values = $this->mappedValues($entry, $exclude, $handles['exclude_providers'] ?? null, $handles['brand_query'] ?? null);
         $brandField = Values::str($handles['brand'] ?? null);
+        // A blank handle reads nothing, so entering here would change nothing
+        // @pest-mutate-ignore: EmptyStringToNotEmpty
         if ($brandField !== '') {
             $reference = $entry->get($brandField);
             $brandId = Values::str(\is_array($reference) ? ($reference[0] ?? null) : $reference);
-            $brand = $brandId === '' ? null : Entries::find($brandId);
+            $brand = Entries::find($brandId);
             $values[$brandField] = $brand instanceof Entry && $brand->collectionHandle() === $this->content->organizations ? $brand->slug() : null;
         }
 
         $parentPage = $entry->parent();
         $parent = $parentPage instanceof Page ? $parentPage->entry() : null;
 
-        return new EntryData(
-            Values::str($entry->slug()),
-            '',
-            values: $values,
-            parent: $parent instanceof Entry ? new EntryData(Values::str($parent->slug()), '', values: $this->mappedValues($parent, $exclude)) : null,
-        );
+        return self::identity($entry, $values, $parent instanceof Entry ? self::identity($parent, $this->mappedValues($parent, $exclude)) : null);
+    }
+
+    /**
+     * An entry's id.
+     *
+     * @return non-empty-string
+     */
+    private static function idOf(Entry $entry): string
+    {
+        $id = $entry->id();
+
+        // Statamic gives every saved entry a text id
+        // @pest-mutate-ignore: BooleanAndToBooleanOr
+        if ($id && \is_string($id)) {
+            return $id;
+        }
+
+        throw new RuntimeException('A listing entry has no id.');
+    }
+
+    /**
+     * The parts of an entry that matching reads: its slug and some of its fields.
+     *
+     * @param  array<array-key, mixed>  $values
+     */
+    private static function identity(Entry $entry, array $values, ?EntryData $parent = null): EntryData
+    {
+        // Matching reads no title
+        // @pest-mutate-ignore: EmptyStringToNotEmpty
+        return new EntryData(Values::str($entry->slug()), '', values: $values, parent: $parent);
     }
 
     /** @return array<string, mixed> */
@@ -173,7 +195,7 @@ final readonly class ListingEntryMatcher
     {
         $values = [];
         foreach ($handles as $handle) {
-            if (\is_string($handle) && $handle !== '') {
+            if (\is_string($handle)) {
                 $values[$handle] = $entry->get($handle);
             }
         }

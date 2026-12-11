@@ -65,6 +65,8 @@ final class FieldList
 
         $results = $builder->get();
 
+        // The caller spreads these into a list of its own, whatever their keys
+        // @pest-mutate-ignore: UnwrapArrayValues
         return $results instanceof Collection ? array_values($results->all()) : [];
     }
 }

@@ -23,7 +23,6 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
-use UAMSWeb\Aether\People\ListingsManagement\Import\SyncedListings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
@@ -120,7 +119,6 @@ class ServiceProvider extends AddonServiceProvider
         if ($reviews) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
-            $this->bindGoogle();
             $this->bindReviewImport();
             $this->commands([ImportListingReviews::class]);
             Gate::policy(StoredReview::class, ReviewPolicy::class);
@@ -133,7 +131,6 @@ class ServiceProvider extends AddonServiceProvider
         if ($performance) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/performance');
             $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
-            $this->bindGoogle();
             $this->bindMetricSync();
             $this->commands([SyncPerformanceMetrics::class]);
             $this->scheduleMetricSync();
@@ -192,21 +189,6 @@ class ServiceProvider extends AddonServiceProvider
         });
 
         $this->app->bindIf(ReviewListingLookup::class, EntryReviewListingLookup::class);
-    }
-
-    /**
-     * Bind what reading from Google needs, each only where the site has not. The
-     * site supplies the `Transport`.
-     */
-    private function bindGoogle(): void
-    {
-        $this->app->bindIf(SyncedListings::class, static fn (Application $app): SyncedListings => new SyncedListings(
-            $app->make(Client::class),
-            $app->make(ReviewListingLookup::class),
-            // Only the account groups are read, so whether this is production changes nothing
-            // @pest-mutate-ignore: FalseToTrue
-            Silos::fromConfig(config('aether-listings-management.silos'), config('aether-listings-management.modes'), false),
-        ));
     }
 
     /**
