@@ -19,9 +19,6 @@ final readonly class FileActivityLog implements ActivityLog
     /** The most recent entries kept. */
     public const int RECENT = 300;
 
-    /** The most listings held for a person at once. */
-    public const int ATTENTION = 1000;
-
     /**
      * @param  list<string>  $secrets  Values that are never written, whatever a reason quotes.
      */
@@ -52,15 +49,16 @@ final readonly class FileActivityLog implements ActivityLog
             ];
 
             if ($action === Action::Review || $action === Action::Error) {
+                // Newest first. One entry a store code, so the list is bounded by the listings
                 unset($attention[$code]);
-                $attention = array_slice([$code => $entry] + $attention, 0, self::ATTENTION, true);
+                $attention = [$code => $entry] + $attention;
             } elseif ($step->outcome?->isSettled() === true) {
                 unset($attention[$code]);
             }
 
             // A listing that already matched is not worth a line
             if ($action !== Action::Noop) {
-                $recent = array_slice([$entry, ...array_values($recent)], 0, self::RECENT);
+                $recent = array_slice([$entry, ...$recent], 0, self::RECENT);
             }
 
             $this->file->write(['recent' => $recent, 'attention' => $attention]);
@@ -68,6 +66,11 @@ final readonly class FileActivityLog implements ActivityLog
             // The sync has done its work: a full disk must not fail the job
             Log::error('Listing sync activity could not be logged.', ['entry' => $entryId, 'store_code' => $code, 'error' => $exception->getMessage()]);
         }
+    }
+
+    public function readable(): bool
+    {
+        return $this->file->read() !== null;
     }
 
     public function recent(): array

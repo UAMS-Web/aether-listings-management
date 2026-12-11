@@ -25,6 +25,7 @@ final class ActivityController extends CpController
         $silo = Values::str($request->query('silo'));
 
         return Inertia::render('listings-management::Activity', [
+            'unreadable' => ! $log->readable(),
             'recent' => self::rows($log->recent(), $action, $silo),
             'attention' => self::rows($log->attention(), $action, $silo),
             'actions' => array_column(array_filter(Action::cases(), static fn (Action $case): bool => $case !== Action::Noop), 'value'),

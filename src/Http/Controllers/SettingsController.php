@@ -37,7 +37,8 @@ final class SettingsController extends CpController
                 'brand' => $silo['brand'],
                 'providerAccount' => $silo['accounts']['provider'],
                 'locationAccount' => $silo['accounts']['location'],
-                'mode' => (Mode::tryFrom($silos->modes[$name] ?? '') ?? Mode::Off)->value,
+                // What is set, before the cap that a site other than production applies
+                'mode' => Mode::effective($silos->modes[$name] ?? null, true)->value,
             ];
         }
 
@@ -53,13 +54,20 @@ final class SettingsController extends CpController
     }
 
     /**
-     * Save the posted modes. A name that is no silo is left out.
+     * Save the posted modes over those already saved, so a page left open does
+     * not undo a change it did not make. A name that is no silo is left out.
      */
     public function update(Request $request, Silos $silos, ModeStore $modes): RedirectResponse
     {
-        $request->validate(['modes' => ['required', 'array'], 'modes.*' => [Rule::enum(Mode::class)]]);
+        $request->validate(['modes' => ['present', 'array'], 'modes.*' => [Rule::enum(Mode::class)]]);
 
-        $modes->save(array_map(Values::str(...), array_intersect_key(Values::arr($request->input('modes')), $silos->silos)));
+        // Saved modes that cannot be read have every silo off, and a save keeps it so for the rest
+        $saved = $modes->all() ?? array_map(static fn (): string => Mode::Off->value, $silos->silos);
+        // The rule above leaves only strings, which this narrows the type to
+        // @pest-mutate-ignore: UnwrapArrayMap
+        $posted = array_map(Values::str(...), array_intersect_key(Values::arr($request->input('modes')), $silos->silos));
+
+        $modes->save(array_replace($saved, $posted));
         Toast::success('Silo modes saved.');
 
         return back();

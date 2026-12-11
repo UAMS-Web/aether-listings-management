@@ -13,10 +13,14 @@ use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Kind;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
@@ -38,7 +42,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/ControlPanelTest.php
  */
-covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class);
+covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class, ListingSyncRunner::class, Permissions::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -155,6 +159,7 @@ it('has a mode saved on the page take effect on the next run', function (): void
 
     expect($google->requests)->toBe([])
         ->and(app(ModeStore::class)->all())->toBe(['uams' => 'off', 'partner' => 'dry-run'])
+        ->and(Toast::toArray())->toContain(['message' => 'Silo modes saved.', 'type' => 'success', 'duration' => null])
         ->and(app(Silos::class)->mode('uams'))->toBe(Mode::Off)
         ->and(app(Silos::class)->mode('partner'))->toBe(Mode::DryRun);
 
@@ -170,7 +175,7 @@ it('refuses a mode that is none', function (mixed $modes): void {
     $this->postJson(panelUrl('settings.update'), ['modes' => $modes])->assertUnprocessable();
 
     expect(app(ModeStore::class)->all())->toBe([]);
-})->with(['an unknown one' => [['uams' => 'on']], 'not a list' => ['live'], 'nothing' => [[]]]);
+})->with(['an unknown one' => [['uams' => 'on']], 'not a list' => ['live']]);
 
 it('turns every silo off while the saved modes cannot be read, and says so', function (): void {
     panelUser('manage listing sync');
@@ -181,6 +186,61 @@ it('turns every silo off while the saved modes cannot be read, and says so', fun
     expect(app(Silos::class)->mode('uams'))->toBe(Mode::Off)
         ->and(pageProps(panelUrl('settings'), 'Settings')['unreadable'])->toBeTrue();
     $spy->shouldHaveReceived('error')->with('Saved listing sync modes could not be read, so every silo is off.');
+
+    // A save of one silo keeps the others off, whatever configuration says
+    $this->post(panelUrl('settings.update'), ['modes' => ['partner' => 'dry-run']])->assertRedirect();
+
+    expect(app(ModeStore::class)->all())->toBe(['uams' => 'off', 'partner' => 'dry-run']);
+});
+
+it('saves only what the page changed over what is saved', function (): void {
+    panelUser('manage listing sync');
+    app(ModeStore::class)->save(['uams' => 'off']);
+
+    $this->post(panelUrl('settings.update'), ['modes' => ['partner' => 'dry-run']])->assertRedirect();
+    $this->postJson(panelUrl('settings.update'), ['modes' => []])->assertRedirect();
+
+    expect(app(ModeStore::class)->all())->toBe(['uams' => 'off', 'partner' => 'dry-run']);
+    $this->postJson(panelUrl('settings.update'), [])->assertUnprocessable();
+});
+
+it('treats a state file it cannot open as unreadable, without throwing', function (): void {
+    File::ensureDirectoryExists(statePath('modes.json'));
+    $spy = Log::spy();
+
+    expect(app(ModeStore::class)->all())->toBeNull()
+        ->and(app(Silos::class)->mode('uams'))->toBe(Mode::Off);
+    $spy->shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context): bool => $message === 'Listing sync state file could not be opened.'
+        && $context['path'] === statePath('modes.json') && $context['error'] !== '');
+});
+
+it('reads values that are not what it wrote as empty ones', function (): void {
+    panelUser('manage listing sync');
+    File::ensureDirectoryExists(dirname(statePath('modes.json')));
+    File::put(statePath('modes.json'), '{"uams":5}');
+    File::put(statePath('activity.json'), '{"recent":["junk"],"attention":{}}');
+
+    expect(app(ModeStore::class)->all())->toBe(['uams' => '5'])
+        ->and(app(ActivityLog::class)->recent())->toBe([[]])
+        ->and(pageProps(panelUrl('activity'), 'Activity')['recent'])->toBe([['time' => '']])
+        ->and(new SyncStep(new SyncItem('a', Kind::Location, 'uams'), Mode::Live, null, null, false)->reason())->toBe('');
+});
+
+it('names a numbered silo as text', function (): void {
+    panelUser('manage listing sync');
+    config()->set('aether-listings-management.silos', [7 => ['accounts' => ['location' => 'accounts/701', 'provider' => 'accounts/702']]]);
+
+    expect(pageProps(panelUrl('settings'), 'Settings')['silos'])->toBe([['name' => '7', 'brand' => null, 'providerAccount' => 'accounts/702', 'locationAccount' => 'accounts/701', 'mode' => 'off']])
+        ->and(pageProps(panelUrl('activity'), 'Activity')['silos'])->toBe(['7']);
+});
+
+it('leaves every listing of a run that cannot reach Google in error', function (): void {
+    ListingContent::google(static fn (): HttpResponse => new HttpResponse(401, '{"error":{"message":"Token revoked"}}'));
+
+    expect(fn () => app(ListingSyncRunner::class)->run('clinical_locations-west'))->toThrow(ApiException::class);
+
+    expect(loggedCodes(app(ActivityLog::class)->attention()))->toBe(['west'])
+        ->and(app(ActivityLog::class)->attention()[0])->toMatchArray(['action' => 'error', 'entry' => 'clinical_locations-west']);
 });
 
 it('keeps its files under storage where no directory is named', function (): void {
@@ -246,21 +306,14 @@ it('keeps every review and error entry through more routine entries than the log
         ->and(loggedCodes(array_slice($log->recent(), 0, 3)))->toBe(['c', 'a', 'b']);
 });
 
-it('holds one entry a store code, the newest, and no more than the limit', function (): void {
+it('holds one entry a store code, the newest', function (): void {
     $log = app(ActivityLog::class);
     $log->record(loggedStep('1', Action::Review, reason: 'first'), 'one');
     $log->record(loggedStep('2', Action::Review), 'two');
     $log->record(loggedStep('1', Action::Error, reason: 'second'), 'one');
 
-    expect(loggedCodes($log->attention()))->toBe(['1', '2'])->and($log->attention()[0]['reason'])->toBe('second');
-
-    File::put(statePath('activity.json'), (string) json_encode(['attention' => array_fill_keys(
-        array_map(static fn (int $i): string => 'held-'.$i, range(1, FileActivityLog::ATTENTION)),
-        ['store_code' => 'old'],
-    )]));
-    $log->record(loggedStep('new', Action::Review), 'new');
-
-    expect($log->attention())->toHaveCount(FileActivityLog::ATTENTION)->and(loggedCodes($log->attention())[0])->toBe('new');
+    expect(loggedCodes($log->attention()))->toBe(['1', '2'])->and($log->attention()[0]['reason'])->toBe('second')
+        ->and(FileActivityLog::RECENT)->toBe(300);
 });
 
 it('writes each entry in full, with no credential', function (): void {
@@ -284,7 +337,10 @@ it('starts over from a log it cannot read, and never fails a run', function (): 
     File::put($path, 'not json');
     $spy = Log::spy();
 
-    expect($log->recent())->toBe([]);
+    panelUser('manage listing sync');
+
+    expect($log->recent())->toBe([])->and($log->readable())->toBeFalse()
+        ->and(pageProps(panelUrl('activity'), 'Activity')['unreadable'])->toBeTrue();
     $log->record(loggedStep('west', Action::Update, true), 'one');
     expect(loggedCodes($log->recent()))->toBe(['west']);
     $spy->shouldHaveReceived('warning')->with('Listing sync activity log could not be read, so it starts over.');
@@ -314,12 +370,16 @@ it('logs what a run did and lists it by action and silo', function (): void {
         ->and(Values::arr(Values::arr($all['recent'])[1] ?? null))->toMatchArray(['time' => '2030-01-02 09:04', 'action' => 'update', 'silo' => 'uams', 'entry' => 'clinical_locations-west'])
         ->and($all['actions'])->toBe(['skip', 'update', 'create', 'review', 'error', 'deferred'])
         ->and($all['silos'])->toBe(['uams', 'partner'])
+        ->and($all['unreadable'])->toBeFalse()
         ->and([$all['action'], $all['silo'], $all['url'], $all['settingsUrl']])->toBe(['', '', $url, panelUrl('settings')]);
 
     $reviews = pageProps($url.'?action=review', 'Activity');
     $ours = pageProps($url.'?silo=uams', 'Activity');
     $neither = pageProps($url.'?action=review&silo=uams', 'Activity');
     $unknown = pageProps($url.'?action=nothing', 'Activity');
+
+    // A filtered list is still a list
+    expect(array_keys(Values::arr($ours['recent'])))->toBe([0]);
 
     expect([$listed($reviews, 'recent'), $listed($reviews, 'attention'), $reviews['action']])->toBe([['far'], ['far'], 'review'])
         ->and([$listed($ours, 'recent'), $listed($ours, 'attention'), $ours['silo']])->toBe([['west'], [], 'uams'])
@@ -352,12 +412,19 @@ it('lists its two pages in the navigation behind the permission', function (): v
 
     foreach ($registered('items') as $item) {
         if ($item instanceof NavItem) {
-            $listed[] = [$item->display(), $item->section(), $item->url(), $item->icon() !== '', data_get($item->authorization(), 'ability')];
+            $listed[] = [$item->display(), $item->section(), $item->url(), $item->icon(), data_get($item->authorization(), 'ability')];
         }
     }
 
     expect($listed)->toBe([
-        ['Listing sync', 'Tools', panelUrl('settings'), true, 'manage listing sync'],
-        ['Listing sync log', 'Tools', panelUrl('activity'), true, 'manage listing sync'],
+        ['Listing sync', 'Tools', panelUrl('settings'), 'sync', 'manage listing sync'],
+        ['Listing sync log', 'Tools', panelUrl('activity'), 'sync', 'manage listing sync'],
     ]);
+});
+
+it('does not hold a rate-limited run for a person', function (): void {
+    ListingContent::google(static fn (): HttpResponse => new HttpResponse(429, '{"error":{"message":"Slow down"}}'));
+
+    expect(fn () => app(ListingSyncRunner::class)->run('clinical_locations-west'))->toThrow(RateLimitedException::class)
+        ->and(app(ActivityLog::class)->attention())->toBe([]);
 });

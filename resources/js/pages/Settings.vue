@@ -1,11 +1,16 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { Head, Link, router } from '@statamic/cms/inertia'
 import { Alert, Button, Header, Panel, Select, Table, TableCell, TableColumn, TableColumns, TableRow, TableRows, Text } from '@statamic/cms/ui'
 
 const props = defineProps(['silos', 'production', 'credentialsSet', 'unreadable', 'saveUrl', 'queueUrl', 'activityUrl'])
 
-const modes = reactive(Object.fromEntries(props.silos.map((silo) => [silo.name, silo.mode])))
+const saved = () => Object.fromEntries(props.silos.map((silo) => [silo.name, silo.mode]))
+const modes = reactive(saved())
+// The page's state outlives a save, so take what the server now holds
+watch(() => props.silos, () => Object.assign(modes, saved()))
+// Only what was changed here is sent, so a page left open undoes nothing
+const changed = computed(() => Object.fromEntries(props.silos.filter((silo) => modes[silo.name] !== silo.mode).map((silo) => [silo.name, modes[silo.name]])))
 const busy = ref(false)
 const options = [
     { value: 'off', label: 'Off' },
@@ -24,7 +29,7 @@ function post(url, data = {}) {
 
     <Header title="Listing sync" icon="sync">
         <Link :href="activityUrl">Activity log</Link>
-        <Button variant="primary" text="Save modes" :disabled="busy || !silos.length" @click="post(saveUrl, { modes })" />
+        <Button variant="primary" text="Save modes" :disabled="busy || !(unreadable || Object.keys(changed).length)" @click="post(saveUrl, { modes: changed })" />
     </Header>
 
     <Alert v-if="unreadable" variant="error" text="The saved modes could not be read, so every silo is off. Save them again." />

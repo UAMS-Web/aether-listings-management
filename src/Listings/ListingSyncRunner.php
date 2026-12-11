@@ -10,11 +10,13 @@ use Illuminate\Support\Facades\Log;
 use Statamic\Entries\Entry;
 use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingIndex;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Sync;
@@ -141,8 +143,17 @@ final readonly class ListingSyncRunner
             return;
         }
 
-        $accounts = $this->google->accountGroups();
-        $index = ListingIndex::fromClient($this->google, array_keys($accounts));
+        try {
+            $accounts = $this->google->accountGroups();
+            $index = ListingIndex::fromClient($this->google, array_keys($accounts));
+        } catch (ApiException $apiException) {
+            // Nothing was reached, so each listing of the run is left in error. A rate limit is retried, so it is not one
+            foreach ($apiException instanceof RateLimitedException ? [] : $pending as [$item, , $mode, , , $entryId]) {
+                $this->log->record(new SyncStep($item, $mode, new Outcome($item, $mode, Action::Error, $apiException->getMessage()), null, false), $entryId);
+            }
+
+            throw $apiException;
+        }
         $configuredBudget = config('aether-listings-management.create_budget');
         $quota = new CreateQuota($this->quotaStore, is_numeric($configuredBudget) ? (int) $configuredBudget : CreateQuota::DEFAULT_BUDGET);
         $sync = new Sync($this->google, $silos, $index, quota: $quota);

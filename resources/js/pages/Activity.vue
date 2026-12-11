@@ -1,10 +1,12 @@
 <script setup>
 import { Head, Link, router } from '@statamic/cms/inertia'
-import { Header, Panel, Select, Table, TableCell, TableColumn, TableColumns, TableRow, TableRows, Text } from '@statamic/cms/ui'
+import { Alert, Header, Panel, Select, Table, TableCell, TableColumn, TableColumns, TableRow, TableRows, Text } from '@statamic/cms/ui'
 
-const props = defineProps(['recent', 'attention', 'actions', 'silos', 'action', 'silo', 'url', 'settingsUrl'])
+const props = defineProps(['unreadable', 'recent', 'attention', 'actions', 'silos', 'action', 'silo', 'url', 'settingsUrl'])
 
-const all = (values, label) => [{ value: '', label }, ...values.map((value) => ({ value, label: value }))]
+// A dropdown takes no option with an empty value, so every one has its own
+const EVERY = '*'
+const all = (values, label) => [{ value: EVERY, label }, ...values.map((value) => ({ value, label: value }))]
 
 function filter(change) {
     router.get(props.url, { action: props.action, silo: props.silo, ...change }, { preserveScroll: true })
@@ -16,9 +18,11 @@ function filter(change) {
 
     <Header title="Listing sync log" icon="sync">
         <Link :href="settingsUrl">Settings</Link>
-        <Select :model-value="action" :options="all(actions, 'Every action')" aria-label="Action" @update:model-value="(value) => filter({ action: value })" />
-        <Select :model-value="silo" :options="all(silos, 'Every silo')" aria-label="Silo" @update:model-value="(value) => filter({ silo: value })" />
+        <Select :model-value="action || EVERY" :options="all(actions, 'Every action')" aria-label="Action" @update:model-value="(value) => filter({ action: value === EVERY ? '' : value })" />
+        <Select :model-value="silo || EVERY" :options="all(silos, 'Every silo')" aria-label="Silo" @update:model-value="(value) => filter({ silo: value === EVERY ? '' : value })" />
     </Header>
+
+    <Alert v-if="unreadable" variant="error" text="The log could not be read, so nothing is listed. The next run starts it over." />
 
     <Panel
         v-for="list in [

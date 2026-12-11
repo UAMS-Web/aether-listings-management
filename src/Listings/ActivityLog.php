@@ -18,6 +18,11 @@ interface ActivityLog
     public function record(SyncStep $step, string $entryId): void;
 
     /**
+     * Whether what was logged can be read: an unreadable log lists nothing.
+     */
+    public function readable(): bool;
+
+    /**
      * @return list<array<array-key, mixed>> The newest entries first: `time`, `store_code`, `silo`, `mode`, `action`, `reason` and `entry`.
      */
     public function recent(): array;

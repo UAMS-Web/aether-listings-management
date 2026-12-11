@@ -80,6 +80,8 @@
         "public/vendor/**",
         "build/**",
         "dist/**",
+        // The built Control Panel assets, which carry Statamic's component names
+        "resources/dist/**",
         "storage/**",
         "bootstrap/cache/**",
         "**/*.lock",
