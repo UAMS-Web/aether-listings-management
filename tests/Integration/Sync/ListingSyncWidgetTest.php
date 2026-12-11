@@ -45,6 +45,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncBackoff;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncOverview;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
@@ -374,6 +375,10 @@ it('counts the last day of outcomes, past the entries the log lists', function (
     $log->record($step('late', Action::Error), 'e');
     expect($log->counts(0))->toBe(['create' => 0, 'update' => 0, 'review' => 0, 'error' => 2]);
 });
+
+it('registers the retry listener with the sync switched on', function (): void {
+    expect(Event::getRawListeners()[JobExceptionOccurred::class] ?? [])->toContain(SyncBackoff::class);
+})->covers(ServiceProvider::class);
 
 it('ignores failures that do not put the listing sync into backoff', function (Throwable $exception, string $name, bool $failed, bool $handled): void {
     $job = test()->mock(Job::class);
