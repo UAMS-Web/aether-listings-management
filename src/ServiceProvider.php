@@ -12,15 +12,24 @@ use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\FieldMapper;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
-use UAMSWeb\Aether\People\ListingsManagement\Import\SyncedListings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
@@ -77,6 +86,9 @@ class ServiceProvider extends AddonServiceProvider
      */
     public function bootAddon(): void
     {
+        // The listing sync has no switch: it reads nothing until a silo has a mode
+        $this->bindListingSync();
+
         $reviews = $this->switchedOn('reviews');
         $performance = $this->switchedOn('performance');
 
@@ -107,7 +119,6 @@ class ServiceProvider extends AddonServiceProvider
         if ($reviews) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
-            $this->bindGoogle();
             $this->bindReviewImport();
             $this->commands([ImportListingReviews::class]);
             Gate::policy(StoredReview::class, ReviewPolicy::class);
@@ -120,7 +131,6 @@ class ServiceProvider extends AddonServiceProvider
         if ($performance) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/performance');
             $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
-            $this->bindGoogle();
             $this->bindMetricSync();
             $this->commands([SyncPerformanceMetrics::class]);
             $this->scheduleMetricSync();
@@ -131,10 +141,10 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
-     * Bind what reading from Google needs, each only where the site has not. The
-     * site supplies the `Transport` and the `ReviewListingLookup`.
+     * Bind the listing sync and the match from a Google listing to its entries,
+     * each only where the site has not. Nothing is built until it is asked for.
      */
-    private function bindGoogle(): void
+    private function bindListingSync(): void
     {
         // Kept for the life of the process, so a queue worker reuses the token and the pace of reads
         $this->app->bindIf(Client::class, static fn (Application $app): Client => new Client(
@@ -142,13 +152,43 @@ class ServiceProvider extends AddonServiceProvider
             $app->make(Transport::class),
         ), true);
 
-        $this->app->bindIf(SyncedListings::class, static fn (Application $app): SyncedListings => new SyncedListings(
-            $app->make(Client::class),
-            $app->make(ReviewListingLookup::class),
-            // Only the account groups are read, so whether this is production changes nothing
-            // @pest-mutate-ignore: FalseToTrue
-            Silos::fromConfig(config('aether-listings-management.silos'), config('aether-listings-management.modes'), false),
+        $this->app->bindIf(Silos::class, static fn (): Silos => Silos::fromConfig(
+            config('aether-listings-management.silos'),
+            config('aether-listings-management.modes'),
+            Mode::isProductionHost(
+                Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
+                Values::str(config('aether-listings-management.production_host')),
+            ),
         ));
+
+        $this->app->bindIf(ProviderEligibility::class, EveryProviderQualifies::class);
+
+        $this->app->bindIf(ListingEntryMatcher::class, static function (Application $app): ListingEntryMatcher {
+            $mapping = Values::arr(config('aether-listings-management.mapping'));
+
+            return new ListingEntryMatcher(
+                new FieldMapper($mapping),
+                $app->make(Silos::class),
+                $app->make(ProviderEligibility::class),
+                $mapping,
+                ContentSettings::fromConfig(config('aether-listings-management.content')),
+            );
+        });
+
+        $this->app->bindIf(ListingSyncEntries::class, static function (Application $app): ListingSyncEntries {
+            $mapping = Values::arr(config('aether-listings-management.mapping'));
+
+            return new ListingSyncEntries(
+                $app->make(ListingEntryMatcher::class),
+                new FieldMapper($mapping),
+                $app->make(Silos::class),
+                $mapping,
+                $app->bound(SpecialHoursSource::class) ? $app->make(SpecialHoursSource::class) : null,
+                ContentSettings::fromConfig(config('aether-listings-management.content')),
+            );
+        });
+
+        $this->app->bindIf(ReviewListingLookup::class, EntryReviewListingLookup::class);
     }
 
     /**

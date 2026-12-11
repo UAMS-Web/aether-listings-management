@@ -35,7 +35,23 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 
 Use `Client::listingIdentity()` to read a Google listing's name and store code. Use `Client::listingIdentitiesForStoreCode()` to find every exact match in one account group. The lookup follows every page and checks letter case. Both methods only read listing data.
 
-A site can implement `Notifications\ReviewListingLookup::entriesFor()` to match a review to its clinic and, where applicable, its provider. Return `null` for an excluded, unowned, unmatched or ambiguous listing. Use `Silos::owners()` to check for a single account owner and `FieldMapper::locationExcluded()` or `FieldMapper::providerExcluded()` to apply the same exclusions as the sync.
+`Notifications\ReviewListingLookup::entriesFor()` matches a review to its clinic and, where applicable, its provider. The add-on binds `Listings\EntryReviewListingLookup`; a site can bind its own. Return `null` for an excluded, unowned, unmatched or ambiguous listing. Use `Silos::owners()` to check for a single account owner and `FieldMapper::locationExcluded()` or `FieldMapper::providerExcluded()` to apply the same exclusions as the sync.
+
+## Listing sync
+
+See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
+
+| Class | What it is for |
+| --- | --- |
+| `Listings\ListingSyncRunner` | `run($entryId)` syncs one saved entry, one run at a time. A run whose inputs have not changed since a settled one makes no request. |
+| `Listings\ListingSyncEntries` | The listings a saved entry asks for: a location and the providers there, or a provider at each of their locations. |
+| `Listings\ListingEntryMatcher` | The published entry or entry pair behind one Google store code, or null where it is not exactly one. |
+| `Listings\EntryReviewListingLookup` | The `ReviewListingLookup` the add-on binds. |
+| `Listings\ProviderEligibility`, `Listings\SpecialHoursSource` | The two contracts a site may bind. `Listings\EveryProviderQualifies` is the rule where it binds none. |
+| `Listings\ContentSettings` | The `content` settings: collections, the provider's locations field, the public site and its production address. |
+| `Listings\FieldList` | Reads a field value as a flat list. Internal. |
+
+The provider binds `Client`, `Silos`, `ListingEntryMatcher`, `ListingSyncEntries`, `ProviderEligibility` and `ReviewListingLookup`, each only where the site has not.
 
 ## Access
 
@@ -70,13 +86,13 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 
 | Class | What it is for |
 | --- | --- |
-| `Notifications\ReviewListingLookup` | The interface the site binds: `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
+| `Notifications\ReviewListingLookup` | `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
 | `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
 | `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
 | `Import\ImportReviews` | The queued job that carries the import on. |
 | `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
 
-`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `Client`, `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
 
 ## Performance metrics
 
@@ -89,13 +105,14 @@ See [Performance metrics](Configuration.md#performance-metrics).
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
 
-`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `Client`, `SyncedListings`, `PerformanceGateway` and `MetricSync`, each only where the site has not.
+`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `PerformanceGateway` and `MetricSync`, each only where the site has not.
 
 ## What the site supplies
 
-- The entries, read into `EntryData`, and the decision of when a run happens (on a save, or by a queue or command of the site's).
+- The decision of when a run happens (on a save, or by a queue or command of the site's).
 - A `Transport`.
-- For the review import and the metrics run, a `ReviewListingLookup` and a queue worker.
+- For the review import and the metrics run, a queue worker.
+- Where they apply, `ProviderEligibility` and `SpecialHoursSource`.
 - A `CreateQuotaStore` that outlives a request, such as the cache.
 - The record of photo addresses already sent, kept from each outcome's `photos_sent`.
 - The activity log, fed by the logger closure passed to `Sync`.

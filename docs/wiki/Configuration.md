@@ -18,10 +18,21 @@ No credential or account group identifier belongs in the file shipped with the a
 | `modes` | map of silo name to `off`, `dry-run` or `live` | empty | Each silo's mode. A silo with no mode, or a value that is not one of the three, is off. |
 | `create_budget` | whole number | `90` | The most listings created in one Pacific day. Updates do not count. See [Living with the daily create limit](Living-with-the-daily-create-limit.md). |
 | `mapping` | map | see [Mapping](#mapping) | Which entry field each part of a listing is read from. |
+| `content.locations`, `content.providers`, `content.organizations` | collection handles | `clinical_locations`, `people`, `organizations` | The collections listings are made from. |
+| `content.provider_locations` | field handle | `clinical_locations` | The field on a provider that names its locations. |
+| `content.public_site` | site handle | `health` | The site a provider's listing links to. |
+| `content.production_root` | URL | `https://uamshealth.com` | That site's address in production. A live provider listing is not written while the site has any other address. |
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
 | `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
 
 | `access.unscoped` | boolean | `BUSINESS_PROFILE_ACCESS_UNSCOPED`, else `false` | Shows every listing to everyone holding the permission. See [Review and statistics access](#review-and-statistics-access). |
+
+## Syncing a saved entry
+
+`Listings\ListingSyncRunner::run($entryId)` syncs the listings of one location or provider entry. The site calls it, usually from a queued job: it returns the time to run again when another run holds the lock or Google has paused creates, and null when there is nothing left to do, and it throws `RateLimitedException` for a failure to retry. The site binds a `Transport` and a `CreateQuotaStore`. Two more bindings are optional:
+
+- `Listings\ProviderEligibility` says which providers get listings. **With none bound, every published provider is eligible.**
+- `Listings\SpecialHoursSource` gives a location's holiday hours and temporary changes, merged with any closures that apply to it. It receives the entry and what its mapped special hours field holds. **With none bound, no special hours are written**, and what Google holds is left as it is.
 
 ## Review and statistics access
 
@@ -50,7 +61,7 @@ The add-on has no review or statistics screens yet; the permissions and the scop
 
 ## Importing existing reviews
 
-With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site supplies two bindings: a `Transport`, and `Notifications\ReviewListingLookup`, which names the location entry, and for a provider's listing the provider entry, of each Google location. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
+With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site binds a `Transport`. `Notifications\ReviewListingLookup` names the location entry, and for a provider's listing the provider entry, of each Google location; the add-on binds one that matches store codes to published entries, and a site can bind its own instead. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
 
 The command lists the listings and queues the reading, so a queue worker has to be running. The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that. A `sync` queue reads everything inside the command, which fails with Google's message when a read cannot be made; the place is kept.
 

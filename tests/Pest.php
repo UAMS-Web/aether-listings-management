@@ -22,6 +22,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakePerformance;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingsTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\PerformanceOnlyTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ReviewsOnlyTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\StorageTestCase;
@@ -30,6 +31,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\TestCase;
 // The root of Integration boots with both feature switches off; each folder switches on what it tests
 pest()->extend(TestCase::class)->in('Integration/*Test.php');
 pest()->extend(StorageTestCase::class)->in('Integration/Storage');
+pest()->extend(ListingsTestCase::class)->in('Integration/Listings');
 pest()->extend(ReviewsOnlyTestCase::class)->in('Integration/ReviewsOnly');
 pest()->extend(PerformanceOnlyTestCase::class)->in('Integration/PerformanceOnly');
 

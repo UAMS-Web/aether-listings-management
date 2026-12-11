@@ -24,6 +24,8 @@ final readonly class SyncItem
         public string $storeCode,
         public Kind $kind,
         public ?string $silo,
+        // Coverage records no hit on a parameter default's own line
+        // @pest-mutate-ignore: FalseToTrue
         public bool $excluded = false,
         public array $fields = [],
         public array $attributes = [],
@@ -31,6 +33,19 @@ final readonly class SyncItem
         public array $photos = [],
         public array $photosSent = [],
     ) {}
+
+    /**
+     * This item without one of its fields, so the sync leaves that field on Google as it is.
+     *
+     * @param  string  $field  The Business Profile field.
+     */
+    public function withoutField(string $field): self
+    {
+        $fields = $this->fields;
+        unset($fields[$field]);
+
+        return new self($this->storeCode, $this->kind, $this->silo, $this->excluded, $fields, $this->attributes, $this->unresolvedCategories, $this->photos, $this->photosSent);
+    }
 
     /**
      * The photo addresses already sent to one listing.
