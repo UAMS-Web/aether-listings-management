@@ -56,16 +56,34 @@ final readonly class FileActivityLog implements ActivityLog
                 unset($attention[$code]);
             }
 
+            // The times behind the dashboard's counts, which the cap on recent entries must not cut short
+            $times = Values::arr($state['times'] ?? null);
+
             // A listing that already matched is not worth a line
             if ($action !== Action::Noop) {
                 $recent = array_slice([$entry, ...$recent], 0, self::RECENT);
+                $times[$action->value] = [...Values::arr($times[$action->value] ?? null), $entry['time']];
             }
 
-            $this->file->write(['recent' => $recent, 'attention' => $attention]);
+            $aDayAgo = $entry['time'] - 86400;
+            $times = array_map(static fn (mixed $list): array => self::after(Values::arr($list), $aDayAgo), $times);
+
+            $this->file->write(['recent' => $recent, 'attention' => $attention, 'times' => $times]);
         } catch (Exception $exception) {
             // The sync has done its work: a full disk must not fail the job
             Log::error('Listing sync activity could not be logged.', ['entry' => $entryId, 'store_code' => $code, 'error' => $exception->getMessage()]);
         }
+    }
+
+    public function counts(int $since): array
+    {
+        $counts = [];
+
+        foreach (Values::arr($this->file->read()['times'] ?? null) as $action => $times) {
+            $counts[(string) $action] = \count(self::after(Values::arr($times), $since));
+        }
+
+        return $counts;
     }
 
     public function readable(): bool
@@ -81,6 +99,15 @@ final readonly class FileActivityLog implements ActivityLog
     public function attention(): array
     {
         return $this->entries('attention');
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $times  Unix times.
+     * @return list<mixed> The times after one.
+     */
+    private static function after(array $times, int $since): array
+    {
+        return array_values(array_filter($times, static fn (mixed $time): bool => $time > $since));
     }
 
     /**

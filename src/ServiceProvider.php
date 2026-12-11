@@ -32,6 +32,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
@@ -172,6 +173,7 @@ class ServiceProvider extends AddonServiceProvider
     private function bootControlPanel(): void
     {
         Permissions::registerSync();
+        ListingSyncWidget::register();
 
         $this->registerCpRoutes(static function (): void {
             Route::middleware('can:'.Permissions::MANAGE_SYNC)->prefix('listings-management')->name('listings-management.')->group(static function (): void {

@@ -18,6 +18,14 @@ interface ActivityLog
     public function record(SyncStep $step, string $entryId): void;
 
     /**
+     * How many steps of the last day were logged after a time, however few of them recent() still lists.
+     *
+     * @param  int  $since  A Unix time, no more than a day back.
+     * @return array<string, int> Action => count.
+     */
+    public function counts(int $since): array;
+
+    /**
      * Whether what was logged can be read: an unreadable log lists nothing.
      */
     public function readable(): bool;

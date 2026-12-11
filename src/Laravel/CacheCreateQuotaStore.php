@@ -24,8 +24,8 @@ final readonly class CacheCreateQuotaStore implements CreateQuotaStore
     /** The key of one day's count, before the day. */
     private const string CREATES = 'gbp-listings:creates:';
 
-    /** How long one day's count is kept, in seconds: past the end of any Pacific day. */
-    private const int KEPT_FOR = 172800;
+    /** How long one day's count is kept, in seconds: nine days, so the dashboard can show the last seven. */
+    private const int KEPT_FOR = 777600;
 
     public function __construct(private Repository $cache) {}
 

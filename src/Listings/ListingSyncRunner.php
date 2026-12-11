@@ -66,16 +66,19 @@ final readonly class ListingSyncRunner
     private function sync(Entry $entry, bool $recheck): ?int
     {
         $resume = null;
-        $retry = false;
+        $refused = false;
+        $waiting = false;
 
         foreach ($this->write($this->pending([$entry], $this->silos, null, ! $recheck), $this->silos, true) as $step) {
             // One quota defers every create of a run to the same time
             $resume = $step->outcome->resumeAt ?? $resume;
-            $retry = $retry || $step->waiting || $step->outcome?->retryable === true;
+            $refused = $refused || $step->outcome?->retryable === true;
+            $waiting = $waiting || $step->waiting;
         }
 
-        if ($retry) {
-            throw new RateLimitedException('Google listing sync will retry after a temporary failure.');
+        if ($refused || $waiting) {
+            // Only a refusal by Google counts as backing off, not a listing it has yet to show
+            throw new RateLimitedException('Google listing sync will retry after a temporary failure.', refused: $refused);
         }
 
         return $resume;
@@ -156,8 +159,7 @@ final readonly class ListingSyncRunner
 
             throw $apiException;
         }
-        $configuredBudget = config('aether-listings-management.create_budget');
-        $quota = new CreateQuota($this->quotaStore, is_numeric($configuredBudget) ? (int) $configuredBudget : CreateQuota::DEFAULT_BUDGET);
+        $quota = new CreateQuota($this->quotaStore, CreateQuota::budgetFrom(config('aether-listings-management.create_budget')));
         $sync = new Sync($this->google, $silos, $index, quota: $quota);
 
         foreach ($pending as [$item, $account, $mode, $key, $fingerprint, $entryId]) {

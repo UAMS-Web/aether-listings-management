@@ -56,6 +56,31 @@ final class CreateQuota
     }
 
     /**
+     * The configured budget, or the default where none is a number.
+     */
+    public static function budgetFrom(mixed $configured): int
+    {
+        return is_numeric($configured) ? (int) $configured : self::DEFAULT_BUDGET;
+    }
+
+    /**
+     * The Pacific days ending with the one a Unix time falls on, oldest first.
+     *
+     * @param  int  $time  A Unix time.
+     * @param  int  $count  How many days.
+     * @return list<string> Each `YYYY-MM-DD`.
+     */
+    public static function days(int $time, int $count): array
+    {
+        $today = self::pacific($time);
+
+        return array_map(
+            static fn (int $back): string => $today->modify("-{$back} days")->format('Y-m-d'),
+            range($count - 1, 0),
+        );
+    }
+
+    /**
      * The next Pacific midnight after a Unix time, when the daily quota resets.
      *
      * @param  int  $time  A Unix time.
