@@ -59,10 +59,10 @@ final readonly class ListingEntryMatcher
         [$owner] = $owners;
 
         // An underscore can belong to either slug. Query all possible splits, then regenerate the code.
-        $locationSlugs = [$storeCode];
+        $locationSlugs = [];
         $providerSlugs = [];
         $pieces = explode('_', $storeCode);
-        // The split before the first piece only asks the query for a provider with no slug
+        // The split before the first piece is the whole code as a location, and a provider with no slug
         foreach (array_keys($pieces) as $split) {
             $providerSlugs[] = implode('_', array_slice($pieces, 0, $split));
             $locationSlugs[] = implode('_', array_slice($pieces, $split));

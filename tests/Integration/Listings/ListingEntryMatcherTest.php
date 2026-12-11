@@ -236,3 +236,11 @@ it('says no more about a listing Google gives no store code for', function (): v
         ->and(ListingContent::sent($google, 'GET', '/v1/accounts'))->toBe([]);
     $log->shouldHaveReceived('notice')->once();
 });
+
+it('takes no entry of another collection for a location', function (): void {
+    ListingContent::collections('pages');
+    ListingContent::entry('clinical_locations', 'west');
+    ListingContent::entry('pages', 'west');
+
+    expect(app(ListingEntryMatcher::class)->matchContent('accounts/101', 'west'))->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => null]);
+});
