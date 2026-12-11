@@ -92,8 +92,8 @@ it('queues one delayed job for a saved location or provider', function (string $
     save($collection, 'west');
 
     expect(queued())->toHaveCount(1)
-        ->and([queued()[0]->entryId, queued()[0]->delay, queued()[0]->afterCommit, queued()[0]->connection, queued()[0]->queue])
-        ->toBe([$collection.'-west', 20, true, null, null]);
+        ->and([queued()[0]->entryId, queued()[0]->delay, queued()[0]->afterCommit, queued()[0]->connection, queued()[0]->queue, queued()[0]->recheck])
+        ->toBe([$collection.'-west', 20, true, null, null, false]);
 })->with(['clinical_locations', 'people']);
 
 it('queues nothing for any other entry, or one that is not published', function (): void {
