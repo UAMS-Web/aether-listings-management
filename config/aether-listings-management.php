@@ -46,6 +46,22 @@ return [
     ],
 
     /*
+    | Where the content that listings are made from is kept: the collections of
+    | locations, providers and brand organizations, the field on a provider that
+    | names its locations, the site a provider's listing links to, and that
+    | site's address in production. A live provider listing is not written while
+    | the site has any other address.
+    */
+    'content' => [
+        'locations' => 'clinical_locations',
+        'providers' => 'people',
+        'organizations' => 'organizations',
+        'provider_locations' => 'clinical_locations',
+        'public_site' => 'health',
+        'production_root' => 'https://uamshealth.com',
+    ],
+
+    /*
     | The OAuth client and refresh token the sync signs in to Google with. All
     | three come from the environment; with any one missing, nothing is synced.
     */

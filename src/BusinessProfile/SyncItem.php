@@ -33,6 +33,19 @@ final readonly class SyncItem
     ) {}
 
     /**
+     * This item without one of its fields, so the sync leaves that field on Google as it is.
+     *
+     * @param  string  $field  The Business Profile field.
+     */
+    public function withoutField(string $field): self
+    {
+        $fields = $this->fields;
+        unset($fields[$field]);
+
+        return new self($this->storeCode, $this->kind, $this->silo, $this->excluded, $fields, $this->attributes, $this->unresolvedCategories, $this->photos, $this->photosSent);
+    }
+
+    /**
      * The photo addresses already sent to one listing.
      *
      * The record belongs to the listing it was made for, so a different listing
