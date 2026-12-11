@@ -326,16 +326,12 @@ function listingPhotoUploads(FakeTransport $google, string $listing): array
     );
 }
 
-it('retries only the photo Google refused after accepting the first one', function (int $status): void {
-    $logo = 'https://images.example.test/logo.png';
-    $cover = 'https://images.example.test/front.jpg';
-    config()->set([
-        'aether-listings-management.mapping.logo' => $logo,
-        'filesystems.disks.listing_photos' => [
-            'driver' => 'local',
-            'root' => sys_get_temp_dir().'/'.uniqid('listing-photos-', true),
-            'url' => 'https://images.example.test',
-        ],
+function clinicWithListingCover(): string
+{
+    config()->set('filesystems.disks.listing_photos', [
+        'driver' => 'local',
+        'root' => sys_get_temp_dir().'/'.uniqid('listing-photos-', true),
+        'url' => 'https://images.example.test',
     ]);
     $container = new AssetContainer;
     $container->handle('listing_photos');
@@ -347,6 +343,14 @@ it('retries only the photo Google refused after accepting the first one', functi
     $asset->path('front.jpg');
     Collection::computed('clinical_locations', 'featured_image', static fn (): array => [$asset]);
     ListingContent::entry('clinical_locations', 'west', ['featured_image' => ['front.jpg']]);
+
+    return 'https://images.example.test/front.jpg';
+}
+
+it('retries only the photo Google refused after accepting the first one', function (int $status): void {
+    $logo = 'https://images.example.test/logo.png';
+    $cover = clinicWithListingCover();
+    config()->set('aether-listings-management.mapping.logo', $logo);
 
     $reply = new class
     {
@@ -382,8 +386,8 @@ it('retries only the photo Google refused after accepting the first one', functi
 it('uploads a photo-only change and gives a replacement listing its own photo history', function (): void {
     $first = 'https://images.example.test/first.png';
     $second = 'https://images.example.test/second.png';
+    $cover = clinicWithListingCover();
     config()->set('aether-listings-management.mapping.logo', $first);
-    ListingContent::entry('clinical_locations', 'west');
     $listing = 'locations/1';
     $google = ListingContent::google(static function (string $method, string $path) use (&$listing): ?HttpResponse {
         return match ([$method, $path]) {
@@ -400,18 +404,27 @@ it('uploads a photo-only change and gives a replacement listing its own photo hi
     $key = settledKey('accounts/101', 'west');
     $fingerprint = data_get(Cache::get($key), 'fingerprint');
     expect($fingerprint)->toBeString()->not->toBeEmpty()
-        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first]);
+        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first, $cover]);
 
     config()->set('aether-listings-management.mapping.logo', $second);
     runListings('clinical_locations-west');
     expect(data_get(Cache::get($key), 'fingerprint'))->not->toBe($fingerprint)
-        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first, $second]);
+        ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$first, $cover, $second]);
 
     $listing = 'locations/2';
     app(ListingSyncRunner::class)->run('clinical_locations-west', recheck: true);
-    expect(listingPhotoUploads($google, 'locations/2'))->toBe([$second])
-        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/2')))->toBe([$second])
-        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([$first, $second]);
+    expect(listingPhotoUploads($google, 'locations/2'))->toBe([$second, $cover])
+        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/2')))->toBe([$second, $cover])
+        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([$first, $cover, $second]);
+});
+
+it('sends no photos for a provider whose location entry is missing', function (): void {
+    config()->set('aether-listings-management.mapping.logo', 'https://images.example.test/logo.png');
+    jane(['clinical_locations-missing']);
+    $google = ListingContent::listings([]);
+
+    expect(runListings('people-jane'))->toBeNull()
+        ->and($google->requests)->toBe([]);
 });
 
 function settledKey(string $account, string $storeCode): string
