@@ -8,11 +8,11 @@ A silo that has been running as a dry run starts writing to Google when its mode
 4. **Read `unresolved_categories`.** Each name listed has no Google ID and is dropped from its listing. When the primary category is the one missing, the listing gets no categories at all, and a create of it is skipped with `Cannot create, missing categories`.
 5. **Check the create budget.** A backlog of creates drains over several days at `create_budget` a day. See [Living with the daily create limit](Living-with-the-daily-create-limit.md). Make sure the default cache is one that every worker shares and that a deploy does not clear, since the count is kept there.
 6. **Set `production_host`** to the production site's host (`BUSINESS_PROFILE_PRODUCTION_HOST`), compared without letter case. A staging site with the same configuration keeps running the silo as a dry run.
-7. **Set the silo's mode to `live`** in `modes`. Leave every other silo as it is.
+7. **Set the silo's mode to `live`** in [Listing sync settings](Configuration.md#control-panel) or in `modes`. The saved Control Panel mode takes precedence over the value in the configuration file.
 
 ## After the first live run
 
-Read the log for `error` outcomes. A rate limit is marked `retryable`, and the next save of the entry runs it again. Anything else carries Google's own message. See [Troubleshooting](Troubleshooting.md).
+Read the log for `error` outcomes. The queue worker retries a rate-limited job, and the dashboard shows the wait while a retry is scheduled. See [Troubleshooting](Troubleshooting.md).
 
 **Warning:** a silo is the only writer to its two account groups, and a listing created by the sync is never deleted by it. Remove a listing created by mistake in Google, not through the add-on.
 

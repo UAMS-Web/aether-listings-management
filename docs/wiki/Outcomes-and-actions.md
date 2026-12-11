@@ -1,4 +1,4 @@
-A run decides one action for each item it is given, in the order it is given, and returns one outcome per item. The site records each outcome in its activity log. This page lists the actions, how a decision is made, and what an outcome carries.
+A run decides one action for each item it is given, in the order it is given, and returns one outcome per item. The add-on records outcomes from queued and manual runs. The [Control Panel activity log](Configuration.md#control-panel) leaves out listings that already match. This page lists the actions, how a decision is made, and what an outcome carries.
 
 ## How an item is decided
 
@@ -75,7 +75,7 @@ A failed call is an `error` outcome whose reason is the HTTP status and Google's
 | `listing_name` | The matched or created listing's resource name, when there is one. |
 | `retryable` | Whether a failure was a rate limit that a later attempt can clear. |
 | `photos` | The addresses of the photos the run set out to send, or that a dry run would send. |
-| `photos_sent` | The addresses Google accepted in this run, and the logo addresses the listing already holds. The site records them against the listing and passes them back on the next run with `SyncItem::withPhotosSent()`. |
+| `photos_sent` | The addresses Google accepted in this run, and the logo addresses counted as sent because the listing already holds a logo. The add-on keeps these addresses by listing for the next run. |
 | `photos_present` | The logo addresses left unsent because the listing already holds a logo. |
 | `resume_at` | For a deferred create, when it may go again, as an ISO 8601 time in Pacific time. |
 

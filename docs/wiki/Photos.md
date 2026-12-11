@@ -26,9 +26,9 @@ A child location uses its parent's image of each kind unless it overrides that k
 - A new listing gets every photo. An existing listing gets the photos whose address was not sent to that listing before.
 - The record belongs to the listing it was made for, so a different listing for the same content starts with none and is sent every photo.
 
-## The record the site keeps
+## Photo history
 
-The mapper reads content only. The site attaches the record it keeps from earlier outcomes' `photos_sent` to each item with `SyncItem::withPhotosSent()`, a map of listing resource name to the addresses already sent, before the item is synced. Without it every run sends every photo again.
+The add-on keeps the addresses from `photos_sent` in the shared cache by Google listing resource name. This includes photos accepted before a later photo fails. The runner uses the same history for queued jobs and manual runs. Keep the cache across deployments so the next run can skip addresses already sent.
 
 ## Failures
 

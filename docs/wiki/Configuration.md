@@ -22,6 +22,10 @@ No credential or account group identifier belongs in the file shipped with the a
 | `content.provider_locations` | field handle | `clinical_locations` | The field on a provider that names its locations. |
 | `content.public_site` | site handle | `health` | The site a provider's listing links to. |
 | `content.production_root` | URL | `https://uamshealth.com` | That site's address in production. A live provider listing is not written while the site has any other address. |
+| `sync.enabled` | boolean | `BUSINESS_PROFILE_SYNC_ENABLED`, else `false` | Enables queueing on entry events, the sync pages, and the dashboard widget display. |
+| `sync.queue.connection`, `sync.queue.name` | connection and queue names | `BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION` and `BUSINESS_PROFILE_SYNC_QUEUE`, else the application's defaults | The queue the add-on uses for listing sync jobs. |
+| `sync.per_minute` | positive whole number | `4` | The maximum number of jobs the queue-all action schedules per minute. |
+| `state_path` | directory | `storage/statamic/listings-management` | Persistent storage for saved modes and the activity log. |
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
 | `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
 
@@ -44,15 +48,15 @@ With `sync.enabled` on, two pages are listed under Tools, both opened by the `ma
 
 ### The dashboard widget
 
-With `sync.enabled` on, the add-on also registers a `listing_sync` dashboard widget. Statamic places no widget by itself, so add it to `widgets` in `config/statamic/cp.php`:
+The add-on registers a `listing_sync` dashboard widget. To place it on the dashboard, add it to `widgets` in `config/statamic/cp.php`:
 
 ```php
 'widgets' => [['type' => 'listing_sync', 'width' => 50]],
 ```
 
-Only a user with the `manage listing sync` permission sees it. It shows:
+The widget appears when `sync.enabled` is on and the user has the `manage listing sync` permission. It shows:
 
-- **One status:** `Off` (every silo off), `Backed off until <time>` (a queued run met Google's rate limit or a server error, and tries again then), `Creates paused until <time>` (Google refused a create for the day, or the budget is spent), `Dry run` (no silo is live), `Running` or `Idle`, in that order of precedence.
+- **One status:** `Off` (every silo off), `Backed off until <time>` (the worker still has a retry for a queued run Google refused), `Creates paused until <time>` (Google refused a create for the day, or the budget is spent), `Dry run` (no silo is live), `Running` or `Idle`, in that order of precedence.
 - **Creates sent by this site** today against `create_budget`, and on each of the last seven Pacific days. Google reports no remaining quota to this integration, so the Google Cloud console is the authority.
 - **The queue:** the sync jobs ready now and delayed, and a count for each of the next 24 hours. It is read from a `database` or single-server `redis` queue; on any other driver it says the queue cannot be counted.
 - **The last 24 hours:** how many log entries are creates, updates, reviews or errors, so a listing logged more than once counts each time, each linking to the log filtered to that action. A dry run counts what it would have done.
