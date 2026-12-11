@@ -436,3 +436,64 @@ it('adds a photo to a listing through the v4 media endpoint, by its address and 
             'sourceUrl' => 'https://health.example.test/cover.jpg',
         ]);
 });
+
+it('reads only the resource name and store code for one listing', function (): void {
+    $listing = ['name' => 'locations/321', 'storeCode' => 'jane_west'];
+    $transport = new FakeTransport(static fn (string $method): ?HttpResponse => $method === 'GET' ? FakeTransport::json($listing) : null);
+
+    expect(clientWith($transport)->listingIdentity('locations/321'))->toBe($listing);
+    $request = $transport->apiRequests()[0];
+    $query = [];
+    parse_str((string) parse_url($request['url'], PHP_URL_QUERY), $query);
+
+    expect($request['method'])->toBe('GET')
+        ->and(parse_url($request['url'], PHP_URL_PATH))->toBe('/v1/locations/321')
+        ->and($query)->toBe(['readMask' => 'name,storeCode'])
+        ->and($request['body'])->toBeNull();
+});
+
+it('checks every filtered listing page for the exact store code', function (string $storeCode, string $expectedFilter): void {
+    $first = ['name' => 'locations/321', 'storeCode' => $storeCode];
+    $second = ['name' => 'locations/323', 'storeCode' => $storeCode];
+    $transport = new FakeTransport(static function (string $method, string $url) use ($first, $second, $storeCode, $expectedFilter): ?HttpResponse {
+        if ($method !== 'GET') {
+            return null;
+        }
+
+        $query = [];
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        expect(parse_url($url, PHP_URL_PATH))->toBe('/v1/accounts/43/locations')
+            ->and($query['readMask'] ?? null)->toBe('name,storeCode')
+            ->and($query['pageSize'] ?? null)->toBe('100')
+            ->and($query['filter'] ?? null)->toBe($expectedFilter);
+
+        return ($query['pageToken'] ?? null) === 'next'
+            ? FakeTransport::json(['locations' => [$second]])
+            : FakeTransport::json([
+                'locations' => [$first, ['name' => 'locations/322', 'storeCode' => strtoupper($storeCode)]],
+                'nextPageToken' => 'next',
+            ]);
+    });
+
+    expect(clientWith($transport)->listingIdentitiesForStoreCode('accounts/43', $storeCode))->toBe([$first, $second])
+        ->and($transport->apiRequests())->toHaveCount(2);
+})->with([
+    'quoted store code' => ['jane_"west"', 'storeCode="jane_\"west\""'],
+    'accent and slash' => ['café/west', 'storeCode="café/west"'],
+]);
+
+it('reads credential settings and rejects incomplete configuration', function (): void {
+    $settings = ['client_id' => 'client-id', 'client_secret' => 'test-secret', 'refresh_token' => 'test-refresh'];
+    $credentials = Credentials::fromConfig($settings);
+
+    expect($credentials)->toEqual(new Credentials('client-id', 'test-secret', 'test-refresh'))
+        ->and($credentials->isComplete())->toBeTrue()
+        ->and(Credentials::fromConfig(null)->isComplete())->toBeFalse()
+        ->and(Credentials::fromConfig(['refresh_token' => ['test-refresh']] + $settings)->isComplete())->toBeFalse();
+});
+
+it('marks the full Google credential settings as sensitive for PHP error traces', function (): void {
+    $settings = new ReflectionParameter([Credentials::class, 'fromConfig'], 0);
+
+    expect($settings->getAttributes(SensitiveParameter::class))->toHaveCount(1);
+});

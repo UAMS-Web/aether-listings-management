@@ -1,4 +1,4 @@
-Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. It registers no command, route, tag, permission, listener, Control Panel screen or fieldtype. The classes below, all in `BusinessProfile\`, are called by the site.
+Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The review switch adds a second, the review import. The classes below, all in `BusinessProfile\`, are called by the site. None of the gateways stores anything. [Storage](#storage) lists what the switches add.
 
 Nothing in them reads Laravel's configuration or touches the network by itself: the site passes in the settings, and a `Transport` it binds sends each request.
 
@@ -26,11 +26,76 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `CreateQuotaStore`, `InMemoryCreateQuotaStore` | Where the quota keeps its pause and counts. The in-memory store lasts one run; a site supplies one that outlives a request. |
 | `StoreCodeComparison` | Lists the store codes the content and the existing listings do not share. See [Store codes](Store-codes.md). |
 | `Values` | Narrowing for values read from decoded JSON and entry data. Internal. |
+| `ReviewsGateway`, `V4ReviewsGateway` | Read a listing's reviews a page at a time, the reviews of up to 50 listings in one call or one review, and post or delete a reply. Returns `Review`, `Reviewer`, `ReviewReply` and `ReviewPage`. |
+| `NotificationsGateway` | Read and set an account's `NotificationSetting`: the Pub/Sub topic and the notification types. |
+| `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
+| `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
+
+## Listing lookup
+
+Use `Client::listingIdentity()` to read a Google listing's name and store code. Use `Client::listingIdentitiesForStoreCode()` to find every exact match in one account group. The lookup follows every page and checks letter case. Both methods only read listing data.
+
+A site can implement `Notifications\ReviewListingLookup::entriesFor()` to match a review to its clinic and, where applicable, its provider. Return `null` for an excluded, unowned, unmatched or ambiguous listing. Use `Silos::owners()` to check for a single account owner and `FieldMapper::locationExcluded()` or `FieldMapper::providerExcluded()` to apply the same exclusions as the sync.
+
+## Access
+
+These are in `Access\`. See [Review and statistics access](Configuration.md#review-and-statistics-access).
+
+| Class | What it is for |
+| --- | --- |
+| `EntryScope` | Version 1 of the interface the site binds: `entryIds($user)` returns the entries a user may act on, or null for no limit, and `allows($user, $entryId)` answers for one. The two must agree. |
+| `InMemoryEntryScope` | A list of entry ids for each user, for tests. |
+| `Access` | Applies the scope: `covers()` for one listing, `limit()` for a query, `isUnconfigured()` for the message to show. |
+| `ReviewPolicy` | The gate's answers for a `StoredReview`: `viewAny`, `view`, `draftReply`, `approveReply`, `sendReply`, `replyDirectly`, `acknowledge`, `flag` and `manageTemplates`. Registered while reviews are on. |
+| `ReviewQuery` | `visibleTo($user)`: the latest version of each review the user may see. Every review list, search, count and export starts from it. |
+| `Permissions` | Internal: registers the permissions. |
+
+## Storage
+
+These are in `Storage\`. The provider binds the database stores only while the matching switch is on, and the settings reader always, each only where the site has not bound its own. See [Data retention](Configuration.md#data-retention).
+
+| Class | What it is for |
+| --- | --- |
+| `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `save()` accepts reads in any order, through `ReviewMerge`; `deleteReply()` records a confirmed reply deletion; `conflicts()` and `resolveReply()` settle a doubted moderation state; `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
+| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day. |
+| `StoredReview`, `ReviewState`, `DailyMetric` | The values the stores take and return. `ReviewState::awaitsReply()` says whether a review still wants a reply. |
+| `RetentionPolicy`, `RetentionSettings` | How many days a copy is kept, or no limit. `RetentionSettings` reads the Control Panel settings. |
+| `ReviewMerge`, `CopyHash`, `Timestamps`, `Models\` | Internal: which observation of a review wins, the name a purged copy is recognized by, the column form of times and the table records. |
+
+`Console\PurgeExpiredData` is the `listings-management:purge` command.
+
+## Review import
+
+See [Importing existing reviews](Configuration.md#importing-existing-reviews).
+
+| Class | What it is for |
+| --- | --- |
+| `Notifications\ReviewListingLookup` | The interface the site binds: `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
+| `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
+| `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
+| `Import\ImportReviews` | The queued job that carries the import on. |
+| `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
+
+`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `Client`, `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+
+## Performance metrics
+
+See [Performance metrics](Configuration.md#performance-metrics).
+
+| Class | What it is for |
+| --- | --- |
+| `Performance\MetricSync` | `plan()` marks every synced listing to be read, `read()` reads and stores a number of them, and `results()` says where each stands. |
+| `Performance\MetricPlan` | What a plan found. |
+| `Performance\SyncMetrics` | The queued job that carries the run on. |
+| `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
+
+`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `Client`, `SyncedListings`, `PerformanceGateway` and `MetricSync`, each only where the site has not.
 
 ## What the site supplies
 
 - The entries, read into `EntryData`, and the decision of when a run happens (on a save, or by a queue or command of the site's).
 - A `Transport`.
+- For the review import and the metrics run, a `ReviewListingLookup` and a queue worker.
 - A `CreateQuotaStore` that outlives a request, such as the cache.
 - The record of photo addresses already sent, kept from each outcome's `photos_sent`.
 - The activity log, fed by the logger closure passed to `Sync`.

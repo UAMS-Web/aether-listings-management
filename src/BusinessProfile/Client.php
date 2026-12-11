@@ -88,7 +88,7 @@ final class Client
             $unsent = $response->status === 0 && $response->body !== '' ? $response->body : 'no token returned';
             $reason = Values::str($data['error'] ?? null);
 
-            throw new ApiException('Google token exchange failed ('.$response->status.'): '.($reason !== '' ? $reason : $unsent));
+            throw new UnavailableException('Google token exchange failed ('.$response->status.'): '.($reason !== '' ? $reason : $unsent));
         }
 
         // Keep the token until it expires
@@ -109,6 +109,7 @@ final class Client
      * @return array<array-key, mixed>
      *
      * @throws RateLimitedException On a 429, 500, 502, 503 or 504.
+     * @throws UnavailableException When nothing was sent, on a 401, or when the token exchange fails.
      * @throws ApiException On any other status outside 2xx, carrying the status and Google's message.
      */
     public function request(string $method, string $url, array $query = [], ?array $body = null): array
@@ -149,6 +150,16 @@ final class Client
         // Only a 429 that names a per-day quota is a daily limit, read from the message alone; a 5xx never is
         if (in_array($response->status, [429, 500, 502, 503, 504], true)) {
             throw new RateLimitedException($failure, $response->status === 429 && preg_match('/per[\s-]?day|daily/i', $message) === 1);
+        }
+
+        // A token Google turns down is not used again, so the next call exchanges a new one
+        if ($response->status === 401) {
+            $this->token = null;
+        }
+
+        // No connection, or a token Google no longer takes, says nothing about what was asked for
+        if (in_array($response->status, [0, 401], true)) {
+            throw new UnavailableException($failure);
         }
 
         throw new ApiException($failure);
@@ -209,6 +220,33 @@ final class Client
     public function listings(string $account): array
     {
         return $this->pages(self::INFO_URL.'/'.$account.'/locations', ['readMask' => self::READ_MASK, 'pageSize' => 100], 'locations');
+    }
+
+    /**
+     * Read a location's store code without downloading its profile fields.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function listingIdentity(string $name): array
+    {
+        return $this->request('GET', self::INFO_URL.'/'.$name, ['readMask' => 'name,storeCode']);
+    }
+
+    /**
+     * Read the exact store code matches visible in one account.
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    public function listingIdentitiesForStoreCode(string $account, string $storeCode): array
+    {
+        $listings = $this->pages(self::INFO_URL.'/'.$account.'/locations', [
+            'readMask' => 'name,storeCode',
+            'pageSize' => 100,
+            'filter' => 'storeCode='.json_encode($storeCode, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ], 'locations');
+
+        // Google filters can match without regard to case. Store codes in the sync compare exactly.
+        return array_values(array_filter($listings, static fn (array $listing): bool => ($listing['storeCode'] ?? null) === $storeCode));
     }
 
     /**

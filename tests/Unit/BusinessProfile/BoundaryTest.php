@@ -2,8 +2,7 @@
 
 declare(strict_types=1);
 
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
-use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use Illuminate\Support\Str;
 
 /**
  * The sync's classes stay off the framework and the network, and no credential
@@ -11,35 +10,103 @@ use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
  *
  * @command  vendor/bin/pest tests/Unit/BusinessProfile/BoundaryTest.php
  */
-arch('the Business Profile classes use no framework class and no network function outside the injected transport')
-    ->expect('UAMSWeb\Aether\People\ListingsManagement\BusinessProfile')
-    ->not->toUse([
-        'Illuminate',
-        'Statamic',
+/**
+ * The forbidden names a source file uses: a class under a framework or HTTP
+ * namespace, or a call to a network, filesystem or framework function.
+ *
+ * Read from the file's own tokens, so comments and strings do not count. Pest's
+ * `toUse()` finds the same names, but loads every class of each namespace to do it.
+ *
+ * @param  string  $file  The PHP file to read.
+ * @return list<string> The forbidden names used, in the order met.
+ */
+function forbiddenNames(string $file): array
+{
+    $namespaces = ['Illuminate\\', 'Statamic\\', 'GuzzleHttp\\', 'Symfony\\Component\\HttpClient\\'];
+    $functions = [
+        'curl_init', 'curl_exec', 'file_get_contents', 'fopen', 'fsockopen', 'stream_socket_client',
+        'stream_context_create', 'socket_create', 'get_headers', 'env', 'config', 'app',
+    ];
+
+    $tokens = array_values(array_filter(
+        PhpToken::tokenize((string) file_get_contents($file)),
+        fn (PhpToken $token): bool => ! $token->isIgnorable(),
+    ));
+
+    $found = [];
+
+    foreach ($tokens as $index => $token) {
+        if (! $token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])) {
+            continue;
+        }
+
+        $name = ltrim($token->text, '\\');
+
+        // A method, a declaration or a class that shares a function's name is not the function
+        $previous = $tokens[$index - 1] ?? null;
+        $isCall = ($tokens[$index + 1] ?? null)?->text === '('
+            && $previous?->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION, T_NEW]) !== true;
+
+        if (array_any($namespaces, fn (string $namespace): bool => str_starts_with($name.'\\', $namespace))
+            || ($isCall && in_array(strtolower($name), $functions, true))) {
+            $found[] = $name;
+        }
+    }
+
+    return $found;
+}
+
+it('keeps the Business Profile classes off the framework and the network, outside the injected transport', function (): void {
+    $directory = new RecursiveDirectoryIterator(__DIR__.'/../../../src/BusinessProfile', FilesystemIterator::SKIP_DOTS);
+    $found = [];
+    $read = 0;
+
+    foreach (new RecursiveIteratorIterator($directory) as $file) {
+        if (! $file instanceof SplFileInfo || $file->getExtension() !== 'php') {
+            continue;
+        }
+
+        $read++;
+
+        foreach (forbiddenNames($file->getPathname()) as $name) {
+            $found[] = $file->getFilename().': '.$name;
+        }
+    }
+
+    expect($read)->toBeGreaterThan(10)
+        ->and($found)->toBe([]);
+});
+
+// Controls for the check above: it sees each kind of forbidden name where one is used
+it('sees each kind of forbidden name in a source file', function (): void {
+    $file = tempnam(sys_get_temp_dir(), 'boundary');
+
+    if ($file === false) {
+        throw new RuntimeException('No temporary file could be made.');
+    }
+
+    file_put_contents($file, <<<'PHP'
+        <?php
+        use Illuminate\Support\Str;
+        use Statamic\Facades\{Entry};
+        use GuzzleHttp;
+        new \Symfony\Component\HttpClient\CurlHttpClient();
+        \curl_init();
+        file_get_contents('x');
+        $client->config('not the helper'); // env('not a call')
+        PHP);
+
+    expect(forbiddenNames($file))->toBe([
+        Str::class,
+        'Statamic\Facades',
         'GuzzleHttp',
-        'Symfony\Component\HttpClient',
+        'Symfony\Component\HttpClient\CurlHttpClient',
         'curl_init',
-        'curl_exec',
         'file_get_contents',
-        'fopen',
-        'fsockopen',
-        'stream_socket_client',
-        'stream_context_create',
-        'socket_create',
-        'get_headers',
-        'env',
-        'config',
-        'app',
     ]);
 
-// Controls for the expectation above: it sees a framework class and a plain function call when one is used
-arch('the boundary check sees a framework class where one is used')
-    ->expect(ServiceProvider::class)
-    ->toUse('Illuminate');
-
-arch('the boundary check sees a function call where one is made')
-    ->expect(Client::class)
-    ->toUse('http_build_query');
+    unlink($file);
+});
 
 it('commits no account group identifier or credential value in the source or the configuration', function (): void {
     // Read every committed PHP file the add-on ships

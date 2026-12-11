@@ -211,9 +211,11 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
 
+      # Test-only resolve of the oldest allowed versions, which advisories would otherwise
+      # rule out. Nothing installed here ships; every other install still blocks them.
       - name: Lower statamic/cms and its dependencies to their lowest allowed versions
         if: matrix.lowest
-        run: composer update statamic/cms --prefer-lowest --with-all-dependencies --no-interaction --no-progress
+        run: composer update statamic/cms --prefer-lowest --with-all-dependencies --no-security-blocking --no-interaction --no-progress
 
       - name: Show the resolved statamic/cms
         run: composer show statamic/cms | grep -E '^(name|versions)'

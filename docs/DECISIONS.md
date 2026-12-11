@@ -185,3 +185,21 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Adding a held count or a post title to `Outcome`, which would carry a WordPress concept the add-on has no use for.
 
 **Companion.** `UAMS-Web/aether-listings-management#177`, `UAMS-Web/aether-listings-management#178`, `UAMS-Web/aether-listings-management#179`.
+
+## 2026-12-10: Google data is kept 30 days by default, counted from when a copy was first stored (UAMS-Web/aether-listings-management#182)
+
+**Decision.** Two add-on settings limit how long data fetched from the Business Profile APIs is stored: a toggle, on by default, and a day count, 30 by default with no upper limit. The days count from when a copy was first stored, and fetching it again does not restart the count. A copy is one version of a review (told apart by its update time) or one metric value for a location, metric and day. A reply, a changed reviewer name or photo, or a revised value updates the copy and keeps its date. A purged copy is not stored again while the limit is on; a one-way hash recognizes it. Audit rows are the add-on's own records and are not covered. Expiry continues after a feature is switched off, both included: the purge command and its hourly schedule are registered whatever the switches say, an exception to `UAMS-Web/aether-listings-management#164`, and the schedule is skipped where no storage table exists. Changing the limit takes a site-wide administrator permission, read as Statamic's standard add-on settings check: a super user, `configure addons` or the add-on's `edit settings` permission. Rejected: super users and `configure addons` only, and super users only, each needing custom enforcement on the page and the save. This replaces the default recorded for `UAMS-Web/aether-listings-management#169`, where nothing was purged unless a window was set; the rest of that decision stands.
+
+**Why.** The policy page says stored content must be stored temporarily for no more than 30 calendar days. Counting from first storage keeps every copy inside the window, and updating a copy without moving its date means no field outlives it.
+
+**Rejected.** Counting from the last fetch, which keeps a refreshed copy indefinitely. Counting from the data's own date, which never stores a review older than the window. Capping the day count at 30.
+
+**Companion.** `UAMS-Web/aether-listings-management#145`, `UAMS-Web/aether-listings-management#182`.
+
+## 2026-12-10: The lowest-version compatibility resolve does not block on security advisories (UAMS-Web/aether-listings-management#193)
+
+**Decision.** The `composer update statamic/cms --prefer-lowest` step of the compatibility job runs with `--no-security-blocking`. Every other install and advisory check is unchanged, and nothing the add-on ships changes. The same applies to `UAMS-Web/statamic-addon-template` and the add-ons that carry the step.
+
+**Why.** The job tests the oldest versions the add-on allows, in a throwaway runner, and old versions keep collecting advisories. Two `laravel/framework` advisory ranges also match every release, so the step could not resolve at all.
+
+**Rejected.** Ignoring those two advisory IDs, which breaks again on the next such advisory and leaves entries to remove. Waiting for the ranges to be corrected, which blocks every pull request with no known date.

@@ -18,6 +18,83 @@ No credential or account group identifier belongs in the file shipped with the a
 | `modes` | map of silo name to `off`, `dry-run` or `live` | empty | Each silo's mode. A silo with no mode, or a value that is not one of the three, is off. |
 | `create_budget` | whole number | `90` | The most listings created in one Pacific day. Updates do not count. See [Living with the daily create limit](Living-with-the-daily-create-limit.md). |
 | `mapping` | map | see [Mapping](#mapping) | Which entry field each part of a listing is read from. |
+| `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
+| `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
+
+| `access.unscoped` | boolean | `BUSINESS_PROFILE_ACCESS_UNSCOPED`, else `false` | Shows every listing to everyone holding the permission. See [Review and statistics access](#review-and-statistics-access). |
+
+## Review and statistics access
+
+Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
+
+| Permission | Allows |
+| --- | --- |
+| `view reviews` | See reviews. The six below it need it. |
+| `create review replies` | Write and edit a draft reply. |
+| `approve review replies` | Approve a submitted reply. |
+| `send review replies` | Send an approved reply to Google. A reply written and sent in one step needs this and `create review replies`. |
+| `acknowledge reviews` | Mark a review as looked at. |
+| `flag reviews as needing a reply` | Flag a review, or clear the flag. |
+| `manage review reply templates` | Edit the reply templates. |
+| `view performance metrics` | See listing statistics, without seeing reviews. |
+| `export performance metrics` | Export listing statistics. |
+
+A permission says what a user may do. Which listings it applies to is the user's scope, which the site supplies by binding `Access\EntryScope`: the ids of the `people` and `clinical_locations` entries a user may act on. A review is in scope when either of its entries is.
+
+- Super users are never limited. With a scope bound, neither are holders of **Configure Collections**.
+- **With no scope bound, only super users see anything.** Others are told that scoping is not configured.
+- A review tied to no entry is visible only to users who are not limited.
+- Setting `access.unscoped` makes the permission alone govern. **This is an exposure to choose deliberately**: review text can describe care, and everyone holding `view reviews` then sees all of it. It is for a site with no organization model.
+
+The add-on has no review or statistics screens yet; the permissions and the scope are what those screens are held to.
+
+## Importing existing reviews
+
+With reviews switched on, `php artisan listings-management:import-reviews` reads the reviews already on every synced listing and stores them. The site supplies two bindings: a `Transport`, and `Notifications\ReviewListingLookup`, which names the location entry, and for a provider's listing the provider entry, of each Google location. A location the lookup answers `null` for is left out and counted in the command's output. The account groups are those of the configured silos, in every mode, and the credentials are the `credentials` keys above.
+
+The command lists the listings and queues the reading, so a queue worker has to be running. The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that. A `sync` queue reads everything inside the command, which fails with Google's message when a read cannot be made; the place is kept.
+
+- Each listing keeps the next page to read. A run that stops, or that Google slows down, carries on from there: the job waits five minutes, or an hour when a day's quota is used up. A dropped connection or a failed sign-in is tried again after a minute, and after five such failures the job stops. Running the command again carries on an unfinished import.
+- `--fresh` starts again. So does running the command once the last import has finished.
+- `--report` shows each listing's counts and queues nothing: Google's total, the distinct reviews seen, those retained, those skipped because their version was purged (see [Data retention](#data-retention)), and those that cannot be stored because Google gives no star rating or time.
+- A listing Google refuses, such as an unverified one, is recorded with the reason and the rest are read. A listing whose count differs from Google's is marked `count differs`, and both are logged as warnings when the import finishes.
+- A listing Google refuses to answer for the moment (429, 500, 502, 503 or 504) goes to the back of the line. After five refusals in a row it is `failed` with Google's message; a used-up daily quota is not counted.
+- An account group whose listings are refused is named and the others are imported; run `--fresh` once the cause is fixed. A rate limit, a dropped connection or a failed sign-in while listing them stops the run and leaves the last import in place, as does a run where an account group is refused and no listing is found.
+
+A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
+
+Reads can finish in any order. The latest edit stays current, and the reply keeps its own latest version, so an older read changes neither. A read with no reply leaves the stored one: only a confirmed deletion (`ReviewStore::deleteReply()`) clears it, and no screen or sweep calls that yet. A confirmed deletion is remembered for the storage limit, so a late read cannot bring the reply back. Where two list reads give one reply different moderation states, the import reads that listing's list again once its own pages are done and applies the state it finds.
+
+## Performance metrics
+
+With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. The site supplies the same two bindings as for the review import, `Transport` and `Notifications\ReviewListingLookup`; without them the scheduled run is skipped.
+
+- A listing read for the first time gets every day Google still returns. Google was seen to keep about 18 months.
+- Later runs start two weeks before the last day reached, so a day Google processes late or revises within that time is stored, and a missed run loses nothing. A day processed later than that needs `--backfill`.
+- A listing Google refuses to answer for the moment (429, 500, 502, 503 or 504) goes to the back of the line, and is `failed` after five refusals in a row. A used-up daily quota is not counted.
+- A day Google reports as zero stores no figure, and drops one stored earlier. A figure that comes back keeps its first stored date for [retention](#data-retention). Zeros older than 17 months are ignored, so a day Google no longer keeps does not erase what was stored.
+- A listing whose reply lacks a metric or a day is `incomplete`: what came back is stored, and the next run asks again from the same place. A listing Google refuses is `failed` with the reason. Both are logged.
+- `--backfill` asks again for every day, and `--report` shows where each listing stands.
+- The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that.
+
+## Data retention
+
+Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.
+
+Changing the limit takes a site-wide administrator permission, read as Statamic's standard check on add-on settings. The settings page, and a direct save to it, are open to super users and to roles with **Configure Addons** (`configure addons`) or this add-on's **edit settings** permission (`edit uams-web/aether-listings-management settings`). Permissions over entries, reviews or reports do not grant it.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Limit how long Google data is stored | on | Data fetched from the Google APIs is deleted once it has been stored long enough. Off, nothing is purged and nothing is refused. |
+| Days to keep | `30` | Shown while the limit is on. A whole number of at least 1, with no upper limit. Anything else reads as 30. |
+
+- The limit covers reviews, their earlier versions and replies, and daily metrics. It does not cover what people record about a review, which goes when the review's last version does.
+- The days count from when a copy was first stored. Fetching it again does not restart the count.
+- A copy is one version of a review, told apart by when its author last changed it, or one metric value for a location, metric and day. A new reply, a changed reviewer name or photo, or a revised metric value updates the stored copy and keeps its date. A reply kept on a later edit of the review without being read again with it expires when the copy it came from would have.
+- A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
+- Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
+
+Reviews are fetched by [the review import](#importing-existing-reviews), and metrics by [the metrics run](#performance-metrics).
 
 ## Silos
 
