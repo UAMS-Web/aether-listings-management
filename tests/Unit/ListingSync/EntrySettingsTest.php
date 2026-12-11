@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 use UAMSWeb\Aether\People\ListingsManagement\ListingSync\EntrySettings;
 
-covers(EntrySettings::class);
-
 it('uses the installed handles and root when no overrides are supplied', function (): void {
     expect(get_object_vars(EntrySettings::fromConfig(null)))->toBe([
         'locationCollection' => 'clinical_locations',

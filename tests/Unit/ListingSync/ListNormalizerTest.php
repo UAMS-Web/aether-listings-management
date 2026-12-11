@@ -9,8 +9,6 @@ use Statamic\Contracts\Query\Builder as StatamicBuilder;
 use Statamic\Stache\Query\EntryQueryBuilder;
 use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ListNormalizer;
 
-covers(ListNormalizer::class);
-
 afterEach(function (): void {
     Mockery::close();
 });
