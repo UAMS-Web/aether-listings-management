@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Laravel;
 
+use Closure;
 use Exception;
+use Illuminate\Filesystem\LockableFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 
@@ -45,5 +47,22 @@ final readonly class StateFile
         $json = json_encode($data, JSON_THROW_ON_ERROR);
         File::ensureDirectoryExists(dirname($this->path));
         File::replace($this->path, $json);
+    }
+
+    /**
+     * Hold a lock across the read and write. Use a separate file because the data file itself is replaced.
+     *
+     * @param  Closure(?array<array-key, mixed>): array<array-key, mixed>  $change
+     */
+    public function update(Closure $change): void
+    {
+        $lock = new LockableFile(sprintf('%s.lock', $this->path), 'c');
+
+        try {
+            $lock->getExclusiveLock(true);
+            $this->write($change($this->read()));
+        } finally {
+            $lock->close();
+        }
     }
 }
