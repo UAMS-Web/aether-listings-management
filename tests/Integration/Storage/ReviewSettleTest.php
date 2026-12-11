@@ -190,6 +190,18 @@ it('stops asking about a review the list no longer holds', function (string $nex
         ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
 })->with(['the list ends' => '', 'a token handed back' => 'p2']);
 
+it('is done with a listing whose list ends on a later page', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: 'p2', id: 'other'), repliedPage('APPROVED', id: 'other')];
+    $this->google->reads = 0;
+
+    app(ReviewImport::class)->plan();
+
+    expect(app(ReviewImport::class)->read(10, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and($this->google->reads)->toBe(3);
+});
+
 it('stores an edit made between the import and the fresh read', function (): void {
     $this->google->lists = [repliedPage('PENDING')];
     importOnce();

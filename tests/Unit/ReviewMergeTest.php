@@ -60,28 +60,36 @@ it('picks the stored version with the same nanoseconds before one stored without
         ->and(ReviewMerge::same([], observation()))->toBeNull();
 });
 
-it('says what a newest or new version takes', function (?StoredReview $newest, StoredReview $seen, array $expected): void {
-    expect(outcome(ReviewMerge::of($seen, null, $newest, '')))->toBe($expected);
-})->with([
-    'a first version without a reply' => [null, observation(), [null, null, null, false, false, false]],
-    'a first version with one' => [null, observation(replied: '2026-01-02'), ['Reply of 2026-01-02', null, false, false, true, false]],
-    'an edit read without the reply' => [observation(replied: '2026-01-02'), observation('2026-01-03'), ['Reply of 2026-01-02', null, null, true, false, false]],
-    'an edit read with the same reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-02'), ['Reply of 2026-01-02', null, null, false, true, false]],
-    'an edit read with an older reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-01'), ['Reply of 2026-01-02', null, null, true, true, false]],
-    'an edit read with a newer reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-04'), ['Reply of 2026-01-04', null, false, false, true, false]],
-    'another state for the same reply' => [observation(replied: '2026-01-02', state: 'PENDING'), observation(replied: '2026-01-02', state: 'APPROVED'), ['Reply of 2026-01-02', null, true, false, true, false]],
-    'the same state where a reason is held' => [observation(replied: '2026-01-02', state: 'REJECTED', violation: 'SPAM'), observation(replied: '2026-01-02', state: 'REJECTED'), ['Reply of 2026-01-02', null, null, false, true, false]],
-    'no state where one is held' => [observation(replied: '2026-01-02', state: 'REJECTED'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', null, null, false, true, false]],
-]);
+it('says what a newest or new version takes', function (): void {
+    $cases = [
+        'a first version without a reply' => [null, observation(), [null, null, null, false, false, false]],
+        'a first version with one' => [null, observation(replied: '2026-01-02'), ['Reply of 2026-01-02', null, false, false, true, false]],
+        'an edit read without the reply' => [observation(replied: '2026-01-02'), observation('2026-01-03'), ['Reply of 2026-01-02', null, null, true, false, false]],
+        'an edit read with the same reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-02'), ['Reply of 2026-01-02', null, null, false, true, false]],
+        'an edit read with an older reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-01'), ['Reply of 2026-01-02', null, null, true, true, false]],
+        'an edit read with a newer reply' => [observation(replied: '2026-01-02'), observation('2026-01-03', '2026-01-04'), ['Reply of 2026-01-04', null, false, false, true, false]],
+        'another state for the same reply' => [observation(replied: '2026-01-02', state: 'PENDING'), observation(replied: '2026-01-02', state: 'APPROVED'), ['Reply of 2026-01-02', null, true, false, true, false]],
+        'the same state where a reason is held' => [observation(replied: '2026-01-02', state: 'REJECTED', violation: 'SPAM'), observation(replied: '2026-01-02', state: 'REJECTED'), ['Reply of 2026-01-02', null, null, false, true, false]],
+        'no state where one is held' => [observation(replied: '2026-01-02', state: 'REJECTED'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', null, null, false, true, false]],
+    ];
 
-it('says what an older version leaves on the newest', function (StoredReview $newest, StoredReview $seen, array $expected): void {
-    expect(outcome(ReviewMerge::of($seen, null, $newest, '')))->toBe($expected);
-})->with([
-    'read without a reply' => [observation('2026-01-03', '2026-01-02'), observation(), [null, 'Reply of 2026-01-02', null, false, false, false]],
-    'read with the same reply' => [observation('2026-01-03', '2026-01-02'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', 'Reply of 2026-01-02', null, false, true, false]],
-    'read with a newer reply' => [observation('2026-01-03', '2026-01-02'), observation(replied: '2026-01-04'), ['Reply of 2026-01-04', 'Reply of 2026-01-04', false, false, true, true]],
-    'read with the first reply seen' => [observation('2026-01-03'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', 'Reply of 2026-01-02', false, false, true, true]],
-]);
+    foreach ($cases as $case => [$newest, $seen, $expected]) {
+        expect(outcome(ReviewMerge::of($seen, null, $newest, '')))->toBe($expected, $case);
+    }
+});
+
+it('says what an older version leaves on the newest', function (): void {
+    $cases = [
+        'read without a reply' => [observation('2026-01-03', '2026-01-02'), observation(), [null, 'Reply of 2026-01-02', null, false, false, false]],
+        'read with the same reply' => [observation('2026-01-03', '2026-01-02'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', 'Reply of 2026-01-02', null, false, true, false]],
+        'read with a newer reply' => [observation('2026-01-03', '2026-01-02'), observation(replied: '2026-01-04'), ['Reply of 2026-01-04', 'Reply of 2026-01-04', false, false, true, true]],
+        'read with the first reply seen' => [observation('2026-01-03'), observation(replied: '2026-01-02'), ['Reply of 2026-01-02', 'Reply of 2026-01-02', false, false, true, true]],
+    ];
+
+    foreach ($cases as $case => [$newest, $seen, $expected]) {
+        expect(outcome(ReviewMerge::of($seen, null, $newest, '')))->toBe($expected, $case);
+    }
+});
 
 it('drops a reply no newer than a confirmed deletion', function (): void {
     $deleted = observation(replied: '2026-01-02')->replyVersion();

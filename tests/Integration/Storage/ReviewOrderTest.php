@@ -232,14 +232,17 @@ it('clears everything about a carried reply when it expires, on the day', functi
 
 it('drops what was recorded about a review but its deletion, once no version is left', function (string $class): void {
     $store = orderingStore($class);
-    $store->save(seen(replied: '2026-01-02', reply: 'Thanks', state: 'PENDING'), moment('2026-01-01'));
-    $store->save(seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED'), moment('2026-01-01'));
-    $store->deleteReply('locations/1', 'r1', moment('2026-01-01'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-15'));
+    $store->save(seen(replied: '2026-01-16', reply: 'Thanks', state: 'PENDING'), moment('2026-01-01'));
+    $store->save(seen(replied: '2026-01-16', reply: 'Thanks', state: 'APPROVED'), moment('2026-01-01'));
     $store->saveState('locations/1', 'r1', new ReviewState('ann', moment('2026-01-02'), true, 'bob', moment('2026-01-02')));
-    $store->purge(moment('2026-01-31'));
 
-    expect($store->state('locations/1', 'r1'))->toEqual(new ReviewState)
-        ->and($store->conflicts())->toBe([]);
+    expect($store->conflicts())->toHaveCount(1)
+        ->and($store->purge(moment('2026-01-31')))->toBe(1)
+        ->and($store->state('locations/1', 'r1'))->toEqual(new ReviewState)
+        ->and($store->conflicts())->toBe([])
+        // The deletion itself is still remembered
+        ->and(observe($store, seen('2026-02-01', 'Back', '2026-01-14', 'Old'))?->replyComment)->toBeNull();
 })->with('ordering stores');
 
 it('leaves no reply age behind once a reply has expired', function (): void {
