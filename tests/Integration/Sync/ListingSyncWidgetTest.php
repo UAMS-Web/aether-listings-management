@@ -4,18 +4,15 @@ declare(strict_types=1);
 
 // cspell:ignore lrange zrange zrangebyscore withscores
 
-use Illuminate\Contracts\Queue\Job;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Queue\RedisQueue;
-use Illuminate\Queue\WorkerOptions;
 use Illuminate\Redis\Connections\Connection;
 use Illuminate\Redis\Connections\PhpRedisClusterConnection;
 use Illuminate\Redis\Connections\PredisClusterConnection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
@@ -45,7 +42,6 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncBackoff;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncOverview;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
-use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
@@ -376,62 +372,40 @@ it('counts the last day of outcomes, past the entries the log lists', function (
     expect($log->counts(0))->toBe(['create' => 0, 'update' => 0, 'review' => 0, 'error' => 2]);
 });
 
-it('registers the retry listener with the sync switched on', function (): void {
-    expect(Event::getRawListeners()[JobExceptionOccurred::class] ?? [])->toContain(SyncBackoff::class);
-})->covers(ServiceProvider::class);
-
-it('ignores failures that do not put the listing sync into backoff', function (Throwable $exception, string $name, bool $failed, bool $handled): void {
-    $job = test()->mock(Job::class);
-    $job->allows('resolveName')->andReturn($name);
-    $job->allows('hasFailed')->andReturn($failed);
-    $job->allows('isDeletedOrReleased')->andReturn($handled);
-    $job->allows('attempts')->andReturn(1);
-
-    Event::dispatch(new JobExceptionOccurred('database', $job, $exception));
-
-    expect(app(SyncBackoff::class)->until())->toBe(0);
-})->with([
-    'a permanent API error' => [new ApiException('No'), SyncListingEntry::class, false, false],
-    'waiting for a new listing to appear' => [new RateLimitedException('Waiting', refused: false), SyncListingEntry::class, false, false],
-    'a different queue job' => [new RateLimitedException('Slow down'), 'OtherJob', false, false],
-    'a job abandoned by the worker' => [new RateLimitedException('Slow down'), SyncListingEntry::class, true, false],
-    'a job already handled by another listener' => [new RateLimitedException('Slow down'), SyncListingEntry::class, false, true],
-]);
-
-it('shows a backoff only while the worker still has a retry for the refused job', function (int $attempts, int ...$waits): void {
-    config()->set('aether-listings-management.modes.uams', 'dry-run');
+it('records the wait of a run Google refused, longer with each attempt', function (): void {
+    config()->set('aether-listings-management.modes.uams', 'live');
     $google = new FakeTransport(static fn (string $method, string $url): HttpResponse => str_ends_with($url, '/token')
         ? FakeTransport::json(['access_token' => 'token'])
         : FakeTransport::json(['error' => ['message' => 'Slow down']], 429));
     app()->instance(Transport::class, $google);
-    Queue::connection('database')->push(new SyncListingEntry('clinical_locations-west'));
-    DB::table('jobs')->update(['attempts' => $attempts]);
-    $worker = app('queue.worker');
-    $worker->setCache(Cache::store());
 
-    $options = new WorkerOptions;
-    $backoff = app(SyncBackoff::class);
-    foreach ($waits as $wait) {
-        $worker->runNextJob('database', 'default', $options);
-        $resume = now()->getTimestamp() + $wait;
+    $job = new SyncListingEntry('clinical_locations-west');
+    expect(fn () => $job->handle(app(ListingSyncRunner::class)))->toThrow(RateLimitedException::class)
+        ->and(app(SyncBackoff::class)->until())->toBe(now()->getTimestamp() + 30);
 
-        expect(DB::table('jobs')->value('available_at'))->toBe($resume)
-            ->and($backoff->until())->toBe($resume)
-            ->and(widgetData()['status']['state'])->toBe('backed-off');
+    foreach ([2 => 60, 9 => 600] as $attempts => $wait) {
+        Cache::flush();
+        $job = new SyncListingEntry('clinical_locations-west')->withFakeQueueInteractions();
+        $queued = $job->job;
+        if (! $queued instanceof FakeJob) {
+            throw new RuntimeException('The job has no fake queue job to count attempts on.');
+        }
 
-        Carbon::setTestNow(now()->addSeconds($wait));
+        $queued->attempts = $attempts;
+        expect(fn () => $job->handle(app(ListingSyncRunner::class)))->toThrow(RateLimitedException::class)
+            ->and(app(SyncBackoff::class)->until())->toBe(now()->getTimestamp() + $wait);
     }
+});
 
-    $worker->runNextJob('database', 'default', $options);
+it('records no wait for a failure Google did not ask to be waited out', function (): void {
+    config()->set('aether-listings-management.modes.uams', 'live');
+    app()->instance(Transport::class, new FakeTransport(static fn (string $method, string $url): HttpResponse => str_ends_with($url, '/token')
+        ? FakeTransport::json(['access_token' => 'token'])
+        : FakeTransport::json(['error' => ['message' => 'No']], 401)));
 
-    expect(DB::table('jobs')->count())->toBe(0)
-        ->and($backoff->until())->toBe(0)
-        ->and(widgetData()['status']['state'])->toBe('dry-run')
-        ->and($google->writes())->toBe([]);
-})->with([
-    'fresh job' => [0, 30, 60, 120, 300],
-    'job previously delayed without failing' => [8, 600, 600, 600, 600],
-]);
+    expect(fn () => new SyncListingEntry('clinical_locations-west')->handle(app(ListingSyncRunner::class)))->toThrow(ApiException::class)
+        ->and(app(SyncBackoff::class)->until())->toBe(0);
+});
 
 it('keeps the later of two waits', function (): void {
     $backoff = app(SyncBackoff::class);

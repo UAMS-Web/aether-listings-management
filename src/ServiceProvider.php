@@ -6,7 +6,6 @@ namespace UAMSWeb\Aether\People\ListingsManagement;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
-use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
@@ -51,7 +50,6 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
-use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncBackoff;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
@@ -119,7 +117,6 @@ class ServiceProvider extends AddonServiceProvider
         if ($this->switchedOn('sync')) {
             $this->bootControlPanel();
             Event::listen([EntrySaved::class, EntryScheduleReached::class], DispatchListingSync::class);
-            Event::listen(JobExceptionOccurred::class, SyncBackoff::class);
         }
 
         $reviews = $this->switchedOn('reviews');
