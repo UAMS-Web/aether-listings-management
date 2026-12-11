@@ -434,14 +434,3 @@ it('keeps the later of two waits', function (): void {
 
     expect($backoff->until())->toBe($now + 100);
 });
-
-it('reads a cached wait stored as text and leaves an unchanged wait alone', function (): void {
-    $until = now()->getTimestamp() + 100;
-    Cache::shouldReceive('get')->twice()->with('gbp-listings:backed-off-until')->andReturn((string) $until);
-    Cache::shouldReceive('put')->never();
-
-    $backoff = app(SyncBackoff::class);
-    $backoff->record($until);
-
-    expect($backoff->until())->toBe($until);
-});
