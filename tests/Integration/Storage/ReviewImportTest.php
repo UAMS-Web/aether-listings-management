@@ -203,6 +203,63 @@ test('a read of a few pages finishes each listing and says when none is left', f
         ->and(ReviewImportRecord::query()->pluck('page_token')->all())->toBe([null, null]);
 });
 
+test('a listing Google keeps refusing is read after the others and given up after five refusals', function (): void {
+    $this->google->accounts = ['accounts/1' => ['locations/1', 'locations/2']];
+    $this->google->pages['locations/1?'] = FakeTransport::json(['error' => ['message' => 'Backend error']], 500);
+    $this->google->page('locations/2', [googleReview('b', listing: 'locations/2')]);
+    reviewImport()->plan();
+    $read = static fn (): bool => reviewImport()->read(1, now()->toDateTimeImmutable());
+
+    expect($read)->toThrow(RateLimitedException::class)
+        ->and($read())->toBeTrue()
+        ->and(array_column(importedCounts(), 'status'))->toBe(['pending', 'done']);
+
+    for ($refusals = 0; $refusals < 3; $refusals++) {
+        expect($read)->toThrow(RateLimitedException::class);
+    }
+
+    expect($read())->toBeFalse()
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'failed', 'reason' => 'Google API GET failed (500): Backend error']);
+});
+
+test('a page that is read starts the count of refusals again', function (): void {
+    $refused = FakeTransport::json(['error' => ['message' => 'Backend error']], 503);
+    $this->google->accounts = ['accounts/1' => ['locations/1']];
+    $this->google->pages['locations/1?'] = $refused;
+    $this->google->pages['locations/1?p2'] = $refused;
+    reviewImport()->plan();
+    $read = static fn (): bool => reviewImport()->read(1, now()->toDateTimeImmutable());
+
+    for ($refusals = 0; $refusals < 4; $refusals++) {
+        expect($read)->toThrow(RateLimitedException::class);
+    }
+
+    $this->google->page('locations/1', [googleReview('a')], next: 'p2');
+
+    expect($read())->toBeTrue();
+
+    for ($refusals = 0; $refusals < 4; $refusals++) {
+        expect($read)->toThrow(RateLimitedException::class);
+    }
+
+    expect(importedCounts()[0])->toMatchArray(['status' => 'pending'])
+        ->and($read())->toBeFalse()
+        ->and(importedCounts()[0])->toMatchArray(['status' => 'failed']);
+});
+
+test('a used-up daily quota is not counted against the listing', function (): void {
+    $this->google->accounts = ['accounts/1' => ['locations/1']];
+    $this->google->pages['locations/1?'] = FakeTransport::json(['error' => ['message' => 'Quota exceeded for requests per day']], 429);
+    reviewImport()->plan();
+
+    for ($refusals = 0; $refusals < 6; $refusals++) {
+        expect(fn (): bool => reviewImport()->read(1, now()->toDateTimeImmutable()))->toThrow(RateLimitedException::class);
+    }
+
+    expect(importedCounts()[0])->toMatchArray(['status' => 'pending'])
+        ->and(ReviewImportRecord::query()->value('attempts'))->toEqual(0);
+});
+
 test('a list that never ends fails the listing and drops its place', function (): void {
     $this->google->page('locations/1', [googleReview('a')], next: 'p2');
     $this->google->page('locations/1', [googleReview('b')], next: 'p2', token: 'p2');
