@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
-use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\CountingMetricStore;
 
 /**
  * What the metrics run asks Google for, and what it stores of the answer.
@@ -46,34 +46,7 @@ test('yesterday is the day before the UTC date, wherever the clock is', function
 });
 
 test('reading the same figures again saves nothing', function (): void {
-    $saves = new class(app(MetricStore::class)) implements MetricStore
-    {
-        public int $count = 0;
-
-        public function __construct(private readonly MetricStore $store) {}
-
-        public function save(DailyMetric $metric, DateTimeImmutable $now): bool
-        {
-            $this->count++;
-
-            return $this->store->save($metric, $now);
-        }
-
-        public function zero(string $location, string $metric, string $date): void
-        {
-            $this->store->zero($location, $metric, $date);
-        }
-
-        public function between(string $location, string $metric, string $from, string $to): array
-        {
-            return $this->store->between($location, $metric, $from, $to);
-        }
-
-        public function purge(DateTimeImmutable $now): int
-        {
-            return $this->store->purge($now);
-        }
-    };
+    $saves = new CountingMetricStore(app(MetricStore::class));
     app()->instance(MetricStore::class, $saves);
     $this->google->values = ['locations/1 CALL_CLICKS 2026-03-09' => 2];
 
@@ -83,7 +56,7 @@ test('reading the same figures again saves nothing', function (): void {
         metricSync()->read($run, now()->toDateTimeImmutable());
     }
 
-    expect($saves->count)->toBe(1);
+    expect($saves->saves)->toBe(1);
 });
 
 test('a backfill stores each figure Google returns, and repeating it adds nothing', function (): void {

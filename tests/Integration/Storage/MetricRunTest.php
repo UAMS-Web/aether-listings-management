@@ -26,6 +26,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\CountingMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
 
@@ -45,13 +46,17 @@ test('a read from a day already reached stores what changed and finishes the lis
     $store = app(MetricStore::class);
     $this->google->values = ['locations/1 CALL_CLICKS 2026-03-08' => 5, 'locations/1 CALL_CLICKS 2026-03-09' => 2];
     $store->save(new DailyMetric('locations/1', 'CALL_CLICKS', '2026-03-07', 4), now()->toDateTimeImmutable());
+    $writes = new CountingMetricStore($store);
+    app()->instance(MetricStore::class, $writes);
     metricSync()->plan();
     MetricSyncRecord::query()->update(['read_through' => '2026-03-08']);
 
     expect(metricSync()->read(1, now()->toDateTimeImmutable()))->toBeFalse()
         ->and(metricSync()->results()[0])->toMatchArray(['status' => 'done', 'readThrough' => '2026-03-09'])
         ->and(figures())->toBe(['2026-03-08' => 5, '2026-03-09' => 2])
-        ->and(DailyMetricRecord::query()->count())->toBe(3);
+        ->and(DailyMetricRecord::query()->count())->toBe(3)
+        // Only a stored figure is dropped, not every day that reads as zero
+        ->and($writes->zeros)->toBe(1);
 });
 
 test('a short read that lacks a day leaves the listing incomplete and finished with', function (): void {
