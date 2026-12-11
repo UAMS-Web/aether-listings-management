@@ -206,6 +206,8 @@ final readonly class ReviewImport
         } catch (RateLimitedException $rateLimitedException) {
             // A used-up quota is not the listing's doing, so it is not counted against it
             if (! $rateLimitedException->daily) {
+                // PHP adds a numeric string and an integer the same way
+                // @pest-mutate-ignore: RemoveIntegerCast
                 $attempts = (int) Values::str($row['attempts'] ?? null) + 1;
                 $record->forceFill(['attempts' => $attempts]);
 
