@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Queue\Jobs\FakeJob;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Entries\Entry;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
@@ -135,6 +139,15 @@ it('queues only where a silo is switched on', function (array $modes, int $jobs)
     'the second one a dry run' => [['partner' => 'dry-run'], 1],
 ]);
 
+it('reads the mode of a silo with a numeric name', function (): void {
+    config()->set('aether-listings-management.silos', ['2' => []]);
+    config()->set('aether-listings-management.modes', ['2' => 'live']);
+
+    save('clinical_locations', 'west');
+
+    expect(queued())->toHaveCount(1);
+});
+
 it('uses the configured queue connection and name', function (): void {
     config()->set('queue.connections.listings', ['driver' => 'database', 'table' => 'jobs', 'queue' => 'default']);
     config()->set('queue.default', 'sync');
@@ -176,9 +189,7 @@ it('lets updates through while a create is paused, and waits for the pause witho
         ->and($queued->releaseDelay)->toBeGreaterThanOrEqual(118)->toBeLessThanOrEqual(120)
         ->and($queued->hasFailed())->toBeFalse()
         ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(1)
-        ->and(ListingContent::sent($google, 'POST', '/locations'))->toBe([])
-        // A release is not an exception, and tries are unlimited
-        ->and(SyncListingEntry::TRIES)->toBe(0);
+        ->and(ListingContent::sent($google, 'POST', '/locations'))->toBe([]);
 });
 
 it('leaves the queue where there is nothing left to do', function (): void {
@@ -194,10 +205,23 @@ it('throws a rate limit, to be retried with growing waits', function (): void {
     expect(static fn (): FakeJob => runJob('clinical_locations-west'))->toThrow(RateLimitedException::class);
 });
 
-it('is built with the limits a queued run needs', function (): void {
+it('is queued with the limits a run needs, for any worker', function (): void {
+    // As the queue stores it, which is what a worker reads
+    Queue::connection('database')->push(new SyncListingEntry('people-jane'));
+    $payload = json_decode(Values::str(DB::table('jobs')->latest('id')->value('payload')), true, flags: JSON_THROW_ON_ERROR);
     $job = new SyncListingEntry('people-jane');
 
-    expect($job->uniqueId())->toBe('people-jane')
-        ->and([SyncListingEntry::RETRY_AFTER, SyncListingEntry::FAILURES, SyncListingEntry::TIMEOUT, SyncListingEntry::UNIQUE_FOR, DispatchListingSync::DELAY])
-        ->toBe([[30, 60, 120, 300, 600], 5, 60, 1800, 20]);
+    expect(Arr::only(Values::arr($payload), ['maxTries', 'maxExceptions', 'timeout', 'backoff']))
+        ->toEqual(['maxTries' => 0, 'maxExceptions' => 5, 'timeout' => 60, 'backoff' => '30,60,120,300,600'])
+        ->and([$job->uniqueId(), $job->uniqueFor, DispatchListingSync::DELAY])->toBe(['people-jane', 1800, 20]);
+});
+
+it('says so, without failing the save, where the connection is not configured', function (): void {
+    config()->set('aether-listings-management.sync.queue.connection', 'misnamed');
+    $log = Log::spy();
+
+    save('clinical_locations', 'west');
+
+    expect(queued())->toBe([]);
+    $log->shouldHaveReceived('warning')->with('Listing sync names a queue connection that is not configured.', ['connection' => 'misnamed'])->once();
 });

@@ -8,6 +8,7 @@ use Illuminate\Queue\NullQueue;
 use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use InvalidArgumentException;
 use Statamic\Entries\Entry;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
@@ -34,11 +35,9 @@ final readonly class DispatchListingSync
 
         // Statamic gives these events an entry; the check narrows the type
         // @pest-mutate-ignore: InstanceOfToTrue
-        if (! $entry instanceof Entry) {
-            return;
-        }
-
-        if (! in_array($entry->collectionHandle(), [$content->locations, $content->providers], true) || $entry->status() !== 'published') {
+        if (! $entry instanceof Entry
+            || ! in_array($entry->collectionHandle(), [$content->locations, $content->providers], true)
+            || $entry->status() !== 'published') {
             return;
         }
 
@@ -48,7 +47,14 @@ final readonly class DispatchListingSync
         }
 
         $connection = Values::str(config('aether-listings-management.sync.queue.connection')) ?: null;
-        $driver = Queue::connection($connection);
+        try {
+            $driver = Queue::connection($connection);
+        } catch (InvalidArgumentException) {
+            // A mistyped name is said here, never thrown out of the save
+            Log::warning('Listing sync names a queue connection that is not configured.', ['connection' => $connection]);
+
+            return;
+        }
 
         // Such a queue would run the sync inside the save, or drop it
         if ($driver instanceof SyncQueue || $driver instanceof NullQueue) {

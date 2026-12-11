@@ -29,7 +29,9 @@ No credential or account group identifier belongs in the file shipped with the a
 
 ## Syncing a saved entry
 
-With `sync.enabled` on (`BUSINESS_PROFILE_SYNC_ENABLED`), saving a published entry of the location or provider collection, or reaching its publication time, queues `Listings\SyncListingEntry` for it, 20 seconds later. Saves and publications inside that wait queue one job. A queue worker has to be running, and `sync.queue.connection` and `sync.queue.name` say where the job goes; a connection that runs jobs at once or drops them is refused with a warning. Nothing is queued while every silo is off. A site that listens for these events itself removes its listener when it switches this on, or both queue a sync.
+With `sync.enabled` on (`BUSINESS_PROFILE_SYNC_ENABLED`), saving a published entry of the location or provider collection, or reaching its publication time, queues `Listings\SyncListingEntry` for it, 20 seconds later. Saves and publications inside that wait queue one job. A queue worker has to be running, and `sync.queue.connection` and `sync.queue.name` say where the job goes; a connection that runs jobs at once or drops them is refused with a warning. Nothing is queued while every silo is off. A published configuration file replaces the whole `sync` block, so one that names it carries `enabled` and both `queue` keys.
+
+A site that listens for these events itself removes its listener when it switches this on, or both queue a sync. It keeps its own job class until the jobs already queued have run, since a worker cannot run a job whose class is gone.
 
 The job calls `Listings\ListingSyncRunner::run($entryId)`, which syncs the listings of one location or provider entry and can be called directly. It returns the time to run again when another run holds the lock or Google has paused creates, and null when there is nothing left to do, and it throws `RateLimitedException` for a failure to retry. The add-on binds what reaches Google and what keeps the create count, so a site binds neither:
 
