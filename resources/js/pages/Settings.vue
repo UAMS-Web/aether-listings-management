@@ -61,6 +61,7 @@ function post(url, data = {}) {
     </Panel>
 
     <Panel heading="Sync every provider and location" subheading="Queues each one, spaced out, in the saved modes. Use it for a first run, or to check every listing against Google again.">
-        <Button text="Queue a sync of everything" :disabled="busy" @click="post(queueUrl)" />
+        <!-- A queued sync runs in the saved modes, so unsaved ones are saved or put back first -->
+        <Button text="Queue a sync of everything" :disabled="busy || Object.keys(changed).length > 0" @click="post(queueUrl)" />
     </Panel>
 </template>
