@@ -10,12 +10,13 @@ Google counts listing creates per day in Pacific time and refuses the rest of th
 
 ## Keep the count between runs
 
-By default the quota is kept in memory for the one run, so a pause or a count is forgotten when the run ends. A site that runs the sync more than once a day supplies its own `CreateQuotaStore`, such as one backed by its cache, and passes a `CreateQuota` to `Sync`:
+By default the quota is kept in memory for the one run, so a pause or a count is forgotten when the run ends. `Listings\ListingSyncRunner` uses the store bound in the container, which by default is `Laravel\CacheCreateQuotaStore`. A site that builds `Sync` itself and runs it more than once a day passes it a `CreateQuota`:
 
 ```php
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 
-$quota = new CreateQuota($store, $config['create_budget']);
+$quota = new CreateQuota(app(CreateQuotaStore::class), $config['create_budget']);
 $sync = new Sync($client, $silos, $index, $logger, quota: $quota);
 ```
 

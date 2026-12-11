@@ -8,8 +8,8 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  * The one way the Business Profile client reaches the network.
  *
  * The client builds every request and reads every response, but sends nothing
- * itself: a host binds a transport backed by its HTTP client, and a test passes
- * a fake that answers from a script, so no test needs the network.
+ * itself: the container supplies a transport backed by an HTTP client, and a test
+ * passes a fake that answers from a script, so no test needs the network.
  */
 interface Transport
 {

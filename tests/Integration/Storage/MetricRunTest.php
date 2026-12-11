@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
@@ -257,8 +258,15 @@ test('the run is scheduled daily on a site that supplies what it needs', functio
         throw new RuntimeException('The metrics run is not scheduled.');
     }
 
-    expect($event->expression)->toBe('0 6 * * *')
-        ->and($event->filtersPass(app()))->toBeTrue();
+    expect($event->expression)->toBe('0 6 * * *');
+
+    app()->instance(Credentials::class, new Credentials('id', 'secret', ''));
+
+    expect($event->filtersPass(app()))->toBeFalse();
+
+    app()->instance(Credentials::class, new Credentials('id', 'secret', 'refresh'));
+
+    expect($event->filtersPass(app()))->toBeTrue();
 
     app()->offsetUnset(ReviewListingLookup::class);
 
