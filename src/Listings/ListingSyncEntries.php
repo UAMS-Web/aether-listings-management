@@ -73,16 +73,12 @@ final readonly class ListingSyncEntries
 
         $items = [];
         if ($entry->collectionHandle() === $this->content->locations) {
-            $items[] = $this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos);
-            $related = $this->providersAt(Values::str($entry->id()));
-            foreach ($related as $provider) {
-                $item = $this->providerItem($provider, $entry);
-                if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
-                    $items[] = $item;
-                }
+            // A child location takes its address from its parent, so the parent's run covers it and the providers there
+            foreach ([$entry, ...$this->childLocations($entry)] as $location) {
+                array_push($items, ...$this->locationListings($location));
             }
 
-            return array_values(array_filter($items, fn (SyncItem $item): bool => $item->kind === Kind::Provider || $this->matches($item, $entry)));
+            return $items;
         }
 
         if ($entry->collectionHandle() !== $this->content->providers) {
@@ -100,6 +96,49 @@ final readonly class ListingSyncEntries
         }
 
         return $items;
+    }
+
+    /**
+     * The listings of one location: its own, then those of the providers there.
+     *
+     * @return list<SyncItem>
+     */
+    private function locationListings(Entry $entry): array
+    {
+        $items = [$this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos)];
+        foreach ($this->providersAt(Values::str($entry->id())) as $provider) {
+            $item = $this->providerItem($provider, $entry);
+            if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
+                $items[] = $item;
+            }
+        }
+
+        return array_values(array_filter($items, fn (SyncItem $item): bool => $item->kind === Kind::Provider || $this->matches($item, $entry)));
+    }
+
+    /**
+     * The published locations below a location in its structure, at any depth.
+     *
+     * @return list<Entry>
+     */
+    private function childLocations(Entry $entry): array
+    {
+        $page = $entry->page();
+        if (! $page instanceof Page) {
+            return [];
+        }
+
+        $pages = $page->flattenedPages();
+        $children = [];
+        foreach (is_iterable($pages) ? $pages : [] as $child) {
+            // Statamic's pages are untyped; each is a page with an entry
+            $location = $child instanceof Page ? $child->entry() : null;
+            if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations && $location->status() === 'published') {
+                $children[] = $location;
+            }
+        }
+
+        return $children;
     }
 
     private function matches(SyncItem $item, Entry $location, ?Entry $person = null): bool

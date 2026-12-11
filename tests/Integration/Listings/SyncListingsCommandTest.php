@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Statamic\Facades\Collection;
+use Statamic\Structures\CollectionStructure;
+use Statamic\Structures\CollectionTree;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
@@ -125,6 +128,30 @@ it('writes live, runs a listing once however often it is asked for, and keeps th
         // The new listing's name is kept, so nothing creates it twice
         ->and(Cache::get(handKey('accounts/102', 'jane_east')))->toBe(['listing' => 'locations/100']);
 });
+
+it("covers a parent location's child locations and their providers, each listing once", function (array $ids): void {
+    ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+    ListingContent::entry('clinical_locations', 'child');
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-child']] + ListingContent::personName());
+    $structure = Collection::findByHandle('clinical_locations')?->structure();
+    $tree = $structure instanceof CollectionStructure ? $structure->makeTree('default', [['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-child']]]]) : null;
+    if (! $tree instanceof CollectionTree) {
+        throw new RuntimeException('The locations are not structured.');
+    }
+
+    $tree->save();
+    ListingContent::listings(['accounts/101' => [], 'accounts/102' => []]);
+
+    [$status, $output] = syncByHand(['entries' => $ids, '--silo' => 'uams']);
+
+    expect($status)->toBe(0)
+        ->and(substr_count($output, 'campus  '))->toBe(1)
+        ->and(substr_count($output, 'campus_child  '))->toBe(1)
+        ->and(substr_count($output, 'jane_child  '))->toBe(1);
+})->with([
+    'the parent alone' => [['clinical_locations-campus']],
+    'the parent and a child it covers' => [['clinical_locations-campus', 'clinical_locations-child']],
+]);
 
 it('runs a listing a queued run has settled', function (): void {
     ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);
