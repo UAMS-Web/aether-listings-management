@@ -55,11 +55,11 @@ it('keeps the count and the pause for another process', function (): void {
     expect(quotaStore($this->path)->pausedUntil())->toBe(0);
 });
 
-it("keeps one day's count for two days", function (): void {
+it("keeps one day's count for nine days, so a week of them can be shown", function (): void {
     Carbon::setTestNow('2026-11-02 00:00:00 America/Los_Angeles');
     quotaStore($this->path)->recordCreate('2026-11-02');
 
-    Carbon::setTestNow(Carbon::now()->addSeconds(172799));
+    Carbon::setTestNow(Carbon::now()->addSeconds(777599));
     expect(quotaStore($this->path)->created('2026-11-02'))->toBe(1);
 
     Carbon::setTestNow(Carbon::now()->addSecond());

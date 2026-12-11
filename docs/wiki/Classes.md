@@ -50,6 +50,8 @@ See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
 | `Listings\ListingSyncRunner` | `run($entryId)` syncs one saved entry, one run at a time. A run whose inputs have not changed since a settled one makes no request. |
 | `Listings\ModeStore` | The modes saved in the Control Panel. The container is given `Laravel\FileModeStore`. |
 | `Listings\ActivityLog` | What runs did, and the listings that need a person. The container is given `Laravel\FileActivityLog`. |
+| `Dashboard\ListingSyncWidget` | The `listing_sync` dashboard widget. |
+| `Listings\SyncOverview`, `Listings\SyncBackoff`, `Laravel\QueuedSyncJobs` | What the widget shows: the figures, when a refused run tries again, and the sync's jobs on the queue. Internal. |
 | `Access\Permissions::MANAGE_SYNC` | The permission that opens the sync's Control Panel pages. |
 | `Listings\ListingSyncEntries` | The listings a saved entry asks for: a location and the providers there, or a provider at each of their locations. |
 | `Listings\ListingEntryMatcher` | The published entry or entry pair behind one Google store code, or null where it is not exactly one. |

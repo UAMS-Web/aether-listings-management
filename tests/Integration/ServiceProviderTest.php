@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use Statamic\Auth\File\User as FileUser;
 use Statamic\Facades\Addon;
 use Statamic\Facades\Permission;
+use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 
 /**
@@ -17,6 +20,21 @@ it('adds no listing sync page or permission with the sync switched off', functio
     Permission::boot();
 
     expect(Permission::all()->keys()->all())->not->toContain('manage listing sync');
+});
+
+it('keeps a dashboard that lists the sync widget loading with the sync switched off', function (): void {
+    $user = User::make();
+
+    if (! $user instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its users in files.');
+    }
+
+    $user->email('super@example.com');
+    $user->makeSuper();
+    $this->actingAs($user);
+    config()->set('statamic.cp.widgets', [['type' => 'listing_sync']]);
+
+    $this->get(Values::str(cp_route('index')).'/dashboard', ['X-Inertia' => 'true'])->assertOk()->assertJsonPath('props.widgets', []);
 });
 
 it('is discovered by Statamic as an add-on', function (): void {

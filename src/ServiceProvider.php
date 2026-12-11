@@ -32,6 +32,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
@@ -109,6 +110,9 @@ class ServiceProvider extends AddonServiceProvider
         $this->bindListingSync();
         // By hand, whatever the switches say: only a silo with a mode is written
         $this->commands([SyncListings::class]);
+        // A dashboard that lists a widget nothing registered fails to load, and a
+        // site's environments share its config: the widget hides itself instead
+        ListingSyncWidget::register();
 
         if ($this->switchedOn('sync')) {
             $this->bootControlPanel();
