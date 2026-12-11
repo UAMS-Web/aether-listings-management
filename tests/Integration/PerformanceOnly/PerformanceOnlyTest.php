@@ -7,11 +7,16 @@ use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Permission;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
+use UAMSWeb\Aether\People\ListingsManagement\Import\SyncedListings;
 use UAMSWeb\Aether\People\ListingsManagement\Performance\MetricSync;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
 
 /**
@@ -61,3 +66,23 @@ it('builds the metrics run with a gateway kept for the process', function (): vo
         ->and(app(Client::class))->toBe(app(Client::class))
         ->and(Artisan::all())->toHaveKey('listings-management:sync-metrics');
 });
+
+it('reads the configured metric accounts even if the host binds different sync silos', function (): void {
+    bindGoogleForTest();
+    $google = new FakeTransport;
+    app()->instance(Transport::class, $google);
+    config()->set('aether-listings-management.silos', [
+        'uams' => ['accounts' => ['location' => 'accounts/7']],
+    ]);
+    app()->instance(Silos::class, Silos::fromConfig([
+        'other' => ['accounts' => ['location' => 'accounts/8']],
+    ], [], false));
+
+    expect(app(SyncedListings::class)->all())->toBe([
+        'listings' => [], 'unmatched' => 0, 'refused' => [],
+    ]);
+    $requests = $google->apiRequests();
+    expect($requests)->toHaveCount(1)
+        ->and(parse_url($requests[0]['url'], PHP_URL_PATH))->toBe('/v1/accounts/7/locations')
+        ->and($requests[0]['method'])->toBe('GET');
+})->covers(ServiceProvider::class);

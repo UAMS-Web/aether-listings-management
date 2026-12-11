@@ -24,6 +24,7 @@ use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\ListingSync\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\ListingSync\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingSyncTestCase;
 
 uses(ListingSyncTestCase::class);
@@ -31,6 +32,7 @@ uses(ListingSyncTestCase::class);
 covers(
     ListingSyncEntries::class,
     ListingSyncRunner::class,
+    ServiceProvider::class,
 );
 
 beforeEach(function (): void {
