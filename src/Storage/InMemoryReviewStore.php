@@ -83,7 +83,7 @@ final class InMemoryReviewStore implements ReviewStore
 
         foreach ($this->reviews[$key] ?? [] as $version => $row) {
             if ($row['review']->replyVersion() <= $through) {
-                $this->reviews[$key][$version]['review'] = $row['review']->withReply(null);
+                $this->reviews[$key][$version] = ['review' => $row['review']->withReply(null)] + $row;
             }
         }
 
