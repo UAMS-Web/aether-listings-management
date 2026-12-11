@@ -203,3 +203,12 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Why.** The job tests the oldest versions the add-on allows, in a throwaway runner, and old versions keep collecting advisories. Two `laravel/framework` advisory ranges also match every release, so the step could not resolve at all.
 
 **Rejected.** Ignoring those two advisory IDs, which breaks again on the next such advisory and leaves entries to remove. Waiting for the ranges to be corrected, which blocks every pull request with no known date.
+
+## 2026-12-11: Listing sync Control Panel state is kept in files under storage
+
+**Decision.** The modes saved in the Control Panel and the sync's activity log are JSON files under `storage/statamic/listings-management`, behind the `ModeStore` and `ActivityLog` interfaces so a host can keep them elsewhere. Silos stay defined in configuration and are shown read-only. The pages and their permission are registered only with `sync.enabled` on. [`UAMS-Web/aether-listings-management#215`](https://github.com/UAMS-Web/aether-listings-management/issues/215).
+
+**Why.** A sync-only site may have no database, clearing the cache would put a silo back to its configured mode, and Statamic's add-on settings page replaces every saved setting when it is saved.
+
+**Rejected.** The cache, which a deploy may clear. A database table, which only the review and performance switches load. The add-on's Statamic settings, which another settings save would drop the modes from. Editing silo definitions in the Control Panel: the site keeps account groups in configuration.
+

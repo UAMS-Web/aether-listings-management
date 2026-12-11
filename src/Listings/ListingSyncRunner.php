@@ -10,11 +10,13 @@ use Illuminate\Support\Facades\Log;
 use Statamic\Entries\Entry;
 use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingIndex;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Sync;
@@ -33,6 +35,7 @@ final readonly class ListingSyncRunner
         private Client $google,
         private Silos $silos,
         private CreateQuotaStore $quotaStore,
+        private ActivityLog $log,
     ) {}
 
     /**
@@ -140,8 +143,19 @@ final readonly class ListingSyncRunner
             return;
         }
 
-        $accounts = $this->google->accountGroups();
-        $index = ListingIndex::fromClient($this->google, array_keys($accounts));
+        try {
+            $accounts = $this->google->accountGroups();
+            $index = ListingIndex::fromClient($this->google, array_keys($accounts));
+        } catch (ApiException $apiException) {
+            // Nothing was reached, so each listing of the run is left in error. A rate limit is retried, so it is not one
+            foreach ($apiException instanceof RateLimitedException ? [] : $pending as [$item, , $mode, , , $entryId]) {
+                // A step with an outcome takes its action from it, so whether it waits is never read
+                // @pest-mutate-ignore: FalseToTrue
+                $this->log->record(new SyncStep($item, $mode, new Outcome($item, $mode, Action::Error, $apiException->getMessage()), null, false), $entryId);
+            }
+
+            throw $apiException;
+        }
         $configuredBudget = config('aether-listings-management.create_budget');
         $quota = new CreateQuota($this->quotaStore, is_numeric($configuredBudget) ? (int) $configuredBudget : CreateQuota::DEFAULT_BUDGET);
         $sync = new Sync($this->google, $silos, $index, quota: $quota);
@@ -154,7 +168,7 @@ final readonly class ListingSyncRunner
             if ($mode === Mode::Live && $awaitingInventory && $listings === [] && isset($accounts[$account])) {
                 Log::info('New listing is not yet visible in Google inventory.', ['entry' => $entryId, 'store_code' => $item->storeCode]);
 
-                yield new SyncStep($item, $mode, null, 'New listing is not yet visible in Google inventory', true);
+                yield $this->logged(new SyncStep($item, $mode, null, 'New listing is not yet visible in Google inventory', true), $entryId);
 
                 continue;
             }
@@ -164,7 +178,7 @@ final readonly class ListingSyncRunner
                 || ($awaitingInventory && count($listings) === 1 && $name !== ($state['listing'] ?? null))) {
                 Log::warning('Listing sync needs review before writing.', ['entry' => $entryId, 'store_code' => $item->storeCode]);
 
-                yield new SyncStep($item, $mode, null, 'Listing sync needs review before writing', false);
+                yield $this->logged(new SyncStep($item, $mode, null, 'Listing sync needs review before writing', false), $entryId);
 
                 continue;
             }
@@ -201,8 +215,15 @@ final readonly class ListingSyncRunner
                 Cache::forever($key, [...$kept, 'listing' => $outcome->listingName]);
             }
 
-            yield new SyncStep($item, $mode, $outcome, null, false);
+            yield $this->logged(new SyncStep($item, $mode, $outcome, null, false), $entryId);
         }
+    }
+
+    private function logged(SyncStep $step, string $entryId): SyncStep
+    {
+        $this->log->record($step, $entryId);
+
+        return $step;
     }
 
     /**
