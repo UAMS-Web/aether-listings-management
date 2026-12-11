@@ -80,6 +80,8 @@ final readonly class FileActivityLog implements ActivityLog
         $counts = [];
 
         foreach (Values::arr($this->file->read()['times'] ?? null) as $action => $times) {
+            // The keys are action names; the cast says so to the analyzer and changes nothing
+            // @pest-mutate-ignore: RemoveStringCast
             $counts[(string) $action] = \count(self::after(Values::arr($times), $since));
         }
 
@@ -103,11 +105,11 @@ final readonly class FileActivityLog implements ActivityLog
 
     /**
      * @param  array<array-key, mixed>  $times  Unix times.
-     * @return list<mixed> The times after one.
+     * @return array<array-key, mixed> The times after one.
      */
     private static function after(array $times, int $since): array
     {
-        return array_values(array_filter($times, static fn (mixed $time): bool => $time > $since));
+        return array_filter($times, static fn (mixed $time): bool => $time > $since);
     }
 
     /**

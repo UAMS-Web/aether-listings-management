@@ -61,7 +61,7 @@ final readonly class SyncOverview
         }
 
         return [
-            'status' => $this->status($now, $resume, $jobs['running'] ?? 0),
+            'status' => $this->status($now, $resume, (bool) ($jobs['running'] ?? false)),
             'quota' => [
                 'today' => $this->quotaStore->created(CreateQuota::day($now)),
                 'budget' => $quota->budget(),
@@ -79,7 +79,7 @@ final readonly class SyncOverview
      *
      * @return array{state: string, label: string, detail: string}
      */
-    private function status(int $now, ?int $resume, int $running): array
+    private function status(int $now, ?int $resume, bool $running): array
     {
         $modes = array_map(fn (int|string $silo): Mode => $this->silos->mode((string) $silo), array_keys($this->silos->silos));
         $on = array_filter($modes, static fn (Mode $mode): bool => $mode !== Mode::Off);
@@ -100,11 +100,11 @@ final readonly class SyncOverview
             return self::state('paused', 'Creates paused until '.self::at($resume).' (resets at Pacific midnight)', $left.' left');
         }
 
-        if (! \in_array(Mode::Live, $on, true)) {
+        if (array_filter($on, static fn (Mode $mode): bool => $mode === Mode::Live) === []) {
             return self::state('dry-run', 'Dry run');
         }
 
-        return $running > 0 ? self::state('running', 'Running') : self::state('idle', 'Idle');
+        return $running ? self::state('running', 'Running') : self::state('idle', 'Idle');
     }
 
     /**

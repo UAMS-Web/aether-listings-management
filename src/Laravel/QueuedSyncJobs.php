@@ -56,8 +56,7 @@ final readonly class QueuedSyncJobs
         $config = 'queue.connections.'.$driver->getConnectionName();
         $table = Values::str(config($config.'.table')) ?: 'jobs';
         $retryAfter = config($config.'.retry_after', 60);
-        // A job reserved this long ago was lost by its worker, and may be run again
-        $lost = is_numeric($retryAfter) ? now()->getTimestamp() - (int) $retryAfter : 0;
+        $now = now()->getTimestamp();
         $waiting = [];
         $running = 0;
 
@@ -70,7 +69,8 @@ final readonly class QueuedSyncJobs
 
             $reserved = $job['reserved_at'] ?? null;
 
-            if ($reserved === null || self::time($reserved) <= $lost) {
+            // A job reserved that long ago was lost by its worker, and may be run again
+            if ($reserved === null || (is_numeric($retryAfter) && self::time($reserved) <= $now - (int) $retryAfter)) {
                 $waiting[] = self::time($job['available_at'] ?? null);
             } else {
                 $running++;

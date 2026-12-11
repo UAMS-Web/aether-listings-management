@@ -51,8 +51,8 @@ final readonly class SyncBackoff
      */
     public function record(int $until): void
     {
-        if ($until > $this->until()) {
-            Cache::put(self::KEY, $until, Date::createFromTimestamp($until));
-        }
+        $latest = max($until, $this->until());
+
+        Cache::put(self::KEY, $latest, Date::createFromTimestamp($latest));
     }
 }
