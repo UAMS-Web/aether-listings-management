@@ -1,0 +1,363 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
+use Statamic\Auth\File\Role as FileRole;
+use Statamic\Auth\File\User as FileUser;
+use Statamic\CP\Navigation\Nav as Navigation;
+use Statamic\CP\Navigation\NavItem;
+use Statamic\Facades\CP\Nav;
+use Statamic\Facades\CP\Toast;
+use Statamic\Facades\Role;
+use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Kind;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
+
+/**
+ * The listing sync's Control Panel pages, and the modes and log behind them.
+ *
+ * @command  vendor/bin/pest tests/Integration/Sync/ControlPanelTest.php
+ */
+covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class);
+
+beforeEach(function (): void {
+    ListingContent::site();
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    config()->set('queue.default', 'database');
+});
+
+/**
+ * Sign in a user whose only permissions are these, from a role held in memory.
+ */
+function panelUser(string ...$permissions): void
+{
+    $role = Role::make();
+    $user = User::make();
+
+    if (! $role instanceof FileRole || ! $user instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its roles and users in files.');
+    }
+
+    $role->handle('sync-editor');
+    $role->permissions(['access cp', ...$permissions]);
+    Role::shouldReceive('find')->andReturn($role);
+    $user->id('sync-editor');
+    $user->email('editor@example.com');
+    $user->assignRole('sync-editor');
+
+    test()->actingAs($user);
+}
+
+/**
+ * A file in this test's own state directory.
+ */
+function statePath(string $name): string
+{
+    return Values::str(config('aether-listings-management.state_path')).'/'.$name;
+}
+
+/**
+ * The address of one of the add-on's Control Panel routes.
+ */
+function panelUrl(string $name): string
+{
+    return Values::str(cp_route('listings-management.'.$name));
+}
+
+/**
+ * The properties a Control Panel page was given.
+ *
+ * @return array<array-key, mixed>
+ */
+function pageProps(string $url, string $component): array
+{
+    $page = Values::arr(test()->get($url, ['X-Inertia' => 'true'])->assertOk()->json());
+
+    expect($page['component'] ?? null)->toBe('listings-management::'.$component);
+
+    return Values::arr($page['props'] ?? null);
+}
+
+/**
+ * A step as the sync yields it.
+ */
+function loggedStep(string $code, ?Action $action, bool $written = false, string $reason = 'Because', ?string $silo = 'uams', bool $waiting = false): SyncStep
+{
+    $item = new SyncItem($code, Kind::Location, $silo);
+    $outcome = $action instanceof Action ? new Outcome($item, Mode::Live, $action, $reason, written: $written) : null;
+
+    return new SyncStep($item, Mode::Live, $outcome, $outcome instanceof Outcome ? null : $reason, $waiting);
+}
+
+/**
+ * @param  list<array<array-key, mixed>>  $entries
+ * @return list<mixed>
+ */
+function loggedCodes(array $entries): array
+{
+    return array_column($entries, 'store_code');
+}
+
+it('shows neither page, and takes no save, from a user without the permission', function (string $method, string $route): void {
+    panelUser();
+
+    $this->json($method, Values::str(cp_route($route)), ['modes' => ['uams' => 'off']])->assertForbidden();
+
+    expect(app(ModeStore::class)->all())->toBe([]);
+})->with([
+    'the settings' => ['GET', 'listings-management.settings'],
+    'the log' => ['GET', 'listings-management.activity'],
+    'a save' => ['POST', 'listings-management.settings.update'],
+    'queue-all' => ['POST', 'listings-management.queue-all'],
+]);
+
+it('shows each silo with its mode and says only whether the credentials are set', function (): void {
+    panelUser('manage listing sync');
+    config()->set('aether-listings-management.credentials', ['client_id' => 'client-id-value', 'client_secret' => 'client-secret-value', 'refresh_token' => 'refresh-token-value']);
+
+    $props = pageProps(panelUrl('settings'), 'Settings');
+
+    expect($props['silos'])->toBe([
+        ['name' => 'uams', 'brand' => null, 'providerAccount' => 'accounts/102', 'locationAccount' => 'accounts/101', 'mode' => 'live'],
+        ['name' => 'partner', 'brand' => 'partner', 'providerAccount' => 'accounts/202', 'locationAccount' => 'accounts/201', 'mode' => 'off'],
+    ])
+        ->and([$props['credentialsSet'], $props['production'], $props['unreadable']])->toBe([true, true, false])
+        ->and([$props['saveUrl'], $props['queueUrl'], $props['activityUrl']])->toBe([panelUrl('settings.update'), panelUrl('queue-all'), panelUrl('activity')])
+        ->and(json_encode($props))->not->toContain('client-id-value', 'client-secret-value', 'refresh-token-value');
+});
+
+it('has a mode saved on the page take effect on the next run', function (): void {
+    panelUser('manage listing sync');
+    $google = ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);
+
+    $this->post(panelUrl('settings.update'), ['modes' => ['uams' => 'off', 'partner' => 'dry-run', 'nobody' => 'live']])->assertRedirect();
+    app(ListingSyncRunner::class)->run('clinical_locations-west');
+
+    expect($google->requests)->toBe([])
+        ->and(app(ModeStore::class)->all())->toBe(['uams' => 'off', 'partner' => 'dry-run'])
+        ->and(app(Silos::class)->mode('uams'))->toBe(Mode::Off)
+        ->and(app(Silos::class)->mode('partner'))->toBe(Mode::DryRun);
+
+    $this->post(panelUrl('settings.update'), ['modes' => ['uams' => 'live']])->assertRedirect();
+    app(ListingSyncRunner::class)->run('clinical_locations-west');
+
+    expect(ListingContent::sent($google, 'PATCH', '/locations/1'))->toHaveCount(1);
+});
+
+it('refuses a mode that is none', function (mixed $modes): void {
+    panelUser('manage listing sync');
+
+    $this->postJson(panelUrl('settings.update'), ['modes' => $modes])->assertUnprocessable();
+
+    expect(app(ModeStore::class)->all())->toBe([]);
+})->with(['an unknown one' => [['uams' => 'on']], 'not a list' => ['live'], 'nothing' => [[]]]);
+
+it('turns every silo off while the saved modes cannot be read, and says so', function (): void {
+    panelUser('manage listing sync');
+    app(ModeStore::class)->save(['uams' => 'live']);
+    File::put(statePath('modes.json'), 'not json');
+    $spy = Log::spy();
+
+    expect(app(Silos::class)->mode('uams'))->toBe(Mode::Off)
+        ->and(pageProps(panelUrl('settings'), 'Settings')['unreadable'])->toBeTrue();
+    $spy->shouldHaveReceived('error')->with('Saved listing sync modes could not be read, so every silo is off.');
+});
+
+it('keeps its files under storage where no directory is named', function (): void {
+    config()->set('aether-listings-management.state_path');
+    File::delete(storage_path('statamic/listings-management/modes.json'));
+
+    app(ModeStore::class)->save(['uams' => 'off']);
+
+    expect(File::get(storage_path('statamic/listings-management/modes.json')))->toBe('{"uams":"off"}');
+    File::delete(storage_path('statamic/listings-management/modes.json'));
+});
+
+it('queues everything from the page', function (): void {
+    panelUser('manage listing sync');
+    Bus::fake([SyncListingEntry::class]);
+
+    $this->post(panelUrl('queue-all'))->assertRedirect();
+
+    Bus::assertDispatchedTimes(SyncListingEntry::class, 1);
+});
+
+it('says what queue-all did', function (string $connection, string $mode, string $said): void {
+    panelUser('manage listing sync');
+    Bus::fake([SyncListingEntry::class]);
+    config()->set('queue.default', $connection);
+    app(ModeStore::class)->save(['uams' => $mode]);
+
+    $this->post(panelUrl('queue-all'))->assertRedirect();
+
+    expect(json_encode(Toast::toArray()))->toContain($said);
+})->with([
+    'queued' => ['database', 'live', 'Queued a sync for 1 providers and locations.'],
+    'silos off' => ['database', 'off', 'Nothing to queue'],
+    'no worker queue' => ['sync', 'live', 'keeps no jobs'],
+]);
+
+it('keeps every review and error entry through more routine entries than the log keeps, until a settled run', function (): void {
+    $log = app(ActivityLog::class);
+    $log->record(loggedStep('a', Action::Review), 'one');
+    $log->record(loggedStep('b', Action::Error), 'two');
+    $log->record(loggedStep('c', null), 'three');
+
+    for ($i = 0; $i <= FileActivityLog::RECENT; $i++) {
+        $log->record(loggedStep('routine-'.$i, Action::Update, true), 'many');
+    }
+
+    expect(loggedCodes($log->attention()))->toBe(['c', 'b', 'a'])
+        ->and($log->recent())->toHaveCount(FileActivityLog::RECENT)
+        ->and(loggedCodes($log->recent())[0])->toBe('routine-'.FileActivityLog::RECENT);
+
+    // A dry run and a wait settle nothing
+    $log->record(loggedStep('a', Action::Update), 'one');
+    $log->record(loggedStep('b', null, waiting: true), 'two');
+
+    expect(loggedCodes($log->attention()))->toBe(['c', 'b', 'a']);
+
+    $log->record(loggedStep('a', Action::Update, true), 'one');
+    $log->record(loggedStep('b', Action::Noop), 'two');
+    $log->record(loggedStep('c', Action::Skip), 'three');
+
+    expect($log->attention())->toBe([])
+        // A listing that already matched has no line of its own
+        ->and(loggedCodes(array_slice($log->recent(), 0, 3)))->toBe(['c', 'a', 'b']);
+});
+
+it('holds one entry a store code, the newest, and no more than the limit', function (): void {
+    $log = app(ActivityLog::class);
+    $log->record(loggedStep('1', Action::Review, reason: 'first'), 'one');
+    $log->record(loggedStep('2', Action::Review), 'two');
+    $log->record(loggedStep('1', Action::Error, reason: 'second'), 'one');
+
+    expect(loggedCodes($log->attention()))->toBe(['1', '2'])->and($log->attention()[0]['reason'])->toBe('second');
+
+    File::put(statePath('activity.json'), (string) json_encode(['attention' => array_fill_keys(
+        array_map(static fn (int $i): string => 'held-'.$i, range(1, FileActivityLog::ATTENTION)),
+        ['store_code' => 'old'],
+    )]));
+    $log->record(loggedStep('new', Action::Review), 'new');
+
+    expect($log->attention())->toHaveCount(FileActivityLog::ATTENTION)->and(loggedCodes($log->attention())[0])->toBe('new');
+});
+
+it('writes each entry in full, with no credential', function (): void {
+    config()->set('aether-listings-management.credentials', ['client_id' => 'the-id', 'client_secret' => 'the-secret', 'refresh_token' => 'the-token']);
+    $this->travelTo('2030-01-02 03:04:05 UTC');
+    $log = app(ActivityLog::class);
+
+    $log->record(loggedStep('west', Action::Error, reason: 'Refused the-id the-secret the-token'), 'clinical_locations-west');
+    $log->record(loggedStep('east', null, silo: null, waiting: true), 'clinical_locations-east');
+
+    $entry = ['time' => 1893553445, 'store_code' => 'west', 'silo' => 'uams', 'mode' => 'live', 'action' => 'error', 'reason' => 'Refused [redacted] [redacted] [redacted]', 'entry' => 'clinical_locations-west'];
+
+    expect($log->attention())->toBe([$entry])
+        ->and($log->recent())->toBe([['time' => 1893553445, 'store_code' => 'east', 'silo' => '', 'mode' => 'live', 'action' => 'skip', 'reason' => 'Because', 'entry' => 'clinical_locations-east'], $entry]);
+});
+
+it('starts over from a log it cannot read, and never fails a run', function (): void {
+    $log = app(ActivityLog::class);
+    $path = statePath('activity.json');
+    File::ensureDirectoryExists(dirname($path));
+    File::put($path, 'not json');
+    $spy = Log::spy();
+
+    expect($log->recent())->toBe([]);
+    $log->record(loggedStep('west', Action::Update, true), 'one');
+    expect(loggedCodes($log->recent()))->toBe(['west']);
+    $spy->shouldHaveReceived('warning')->with('Listing sync activity log could not be read, so it starts over.');
+
+    // A reason that is no text cannot be written
+    $log->record(loggedStep('east', Action::Update, true, "\xB1"), 'two');
+
+    expect(loggedCodes($log->recent()))->toBe(['west']);
+    $spy->shouldHaveReceived('error')->withArgs(static fn (string $message, array $context): bool => $message === 'Listing sync activity could not be logged.'
+        && $context['entry'] === 'two' && $context['store_code'] === 'east' && $context['error'] !== '');
+});
+
+it('logs what a run did and lists it by action and silo', function (): void {
+    panelUser('manage listing sync');
+    config()->set('app.timezone', 'America/Chicago');
+    $this->travelTo('2030-01-02 15:04:00 UTC');
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);
+
+    app(ListingSyncRunner::class)->run('clinical_locations-west');
+    app(ActivityLog::class)->record(loggedStep('far', Action::Review, silo: 'partner'), 'far');
+
+    $url = panelUrl('activity');
+    $all = pageProps($url, 'Activity');
+    $listed = static fn (array $props, string $list): array => loggedCodes(array_values(array_map(Values::arr(...), Values::arr($props[$list] ?? null))));
+
+    expect($listed($all, 'recent'))->toBe(['far', 'west'])
+        ->and(Values::arr(Values::arr($all['recent'])[1] ?? null))->toMatchArray(['time' => '2030-01-02 09:04', 'action' => 'update', 'silo' => 'uams', 'entry' => 'clinical_locations-west'])
+        ->and($all['actions'])->toBe(['skip', 'update', 'create', 'review', 'error', 'deferred'])
+        ->and($all['silos'])->toBe(['uams', 'partner'])
+        ->and([$all['action'], $all['silo'], $all['url'], $all['settingsUrl']])->toBe(['', '', $url, panelUrl('settings')]);
+
+    $reviews = pageProps($url.'?action=review', 'Activity');
+    $ours = pageProps($url.'?silo=uams', 'Activity');
+    $neither = pageProps($url.'?action=review&silo=uams', 'Activity');
+    $unknown = pageProps($url.'?action=nothing', 'Activity');
+
+    expect([$listed($reviews, 'recent'), $listed($reviews, 'attention'), $reviews['action']])->toBe([['far'], ['far'], 'review'])
+        ->and([$listed($ours, 'recent'), $listed($ours, 'attention'), $ours['silo']])->toBe([['west'], [], 'uams'])
+        ->and([$listed($neither, 'recent'), $listed($neither, 'attention')])->toBe([[], []])
+        ->and($listed($unknown, 'recent'))->toBe(['far', 'west']);
+});
+
+it('records a listing held back for a person', function (): void {
+    ListingContent::listings([]);
+    config()->set('aether-listings-management.silos.uams.accounts.location', 'accounts/999');
+
+    app(ListingSyncRunner::class)->run('clinical_locations-west');
+
+    expect(loggedCodes(app(ActivityLog::class)->attention()))->toBe(['west']);
+});
+
+it('lists its two pages in the navigation behind the permission', function (): void {
+    // The real navigation in place of the test case's mock
+    Nav::swap($nav = new Navigation);
+    new ServiceProvider(app())->bootAddon();
+    $registered = static fn (string $property): array => Values::arr(new ReflectionProperty($nav, $property)->getValue($nav));
+
+    foreach ($registered('extensions') as $extend) {
+        if ($extend instanceof Closure) {
+            $extend($nav);
+        }
+    }
+
+    $listed = [];
+
+    foreach ($registered('items') as $item) {
+        if ($item instanceof NavItem) {
+            $listed[] = [$item->display(), $item->section(), $item->url(), $item->icon() !== '', data_get($item->authorization(), 'ability')];
+        }
+    }
+
+    expect($listed)->toBe([
+        ['Listing sync', 'Tools', panelUrl('settings'), true, 'manage listing sync'],
+        ['Listing sync log', 'Tools', panelUrl('activity'), true, 'manage listing sync'],
+    ]);
+});

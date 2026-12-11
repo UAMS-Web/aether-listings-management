@@ -115,9 +115,9 @@ final class SyncListings extends Command
         foreach ($steps as $step) {
             $outcome = $step->outcome;
             // A listing Google does not show yet needs only another run, not a person
-            $action = $outcome->action ?? ($step->waiting ? Action::Skip : Action::Review);
+            $action = $step->action();
             $counts[$action->value] = ($counts[$action->value] ?? 0) + 1;
-            $this->line(implode('  ', [$step->item->storeCode, $step->item->silo, $step->mode->value, $action->value, $outcome->reason ?? $step->held]));
+            $this->line(implode('  ', [$step->item->storeCode, $step->item->silo, $step->mode->value, $action->value, $step->reason()]));
             $failed = $failed || $action === Action::Review || $action === Action::Error;
 
             // Only a create held for the day has a time to resume at

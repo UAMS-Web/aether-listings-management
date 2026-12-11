@@ -11,6 +11,9 @@ use Statamic\Facades\Permission;
  */
 final class Permissions
 {
+    /** Opens the listing sync's settings and activity log. */
+    public const string MANAGE_SYNC = 'manage listing sync';
+
     /**
      * The review permissions and their labels, `view reviews` first and the six it nests after it.
      *
@@ -27,6 +30,18 @@ final class Permissions
             'flag reviews as needing a reply' => 'Flag reviews as needing a reply',
             'manage review reply templates' => 'Manage reply templates',
         ];
+    }
+
+    /**
+     * Add the listing sync's permission to the role editor, in the same group.
+     */
+    public static function registerSync(): void
+    {
+        Permission::extend(static function (): void {
+            Permission::group('listings_management', 'Google Business Profile', static function (): void {
+                Permission::register(self::MANAGE_SYNC)->label('Manage the listing sync and read its log');
+            });
+        });
     }
 
     /**

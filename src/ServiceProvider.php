@@ -8,8 +8,12 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
+use Statamic\CP\Navigation\Nav as Navigation;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
+use Statamic\Facades\CP\Nav;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
@@ -28,14 +32,21 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
@@ -100,6 +111,7 @@ class ServiceProvider extends AddonServiceProvider
         $this->commands([SyncListings::class]);
 
         if ($this->switchedOn('sync')) {
+            $this->bootControlPanel();
             Event::listen([EntrySaved::class, EntryScheduleReached::class], DispatchListingSync::class);
         }
 
@@ -155,6 +167,44 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
+     * Add the listing sync's pages to the Control Panel, behind their permission.
+     */
+    private function bootControlPanel(): void
+    {
+        Permissions::registerSync();
+
+        $this->registerCpRoutes(static function (): void {
+            Route::middleware('can:'.Permissions::MANAGE_SYNC)->prefix('listings-management')->name('listings-management.')->group(static function (): void {
+                Route::get('settings', [SettingsController::class, 'edit'])->name('settings');
+                Route::post('settings', [SettingsController::class, 'update'])->name('settings.update');
+                Route::post('queue-all', [SettingsController::class, 'queueAll'])->name('queue-all');
+                Route::get('activity', [ActivityController::class, 'index'])->name('activity');
+            });
+        });
+
+        Nav::extend(static function (Navigation $nav): void {
+            foreach (['Listing sync' => 'listings-management.settings', 'Listing sync log' => 'listings-management.activity'] as $name => $route) {
+                $item = $nav->create($name);
+
+                $item->section('Tools');
+                $item->route($route);
+                $item->icon('sync');
+                $item->can(Permissions::MANAGE_SYNC);
+            }
+        });
+    }
+
+    /**
+     * A file of the add-on's own state, under storage unless the host names a directory.
+     */
+    private static function stateFile(string $name): StateFile
+    {
+        $directory = Values::str(config('aether-listings-management.state_path'));
+
+        return new StateFile(($directory === '' ? storage_path('statamic/listings-management') : $directory).'/'.$name);
+    }
+
+    /**
      * Bind the listing sync and the match from a Google listing to its entries,
      * each only where the site has not. Nothing is built until it is asked for.
      */
@@ -170,14 +220,31 @@ class ServiceProvider extends AddonServiceProvider
             $app->make(Transport::class),
         ), true);
 
-        $this->app->bindIf(Silos::class, static fn (): Silos => Silos::fromConfig(
-            config('aether-listings-management.silos'),
-            config('aether-listings-management.modes'),
-            Mode::isProductionHost(
-                Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
-                Values::str(config('aether-listings-management.production_host')),
-            ),
-        ));
+        $this->app->bindIf(ModeStore::class, static fn (): ModeStore => new FileModeStore(self::stateFile('modes.json')));
+        $this->app->bindIf(ActivityLog::class, static function (Application $app): ActivityLog {
+            $credentials = $app->make(Credentials::class);
+
+            return new FileActivityLog(self::stateFile('activity.json'), [$credentials->clientId, $credentials->clientSecret, $credentials->refreshToken]);
+        });
+
+        $this->app->bindIf(Silos::class, static function (Application $app): Silos {
+            $silos = Silos::fromConfig(
+                config('aether-listings-management.silos'),
+                config('aether-listings-management.modes'),
+                Mode::isProductionHost(
+                    Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
+                    Values::str(config('aether-listings-management.production_host')),
+                ),
+            );
+            $saved = $app->make(ModeStore::class)->all();
+
+            // What was saved may have turned a silo off, so none runs until it reads again
+            if ($saved === null) {
+                Log::error('Saved listing sync modes could not be read, so every silo is off.');
+            }
+
+            return new Silos($silos->silos, $saved === null ? [] : array_replace($silos->modes, $saved), $silos->isProduction);
+        });
 
         $this->app->bindIf(ProviderEligibility::class, EveryProviderQualifies::class);
 

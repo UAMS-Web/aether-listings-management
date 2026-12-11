@@ -1,0 +1,61 @@
+<script setup>
+import { reactive, ref } from 'vue'
+import { Head, Link, router } from '@statamic/cms/inertia'
+import { Alert, Button, Header, Panel, Select, Table, TableCell, TableColumn, TableColumns, TableRow, TableRows, Text } from '@statamic/cms/ui'
+
+const props = defineProps(['silos', 'production', 'credentialsSet', 'unreadable', 'saveUrl', 'queueUrl', 'activityUrl'])
+
+const modes = reactive(Object.fromEntries(props.silos.map((silo) => [silo.name, silo.mode])))
+const busy = ref(false)
+const options = [
+    { value: 'off', label: 'Off' },
+    { value: 'dry-run', label: 'Dry run' },
+    { value: 'live', label: 'Live' },
+]
+
+function post(url, data = {}) {
+    busy.value = true
+    router.post(url, data, { preserveScroll: true, onFinish: () => (busy.value = false) })
+}
+</script>
+
+<template>
+    <Head title="Listing sync" />
+
+    <Header title="Listing sync" icon="sync">
+        <Link :href="activityUrl">Activity log</Link>
+        <Button variant="primary" text="Save modes" :disabled="busy || !silos.length" @click="post(saveUrl, { modes })" />
+    </Header>
+
+    <Alert v-if="unreadable" variant="error" text="The saved modes could not be read, so every silo is off. Save them again." />
+    <Alert v-if="!credentialsSet" variant="warning" text="The Google credentials are not all set in the environment, so nothing is synced." />
+    <Alert v-if="!production" text="This site is not production: a silo set to Live runs as a dry run here." />
+
+    <Panel heading="Silos" subheading="A dry run logs what would change and writes nothing. The silos themselves are defined in configuration.">
+        <Text v-if="!silos.length" text="No silo is configured." />
+        <Table v-else>
+            <TableColumns>
+                <TableColumn>Silo</TableColumn>
+                <TableColumn>Brand</TableColumn>
+                <TableColumn>Provider account group</TableColumn>
+                <TableColumn>Location account group</TableColumn>
+                <TableColumn>Mode</TableColumn>
+            </TableColumns>
+            <TableRows>
+                <TableRow v-for="silo in silos" :key="silo.name">
+                    <TableCell>{{ silo.name }}</TableCell>
+                    <TableCell>{{ silo.brand ?? 'Default' }}</TableCell>
+                    <TableCell>{{ silo.providerAccount || 'Not set' }}</TableCell>
+                    <TableCell>{{ silo.locationAccount || 'Not set' }}</TableCell>
+                    <TableCell>
+                        <Select v-model="modes[silo.name]" :options="options" :aria-label="`Mode of ${silo.name}`" />
+                    </TableCell>
+                </TableRow>
+            </TableRows>
+        </Table>
+    </Panel>
+
+    <Panel heading="Sync every provider and location" subheading="Queues each one, spaced out, in the saved modes. Use it for a first run, or to check every listing against Google again.">
+        <Button text="Queue a sync of everything" :disabled="busy" @click="post(queueUrl)" />
+    </Panel>
+</template>

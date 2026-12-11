@@ -15,7 +15,7 @@ No credential or account group identifier belongs in the file shipped with the a
 | `credentials.refresh_token` | text | `GOOGLE_BUSINESS_PROFILE_REFRESH_TOKEN`, else empty | A refresh token granted for the Business Profile scope. With any of the three missing, nothing is synced. |
 | `production_host` | host name | `BUSINESS_PROFILE_PRODUCTION_HOST`, else empty | The host a live silo writes from. Anywhere else a live silo runs as a dry run. Empty means no host is production, so nothing is ever written. Compared without letter case. |
 | `silos` | map of silo name to silo | empty | One brand's pair of Google account groups each. See [Silos](#silos). A location whose brand has no silo is never synced. |
-| `modes` | map of silo name to `off`, `dry-run` or `live` | empty | Each silo's mode. A silo with no mode, or a value that is not one of the three, is off. |
+| `modes` | map of silo name to `off`, `dry-run` or `live` | empty | Each silo's mode, unless one is saved on the Control Panel settings page. A silo with no mode, or a value that is not one of the three, is off. |
 | `create_budget` | whole number | `90` | The most listings created in one Pacific day. Updates do not count. See [Living with the daily create limit](Living-with-the-daily-create-limit.md). |
 | `mapping` | map | see [Mapping](#mapping) | Which entry field each part of a listing is read from. |
 | `content.locations`, `content.providers`, `content.organizations` | collection handles | `clinical_locations`, `people`, `organizations` | The collections listings are made from. |
@@ -34,6 +34,15 @@ With `sync.enabled` on (`BUSINESS_PROFILE_SYNC_ENABLED`), saving a published ent
 A site that listens for these events itself removes its listener when it switches this on, or both queue a sync. It keeps its own job class until the jobs already queued have run, since a worker cannot run a job whose class is gone.
 
 To sync by hand, run `php please listings-management:sync` with the ids of location or provider entries, or with `--all` for every published one. `--silo=<name>` limits the run to one silo, and `--dry-run` runs every silo that is not off as a dry run. It prints one line for each listing and exits non-zero for an error, a review or a stop. It refuses to start while a queued sync holds the lock, and stops at a rate limit or at the daily create pause, saying when creates resume. It neither reads nor writes the fingerprint a queued run skips on, so a listing the queue has settled is checked again. A run that is killed leaves the lock for up to an hour, and queued syncs wait it out. It does not need `sync.enabled`.
+
+## Control Panel
+
+With `sync.enabled` on, two pages are listed under Tools, both opened by the `manage listing sync` permission. No role has it until one is given it.
+
+- **Listing sync** shows each configured silo with its account groups and sets its mode to off, dry run or live. A saved mode wins over `modes` in configuration and takes effect on the next run. Silos are defined in configuration only. The page says whether the credentials are set and never shows them. It also queues a sync of every published location and provider.
+- **Listing sync log** lists what runs did, newest first, up to 300 entries, filtered by action and silo. A listing that already matched is not listed. A listing left for review or in error is also held under Needs attention, one entry a store code and at most 1,000, until a later run for that store code settles. A dry run is logged and settles nothing it would have changed.
+
+The saved modes and the log are two files in `storage/statamic/listings-management`, or in the directory `state_path` names. A deploy has to keep that directory, and servers that do not share storage each keep their own: bind `Listings\ModeStore` and `Listings\ActivityLog` to keep them elsewhere. While the saved modes cannot be read, every silo is off.
 
 `Listings\QueueAllListings::queue()` queues every published location and provider, spaced so that no more than `sync.per_minute` jobs (4 by default) start in a minute. Each of those jobs checks Google even where nothing changed here since the listing was last settled. It returns how many entries the pass covers, 0 with every silo off, or null where the queue connection keeps no jobs. An entry still waiting from an earlier pass is not queued again, and a save is queued as usual while a pass is waiting.
 

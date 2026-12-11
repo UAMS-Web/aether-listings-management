@@ -118,6 +118,12 @@ return [
     'modes' => [],
 
     /*
+    | Where the modes saved in the Control Panel and the activity log are kept.
+    | Null is `storage/statamic/listings-management`. A deploy has to keep it.
+    */
+    'state_path' => null,
+
+    /*
     | The most listings created in one Pacific day. Google refuses creates for
     | the rest of the day once its own limit is used (102 were accepted on
     | 2026-10-30 before the rest were refused), so this stays below it and a

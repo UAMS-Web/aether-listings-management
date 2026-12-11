@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\Tests;
 
 use Illuminate\Foundation\Application;
+use Statamic\Facades\CP\Nav;
 use Statamic\Testing\AddonTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 
@@ -20,6 +21,20 @@ abstract class TestCase extends AddonTestCase
      * @var string Class name of this add-on's service provider.
      */
     protected string $addonServiceProvider = ServiceProvider::class;
+
+    /**
+     * Keep this test's saved modes and activity log to itself, and let a test
+     * boot the provider again.
+     */
+    #[\Override]
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('aether-listings-management.state_path', sys_get_temp_dir().'/alm-state-'.bin2hex(random_bytes(8)));
+        // Statamic's test case stands a mock in for the navigation, which a second boot extends
+        Nav::shouldReceive('extend');
+    }
 
     /**
      * Give each parallel worker its own license-check cache, after Statamic's

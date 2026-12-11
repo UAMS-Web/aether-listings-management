@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Listings;
 
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
@@ -28,4 +29,21 @@ final readonly class SyncStep
         public ?string $held,
         public bool $waiting,
     ) {}
+
+    /**
+     * What was decided: for a listing the sync never reached, a skip where it is
+     * only waiting and a review where a person has to look.
+     */
+    public function action(): Action
+    {
+        return $this->outcome->action ?? ($this->waiting ? Action::Skip : Action::Review);
+    }
+
+    /**
+     * Why, written for a person.
+     */
+    public function reason(): string
+    {
+        return $this->outcome->reason ?? (string) $this->held;
+    }
 }
