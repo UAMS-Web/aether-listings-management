@@ -61,12 +61,13 @@ final class SettingsController extends CpController
     {
         $request->validate(['modes' => ['present', 'array'], 'modes.*' => [Rule::enum(Mode::class)]]);
 
+        // Saved modes that cannot be read have every silo off, and a save keeps it so for the rest
+        $saved = $modes->all() ?? array_map(static fn (): string => Mode::Off->value, $silos->silos);
         // The rule above leaves only strings, which this narrows the type to
         // @pest-mutate-ignore: UnwrapArrayMap
         $posted = array_map(Values::str(...), array_intersect_key(Values::arr($request->input('modes')), $silos->silos));
 
-        // If the file is unreadable, keep every silo that was not edited off.
-        $modes->save($posted, array_fill_keys(array_keys($silos->silos), Mode::Off->value));
+        $modes->save(array_replace($saved, $posted));
         Toast::success('Silo modes saved.');
 
         return back();

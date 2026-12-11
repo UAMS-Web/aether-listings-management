@@ -125,8 +125,7 @@ final class Client
         }
 
         // Sign the request, and mark a JSON body
-        $token = $this->accessToken();
-        $headers = ['Authorization' => 'Bearer '.$token];
+        $headers = ['Authorization' => 'Bearer '.$this->accessToken()];
         if ($body !== null) {
             $headers['Content-Type'] = 'application/json';
         }
@@ -152,7 +151,6 @@ final class Client
 
         // Google's message is often generic ("Request contains an invalid argument"); the cause is in the details
         $failure = 'Google API '.$method.' failed ('.$response->status.'): '.$message.self::errorDetails(Values::arr($data['error'] ?? null));
-        $failure = str_replace([$token, rawurlencode($token)], '[redacted]', $failure);
 
         // Only a 429 that names a per-day quota is a daily limit, read from the message alone; a 5xx never is
         if (in_array($response->status, [429, 500, 502, 503, 504], true)) {

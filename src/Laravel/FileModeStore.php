@@ -21,8 +21,8 @@ final readonly class FileModeStore implements ModeStore
         return $saved === null ? null : array_map(Values::str(...), $saved);
     }
 
-    public function save(array $modes, array $ifUnreadable = []): void
+    public function save(array $modes): void
     {
-        $this->file->update(static fn (?array $saved): array => array_replace($saved ?? $ifUnreadable, $modes));
+        $this->file->write($modes);
     }
 }
