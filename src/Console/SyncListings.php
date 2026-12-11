@@ -38,9 +38,11 @@ final class SyncListings extends Command
 
     public function handle(ListingSyncRunner $runner, ListingSyncEntries $listings, Silos $silos): int
     {
-        $ids = array_values(array_filter(Values::arr($this->argument('entries')), is_string(...)));
+        $ids = Values::arr($this->argument('entries'));
 
-        if (($ids === []) !== (bool) $this->option('all')) {
+        $all = $this->option('all') === true;
+
+        if (($ids === []) !== $all) {
             $this->error('Give entry ids or --all, one of the two.');
 
             return self::FAILURE;
@@ -59,6 +61,7 @@ final class SyncListings extends Command
         $entries = $ids === [] ? $listings->all() : [];
 
         foreach ($ids as $id) {
+            $id = Values::str($id);
             $entry = Entries::find($id);
 
             if ($entry instanceof Entry && $listings->takes($entry)) {
@@ -114,11 +117,12 @@ final class SyncListings extends Command
             // A listing Google does not show yet needs only another run, not a person
             $action = $outcome->action ?? ($step->waiting ? Action::Skip : Action::Review);
             $counts[$action->value] = ($counts[$action->value] ?? 0) + 1;
-            $this->line(implode('  ', [$step->item->storeCode, (string) $step->item->silo, $step->mode->value, $action->value, $outcome->reason ?? $step->held]));
+            $this->line(implode('  ', [$step->item->storeCode, $step->item->silo, $step->mode->value, $action->value, $outcome->reason ?? $step->held]));
             $failed = $failed || $action === Action::Review || $action === Action::Error;
 
-            if ($action === Action::Deferred) {
-                $this->error('Stopped: creates are paused until '.CreateQuota::format((int) $outcome?->resumeAt).'. Run again after that.');
+            // Only a create held for the day has a time to resume at
+            if ($outcome?->resumeAt !== null) {
+                $this->error('Stopped: creates are paused until '.CreateQuota::format($outcome->resumeAt).'. Run again after that.');
                 $failed = true;
 
                 break;

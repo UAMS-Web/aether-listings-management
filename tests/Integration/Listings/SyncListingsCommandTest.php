@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
@@ -15,7 +18,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Listings/SyncListingsCommandTest.php
  */
-covers(SyncListings::class, ListingSyncRunner::class);
+covers(SyncListings::class, ListingSyncRunner::class, ListingSyncEntries::class, ServiceProvider::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -211,7 +214,7 @@ it('stops at the daily pause and prints when creates resume', function (): void 
     [$status, $output] = syncByHand(['entries' => ['people-jane']]);
 
     expect($status)->toBe(1)
-        ->and($output)->toContain('Stopped: creates are paused until 2030-01-02', 'Done: 1 deferred')
+        ->and($output)->toContain('Stopped: creates are paused until '.CreateQuota::format(1_893_571_200).'. Run again after that.', 'Done: 1 deferred')
         ->and($output)->not->toContain('jane_west  ')
         ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toBe([]);
 });
@@ -222,6 +225,27 @@ it('stops where Google cannot be read', function (): void {
 
     [$status, $output] = syncByHand(['entries' => ['people-jane']]);
 
-    expect($status)->toBe(1)->and($output)->toStartWith('Stopped: ')
+    expect($status)->toBe(1)->and($output)->toMatch('/^Stopped: .{10,}/')
         ->and(Cache::lock(ListingSyncRunner::LOCK, 60)->get())->toBeTrue();
+});
+
+it('counts each action, listed by name', function (): void {
+    ListingContent::listings(['accounts/101' => [
+        ['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old'],
+        ['name' => 'locations/3', 'storeCode' => 'north', 'title' => 'Old'],
+    ]]);
+    ListingContent::entry('clinical_locations', 'north');
+
+    [$status, $output] = syncByHand(['entries' => ['clinical_locations-west', 'clinical_locations-north', 'clinical_locations-east'], '--dry-run' => true]);
+
+    expect($status)->toBe(0)->and($output)->toEndWith("Done: 1 create, 2 update\n");
+});
+
+it('keeps only the fingerprint and the name for a listing now visible', function (): void {
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);
+    Cache::forever(handKey('accounts/101', 'west'), ['listing' => 'locations/1', 'awaiting_inventory' => true, 'fingerprint' => 'before']);
+
+    syncByHand(['entries' => ['clinical_locations-west']]);
+
+    expect(Cache::get(handKey('accounts/101', 'west')))->toBe(['fingerprint' => 'before', 'listing' => 'locations/1']);
 });

@@ -27,6 +27,8 @@ final readonly class DispatchListingSync
     {
         $entry = $event->entry;
 
+        // Statamic gives these events an entry; the check narrows the type
+        // @pest-mutate-ignore: InstanceOfToTrue
         if (! $entry instanceof Entry || ! $this->entries->takes($entry)) {
             return;
         }
@@ -37,7 +39,7 @@ final readonly class DispatchListingSync
         }
 
         if ($this->queue->keepsJobs()) {
-            $this->queue->push(Values::str($entry->id()), self::DELAY);
+            $this->queue->push(Values::str($entry->id()), self::DELAY, false);
         }
     }
 }

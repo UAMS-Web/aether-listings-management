@@ -38,6 +38,9 @@ final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQue
      * @param  bool  $recheck  Whether to check Google even where the inputs are as last settled.
      * @param  int  $waits  The seconds the job is to wait before it can start.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
     public function __construct(public readonly string $entryId, public readonly bool $recheck = false, int $waits = 0)
     {
         $this->tries = 0;

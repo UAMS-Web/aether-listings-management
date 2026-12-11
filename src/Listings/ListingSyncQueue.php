@@ -50,7 +50,7 @@ final readonly class ListingSyncQueue
      * @param  int  $delay  The seconds the job waits.
      * @param  bool  $recheck  Whether the job checks Google even where nothing changed here.
      */
-    public function push(string $entryId, int $delay, bool $recheck = false): void
+    public function push(string $entryId, int $delay, bool $recheck): void
     {
         SyncListingEntry::dispatch($entryId, $recheck, $delay)
             ->onConnection($this->connection())

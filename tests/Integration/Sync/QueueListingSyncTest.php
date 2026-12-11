@@ -18,6 +18,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncQueue;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -28,7 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/QueueListingSyncTest.php
  */
-covers(DispatchListingSync::class, SyncListingEntry::class, ServiceProvider::class);
+covers(DispatchListingSync::class, SyncListingEntry::class, ServiceProvider::class, ListingSyncQueue::class, ListingSyncEntries::class);
 
 beforeEach(function (): void {
     ListingContent::site();

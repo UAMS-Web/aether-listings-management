@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Bus;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncQueue;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\QueueAllListings;
@@ -14,7 +15,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/QueueAllListingsTest.php
  */
-covers(QueueAllListings::class, ListingSyncQueue::class);
+covers(QueueAllListings::class, ListingSyncQueue::class, SyncListingEntry::class, ListingSyncEntries::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -52,7 +53,7 @@ it('queues every published location and provider, no more than the configured nu
 
     $jobs = queuedSchedule();
     $delays = array_map(static fn (mixed $delay): int => is_int($delay) ? $delay : -1, array_column($jobs, 1));
-    $allowed = is_numeric($perMinute) && $perMinute > 0 ? (int) $perMinute : QueueAllListings::PER_MINUTE;
+    $allowed = is_numeric($perMinute) && (int) $perMinute > 0 ? (int) $perMinute : QueueAllListings::PER_MINUTE;
 
     expect(array_column($jobs, 0))->toBe(['clinical_locations-a', 'clinical_locations-b', 'clinical_locations-c', 'clinical_locations-d', 'clinical_locations-e', 'people-jane'])
         ->and($delays)->toBe(array_map(static fn (int $position): int => $position * $spacing, range(0, 5)));
@@ -66,6 +67,7 @@ it('queues every published location and provider, no more than the configured nu
     'from the environment' => ['2', 30],
     'one that does not divide a minute' => [7, 9],
     'one a minute' => [1, 60],
+    'one whose spacing rounds down' => [11, 6],
     'more than one a second' => [90, 1],
     'none' => [0, 15],
     'less than none' => [-3, 15],
@@ -74,7 +76,7 @@ it('queues every published location and provider, no more than the configured nu
 it('queues rechecks that leave a save free to be queued', function (): void {
     app(QueueAllListings::class)->queue();
     // A save of an entry whose recheck is still waiting
-    app(ListingSyncQueue::class)->push('people-jane', 20);
+    app(ListingSyncQueue::class)->push('people-jane', 20, false);
     // And a second pass, after the 30 minutes a save's job holds
     $this->travel(31)->minutes();
     app(QueueAllListings::class)->queue();

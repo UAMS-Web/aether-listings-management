@@ -39,7 +39,7 @@ final readonly class QueueAllListings
         }
 
         $configured = config('aether-listings-management.sync.per_minute');
-        $perMinute = is_numeric($configured) && (int) $configured > 0 ? (int) $configured : self::PER_MINUTE;
+        $perMinute = filter_var($configured, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'default' => self::PER_MINUTE]]);
         // Rounded up, so no minute holds one start too many
         $spacing = (int) ceil(60 / $perMinute);
 

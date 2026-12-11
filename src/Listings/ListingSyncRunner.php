@@ -41,6 +41,9 @@ final readonly class ListingSyncRunner
      * @param  string  $entryId  The entry.
      * @param  bool  $recheck  Whether to check Google even where the inputs are as last settled.
      */
+    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+    // tests that omit the argument read the default.
+    // @pest-mutate-ignore: FalseToTrue
     public function run(string $entryId, bool $recheck = false): ?int
     {
         $lock = Cache::lock(self::LOCK, 120);
@@ -161,7 +164,7 @@ final readonly class ListingSyncRunner
                 || ($awaitingInventory && count($listings) === 1 && $name !== ($state['listing'] ?? null))) {
                 Log::warning('Listing sync needs review before writing.', ['entry' => $entryId, 'store_code' => $item->storeCode]);
 
-                yield new SyncStep($item, $mode, null, 'Listing sync needs review before writing');
+                yield new SyncStep($item, $mode, null, 'Listing sync needs review before writing', false);
 
                 continue;
             }
@@ -193,11 +196,12 @@ final readonly class ListingSyncRunner
             if ($mode === Mode::Live && $outcome->isSettled() && $outcome->action !== Action::Skip && $outcome->listingName !== '') {
                 // The listing's name is what keeps a second one from being created. By hand, a
                 // fingerprint already kept stays as it was
-                $kept = $settles ? ['fingerprint' => $fingerprint] : array_intersect_key($state, ['fingerprint' => true]);
+                $previous = isset($state['fingerprint']) ? ['fingerprint' => $state['fingerprint']] : [];
+                $kept = $settles ? ['fingerprint' => $fingerprint] : $previous;
                 Cache::forever($key, [...$kept, 'listing' => $outcome->listingName]);
             }
 
-            yield new SyncStep($item, $mode, $outcome);
+            yield new SyncStep($item, $mode, $outcome, null, false);
         }
     }
 
