@@ -2,9 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
 use Statamic\Entries\Entry;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\InMemoryCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
@@ -13,6 +20,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
 /**
@@ -56,4 +64,36 @@ it("hands the site's special hours source to the mapping", function (): void {
     ]]);
 
     expect(app(ListingSyncEntries::class)->items($clinic)[0]->fields)->toHaveKey('specialHours');
+});
+
+it('builds a working client from the configuration alone', function (): void {
+    app()->forgetInstance(Client::class);
+    app()->forgetInstance(Transport::class);
+
+    $bodies = [];
+    Http::fake(function (Request $request) use (&$bodies) {
+        $bodies[] = $request->body();
+
+        return str_contains($request->url(), 'oauth2') ? Http::response(['access_token' => 'test-token']) : Http::response(['categories' => []]);
+    });
+
+    app(Client::class)->categories();
+
+    expect(app(Credentials::class)->isComplete())->toBeTrue()
+        ->and($bodies[0])->toContain('client_secret=secret&refresh_token=refresh');
+});
+
+it("keeps a site's own transport, quota store and credentials", function (): void {
+    $transport = new FakeTransport;
+    $store = new InMemoryCreateQuotaStore;
+    $credentials = new Credentials('a', 'b', 'c');
+    app()->instance(Transport::class, $transport);
+    app()->instance(CreateQuotaStore::class, $store);
+    app()->instance(Credentials::class, $credentials);
+
+    new ReflectionMethod(ServiceProvider::class, 'bindListingSync')->invoke(app()->getProvider(ServiceProvider::class));
+
+    expect(app(Transport::class))->toBe($transport)
+        ->and(app(CreateQuotaStore::class))->toBe($store)
+        ->and(app(Credentials::class))->toBe($credentials);
 });

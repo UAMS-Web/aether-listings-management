@@ -11,6 +11,7 @@ use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\FieldMapper;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
@@ -23,6 +24,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
@@ -146,9 +149,13 @@ class ServiceProvider extends AddonServiceProvider
      */
     private function bindListingSync(): void
     {
+        $this->app->bindIf(Transport::class, HttpClientTransport::class);
+        $this->app->bindIf(CreateQuotaStore::class, CacheCreateQuotaStore::class);
+        $this->app->bindIf(Credentials::class, static fn (): Credentials => Credentials::fromConfig(config('aether-listings-management.credentials')));
+
         // Kept for the life of the process, so a queue worker reuses the token and the pace of reads
         $this->app->bindIf(Client::class, static fn (Application $app): Client => new Client(
-            Credentials::fromConfig(config('aether-listings-management.credentials')),
+            $app->make(Credentials::class),
             $app->make(Transport::class),
         ), true);
 
@@ -218,7 +225,8 @@ class ServiceProvider extends AddonServiceProvider
     {
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $schedule->command(SyncPerformanceMetrics::class)->dailyAt('06:00')
-                ->when(fn (): bool => $this->app->bound(Transport::class) && $this->app->bound(ReviewListingLookup::class));
+                // With a credential missing, a run could only fail
+                ->when(fn (): bool => $this->app->make(Credentials::class)->isComplete() && $this->app->bound(ReviewListingLookup::class));
         });
     }
 

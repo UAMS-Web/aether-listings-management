@@ -72,6 +72,11 @@ final class Client
             return $this->token;
         }
 
+        // With a value missing, Google would only turn the request down
+        if (! $this->credentials->isComplete()) {
+            throw new UnavailableException('Google token exchange failed: configure the Business Profile credentials.');
+        }
+
         // Exchange the refresh token for a new access token
         $response = $this->transport->send('POST', self::TOKEN_URL, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
             'client_id' => $this->credentials->clientId,

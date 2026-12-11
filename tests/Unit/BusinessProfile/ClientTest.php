@@ -8,6 +8,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Photo;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 
 /**
@@ -497,3 +498,11 @@ it('marks the full Google credential settings as sensitive for PHP error traces'
 
     expect($settings->getAttributes(SensitiveParameter::class))->toHaveCount(1);
 });
+
+it('sends nothing with a credential missing', function (string $id, string $secret, string $token): void {
+    $transport = new FakeTransport;
+    $client = new Client(new Credentials($id, $secret, $token), $transport);
+
+    expect(fn (): array => $client->categories())->toThrow(UnavailableException::class, 'Google token exchange failed: configure the Business Profile credentials.')
+        ->and($transport->requests)->toBe([]);
+})->with([['', 'secret', 'refresh'], ['id', '', 'refresh'], ['id', 'secret', '']]);
