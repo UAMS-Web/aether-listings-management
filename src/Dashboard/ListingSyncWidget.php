@@ -28,7 +28,7 @@ final class ListingSyncWidget extends Widget
             return null;
         }
 
-        return VueComponent::render('listings-management-sync-widget', [
+        return new VueComponent('listings-management-sync-widget', [
             ...app(SyncOverview::class)->data(),
             'settingsUrl' => cp_route('listings-management.settings'),
             'logUrl' => cp_route('listings-management.activity'),
