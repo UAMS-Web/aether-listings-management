@@ -52,6 +52,26 @@ function codes(EntryItem $entry): array
 }
 
 /**
+ * Put the locations in a tree, as the Control Panel's structure does.
+ *
+ * @param  list<array<string, mixed>>  $branches  The tree's branches, each an entry id and its children.
+ */
+function locationTree(array $branches): void
+{
+    $structure = Collection::findByHandle('clinical_locations')?->structure();
+    if (! $structure instanceof CollectionStructure) {
+        throw new RuntimeException('The locations are not structured.');
+    }
+
+    $tree = $structure->makeTree('default', $branches);
+    if (! $tree instanceof CollectionTree) {
+        throw new RuntimeException('The structure has no tree.');
+    }
+
+    $tree->save();
+}
+
+/**
  * A clinic with open hours on record, so its listing states them.
  *
  * @param  array<string, mixed>  $fields
@@ -206,6 +226,44 @@ it("reads a child location's parent", function (): void {
     }
 
     $tree->save();
+
+    expect(codes($child))->toBe(['campus_child']);
+});
+
+it("syncs a parent location's child locations, at any depth, and the providers at them", function (): void {
+    $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+    ListingContent::entry('clinical_locations', 'child');
+    ListingContent::entry('clinical_locations', 'grandchild');
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-child']] + ListingContent::personName());
+    locationTree([['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-child', 'children' => [['entry' => 'clinical_locations-grandchild']]]]]]);
+
+    expect(codes($campus))->toBe(['campus', 'campus_child', 'jane_child', 'child_grandchild']);
+});
+
+it('leaves out a child location that is not published', function (): void {
+    $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+    ListingContent::entry('clinical_locations', 'child', published: false);
+    ListingContent::entry('clinical_locations', 'live');
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-child']] + ListingContent::personName());
+    locationTree([['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-child'], ['entry' => 'clinical_locations-live']]]]);
+
+    expect(codes($campus))->toBe(['campus', 'campus_live']);
+});
+
+it('lists only its own for a location in a collection with no structure', function (): void {
+    $collection = Collection::make('clinical_locations');
+    $collection->sites(['default']);
+    $collection->save();
+
+    $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+
+    expect(codes($campus))->toBe(['campus']);
+});
+
+it("does not add the parent's listings to a child's", function (): void {
+    ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+    $child = ListingContent::entry('clinical_locations', 'child');
+    locationTree([['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-child']]]]);
 
     expect(codes($child))->toBe(['campus_child']);
 });

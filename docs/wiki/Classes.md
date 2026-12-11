@@ -53,7 +53,7 @@ See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
 | `Dashboard\ListingSyncWidget` | The `listing_sync` dashboard widget. |
 | `Listings\SyncOverview`, `Listings\SyncBackoff`, `Laravel\QueuedSyncJobs` | What the widget shows: the figures, when a refused run tries again, and the sync's jobs on the queue. Internal. |
 | `Access\Permissions::MANAGE_SYNC` | The permission that opens the sync's Control Panel pages. |
-| `Listings\ListingSyncEntries` | The listings a saved entry asks for: a location and the providers there, or a provider at each of their locations. |
+| `Listings\ListingSyncEntries` | The listings a saved entry asks for: a location, its child locations and the providers at each, or a provider at each of their locations. |
 | `Listings\ListingEntryMatcher` | The published entry or entry pair behind one Google store code, or null where it is not exactly one. |
 | `Listings\EntryReviewListingLookup` | The `ReviewListingLookup` the add-on binds. |
 | `Listings\ProviderEligibility`, `Listings\SpecialHoursSource` | The two contracts a site may bind. `Listings\EveryProviderQualifies` is the rule where it binds none. |
