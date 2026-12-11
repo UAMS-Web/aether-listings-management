@@ -35,6 +35,21 @@ return [
     ],
 
     /*
+    | The listing sync from entry events, off until switched on. With it on,
+    | saving a published location or provider, or reaching its publication time,
+    | queues a sync of its listings; a silo still writes nothing until it has a
+    | mode. The queue needs a worker: leave a name null for the default
+    | connection and queue.
+    */
+    'sync' => [
+        'enabled' => env('BUSINESS_PROFILE_SYNC_ENABLED', false),
+        'queue' => [
+            'connection' => env('BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION'),
+            'name' => env('BUSINESS_PROFILE_SYNC_QUEUE'),
+        ],
+    ],
+
+    /*
     | Who sees which listings. A user sees the reviews and statistics of the
     | entries the host's `EntryScope` gives them, and with no scope bound only a
     | super user sees any. Setting `unscoped` shows every listing to everyone

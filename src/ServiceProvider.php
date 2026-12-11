@@ -6,7 +6,10 @@ namespace UAMSWeb\Aether\People\ListingsManagement;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Statamic\Events\EntrySaved;
+use Statamic\Events\EntryScheduleReached;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
@@ -27,6 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
@@ -89,8 +93,12 @@ class ServiceProvider extends AddonServiceProvider
      */
     public function bootAddon(): void
     {
-        // The listing sync has no switch: it reads nothing until a silo has a mode
+        // Bound whatever the switches say: nothing is read until a silo has a mode
         $this->bindListingSync();
+
+        if ($this->switchedOn('sync')) {
+            Event::listen([EntrySaved::class, EntryScheduleReached::class], DispatchListingSync::class);
+        }
 
         $reviews = $this->switchedOn('reviews');
         $performance = $this->switchedOn('performance');
