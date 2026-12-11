@@ -35,6 +35,7 @@ it('creates no table, store or settings page for storage', function (): void {
         ->and(app()->bound(ReviewStore::class))->toBeFalse()
         ->and(app()->bound(MetricStore::class))->toBeFalse()
         ->and(Artisan::all())->not->toHaveKey('listings-management:import-reviews')
+        ->and(Artisan::all())->not->toHaveKey('listings-management:sync-metrics')
         ->and(Addon::get('uams-web/aether-listings-management')->hasSettingsBlueprint())->toBeFalse();
 });
 

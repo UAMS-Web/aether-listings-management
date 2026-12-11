@@ -12,13 +12,15 @@ use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
-use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
+use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\Import\SyncedListings;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
@@ -105,6 +107,7 @@ class ServiceProvider extends AddonServiceProvider
         if ($reviews) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
+            $this->bindGoogle();
             $this->bindReviewImport();
             $this->commands([ImportListingReviews::class]);
             Gate::policy(StoredReview::class, ReviewPolicy::class);
@@ -117,6 +120,10 @@ class ServiceProvider extends AddonServiceProvider
         if ($performance) {
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/performance');
             $this->app->bindIf(MetricStore::class, DatabaseMetricStore::class);
+            $this->bindGoogle();
+            $this->bindMetricSync();
+            $this->commands([SyncPerformanceMetrics::class]);
+            $this->scheduleMetricSync();
         }
 
         Permissions::register($reviews, $performance);
@@ -124,10 +131,10 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
-     * Bind what the review import needs, each only where the site has not. The
+     * Bind what reading from Google needs, each only where the site has not. The
      * site supplies the `Transport` and the `ReviewListingLookup`.
      */
-    private function bindReviewImport(): void
+    private function bindGoogle(): void
     {
         // Kept for the life of the process, so a queue worker reuses the token and the pace of reads
         $this->app->bindIf(Client::class, static fn (Application $app): Client => new Client(
@@ -135,17 +142,44 @@ class ServiceProvider extends AddonServiceProvider
             $app->make(Transport::class),
         ), true);
 
-        $this->app->bindIf(ReviewsGateway::class, static fn (Application $app): ReviewsGateway => new V4ReviewsGateway($app->make(Client::class)), true);
-
-        $this->app->bindIf(ReviewImport::class, static fn (Application $app): ReviewImport => new ReviewImport(
+        $this->app->bindIf(SyncedListings::class, static fn (Application $app): SyncedListings => new SyncedListings(
             $app->make(Client::class),
-            $app->make(ReviewsGateway::class),
             $app->make(ReviewListingLookup::class),
-            $app->make(ReviewStore::class),
             // Only the account groups are read, so whether this is production changes nothing
             // @pest-mutate-ignore: FalseToTrue
             Silos::fromConfig(config('aether-listings-management.silos'), config('aether-listings-management.modes'), false),
         ));
+    }
+
+    /**
+     * Bind how the review import reads, where the site has not. The import itself
+     * is built from what is bound.
+     */
+    private function bindReviewImport(): void
+    {
+        $this->app->bindIf(ReviewsGateway::class, static fn (Application $app): ReviewsGateway => new V4ReviewsGateway($app->make(Client::class)), true);
+
+    }
+
+    /**
+     * Bind how the metrics run reads, where the site has not. The run itself is
+     * built from what is bound.
+     */
+    private function bindMetricSync(): void
+    {
+        // Kept for the life of the process, so a queue worker keeps the pace of reads
+        $this->app->bindIf(PerformanceGateway::class, static fn (Application $app): PerformanceGateway => new PerformanceGateway($app->make(Client::class)), true);
+    }
+
+    /**
+     * Read the newly available days once a day, on a site that supplies what the run needs.
+     */
+    private function scheduleMetricSync(): void
+    {
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            $schedule->command(SyncPerformanceMetrics::class)->dailyAt('06:00')
+                ->when(fn (): bool => $this->app->bound(Transport::class) && $this->app->bound(ReviewListingLookup::class));
+        });
     }
 
     /**

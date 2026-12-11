@@ -27,7 +27,19 @@ final class CopyHash
      */
     public static function metric(DailyMetric $metric): string
     {
-        return self::of(['metric', $metric->location, $metric->metric, $metric->date]);
+        return self::metricAt($metric->location, $metric->metric, $metric->date);
+    }
+
+    /**
+     * The name of a metric value's place, which does not depend on the value.
+     *
+     * @param  string  $location  The location resource name.
+     * @param  string  $metric  Google's metric name.
+     * @param  string  $date  The day measured, `YYYY-MM-DD`.
+     */
+    public static function metricAt(string $location, string $metric, string $date): string
+    {
+        return self::of(['metric', $location, $metric, $date]);
     }
 
     /**

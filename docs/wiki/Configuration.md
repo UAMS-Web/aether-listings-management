@@ -63,6 +63,18 @@ The command lists the listings and queues the reading, so a queue worker has to 
 
 A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
 
+## Performance metrics
+
+With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. The site supplies the same two bindings as for the review import, `Transport` and `Notifications\ReviewListingLookup`; without them the scheduled run is skipped.
+
+- A listing read for the first time gets every day Google still returns. Google was seen to keep about 18 months.
+- Later runs start two weeks before the last day reached, so a day Google processes late or revises within that time is stored, and a missed run loses nothing. A day processed later than that needs `--backfill`.
+- A listing Google refuses to answer for the moment (429, 500, 502, 503 or 504) goes to the back of the line, and is `failed` after five refusals in a row. A used-up daily quota is not counted.
+- A day Google reports as zero stores no figure, and drops one stored earlier. A figure that comes back keeps its first stored date for [retention](#data-retention). Zeros older than 17 months are ignored, so a day Google no longer keeps does not erase what was stored.
+- A listing whose reply lacks a metric or a day is `incomplete`: what came back is stored, and the next run asks again from the same place. A listing Google refuses is `failed` with the reason. Both are logged.
+- `--backfill` asks again for every day, and `--report` shows where each listing stands.
+- The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that.
+
 ## Data retention
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.
@@ -80,7 +92,7 @@ Changing the limit takes a site-wide administrator permission, read as Statamic'
 - A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
 - Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
 
-Reviews are fetched by [the review import](#importing-existing-reviews). Nothing fetches metrics yet.
+Reviews are fetched by [the review import](#importing-existing-reviews), and metrics by [the metrics run](#performance-metrics).
 
 ## Silos
 
