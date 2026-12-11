@@ -177,7 +177,9 @@ it('writes the time left in hours and minutes', function (): void {
     Carbon::setTestNow(Carbon::parse('2026-03-10 17:30:15', 'UTC'));
     app(CreateQuotaStore::class)->pauseUntil(CreateQuota::nextReset(now()->getTimestamp()));
 
-    expect(widgetData()['status']['detail'])->toBe('13 hours 29 minutes left');
+    expect(widgetData()['status']['detail'])->toBe('13 hours 29 minutes left')
+        // Early in its minute, so an hour of the wrong length would change the label
+        ->and(Values::arr(Values::arr(widgetData()['queue'])['hours'])[23] ?? null)->toBe(['hour' => 'Wed 11:30 AM CDT', 'jobs' => 0]);
 });
 
 it('takes the budget and a recorded wait given as text', function (): void {
