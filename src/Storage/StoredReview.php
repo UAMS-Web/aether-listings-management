@@ -69,6 +69,15 @@ final readonly class StoredReview
     }
 
     /**
+     * The latest version the reply could be. A copy kept without nanoseconds
+     * stands for its whole microsecond, and a deletion has to cover all of it.
+     */
+    public function replyVersionCeiling(): string
+    {
+        return $this->replyUpdatedAt instanceof DateTimeImmutable ? Timestamps::text($this->replyUpdatedAt).sprintf('%03d', $this->replyUpdatedNanos ?? 999) : '';
+    }
+
+    /**
      * How the edit time of this version compares with another's. Where either
      * was stored without nanoseconds, the two are compared to the microsecond.
      *

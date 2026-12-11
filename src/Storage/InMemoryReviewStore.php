@@ -20,6 +20,9 @@ final class InMemoryReviewStore implements ReviewStore
     /** @var array<string, string> The reply version deleted up to, by review. */
     private array $deleted = [];
 
+    /** @var array<string, string> When that deletion was last confirmed, by review. */
+    private array $deletedAt = [];
+
     /** @var array<string, ?array{location: string, reviewId: string}> Reviews with a reply state in doubt. */
     private array $conflicted = [];
 
@@ -78,7 +81,7 @@ final class InMemoryReviewStore implements ReviewStore
     public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void
     {
         $key = $this->key($location, $reviewId);
-        $known = $deleted?->replyVersion() ?? '';
+        $known = $deleted?->replyVersionCeiling() ?? '';
         $through = max($known === '' ? Timestamps::text($confirmedAt).'000' : $known, $this->deleted[$key] ?? '');
 
         foreach ($this->reviews[$key] ?? [] as $version => $row) {
@@ -94,6 +97,8 @@ final class InMemoryReviewStore implements ReviewStore
         }
 
         $this->deleted[$key] = $through;
+        // The deletion is remembered from when it was confirmed, whatever the reply's age
+        $this->deletedAt[$key] = max(Timestamps::text($confirmedAt), $this->deletedAt[$key] ?? '');
     }
 
     public function conflicts(): array
@@ -160,7 +165,7 @@ final class InMemoryReviewStore implements ReviewStore
     {
         $key = $this->key($location, $reviewId);
 
-        unset($this->reviews[$key], $this->states[$key], $this->deleted[$key], $this->conflicted[$key]);
+        unset($this->reviews[$key], $this->states[$key], $this->deleted[$key], $this->deletedAt[$key], $this->conflicted[$key]);
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -198,9 +203,9 @@ final class InMemoryReviewStore implements ReviewStore
         }
 
         // A deletion recorded for a review with nothing stored is forgotten after the limit
-        foreach ($this->deleted as $key => $through) {
-            if (($this->reviews[$key] ?? []) === [] && $through <= $cutoff.'000') {
-                unset($this->deleted[$key]);
+        foreach ($this->deletedAt as $key => $confirmed) {
+            if (($this->reviews[$key] ?? []) === [] && $confirmed <= $cutoff) {
+                unset($this->deleted[$key], $this->deletedAt[$key]);
             }
         }
 

@@ -22,6 +22,7 @@ return new class extends Migration
 
         Schema::table('listings_review_states', function (Blueprint $table): void {
             $table->string('reply_deleted_through', 32)->nullable();
+            $table->dateTime('reply_deleted_at', 6)->nullable();
             $table->boolean('reply_conflict')->default(false)->index();
         });
 
@@ -39,7 +40,7 @@ return new class extends Migration
 
         Schema::table('listings_review_states', function (Blueprint $table): void {
             $table->dropIndex(['reply_conflict']);
-            $table->dropColumn(['reply_deleted_through', 'reply_conflict']);
+            $table->dropColumn(['reply_deleted_through', 'reply_deleted_at', 'reply_conflict']);
         });
 
         Schema::table('listings_review_versions', function (Blueprint $table): void {

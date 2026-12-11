@@ -44,7 +44,7 @@ function moment(string $time): DateTimeImmutable
  *
  * @param  ?string  $replied  When the reply changed, or null for no reply.
  */
-function seen(string $edited = '2026-01-01 10:00:00', string $text = 'First', ?string $replied = null, ?string $reply = null, ?string $state = null, ?string $violation = null, int $nanos = 0, int $replyNanos = 0): StoredReview
+function seen(string $edited = '2026-01-01 10:00:00', string $text = 'First', ?string $replied = null, ?string $reply = null, ?string $state = null, ?string $violation = null, ?int $nanos = 0, ?int $replyNanos = 0): StoredReview
 {
     return new StoredReview(
         'locations/1',
@@ -254,6 +254,31 @@ it('leaves no reply age behind once a reply has expired', function (): void {
     expect(ReviewVersionRecord::query()->whereNotNull('reply_stored_at')->count())->toBe(0)
         ->and(new ReflectionClass(DatabaseReviewStore::class)->getConstant('ATTEMPTS'))->toBe(3);
 });
+
+it('remembers the deletion of an old reply from when it was confirmed', function (string $class, bool $stored): void {
+    $store = orderingStore($class);
+    $old = seen(replied: '2026-01-02', reply: 'Old');
+
+    if ($stored) {
+        $store->save($old, moment('2026-03-03 11:00:00'));
+    }
+
+    $store->deleteReply('locations/1', 'r1', moment('2026-04-02 10:00:00'), $old);
+    // An earlier confirmation arriving afterwards does not age the record
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'), $old);
+    $store->purge(moment('2026-04-02 11:30:00'));
+
+    expect(observe($store, seen('2026-01-05', 'Edited', '2026-01-02', 'Old'))?->replyComment)->toBeNull();
+})->with('ordering stores')->with(['with the review stored' => true, 'with nothing stored' => false]);
+
+it('keeps a reply deleted that was named from a copy without nanoseconds', function (string $class): void {
+    $store = orderingStore($class);
+    $store->save(seen(replied: '2026-01-02 00:00:00.123456', reply: 'Old', replyNanos: null), moment('2026-01-02'));
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'), $store->find('locations/1', 'r1'));
+
+    expect(observe($store, seen(replied: '2026-01-02 00:00:00.123456', reply: 'Old', replyNanos: 789))?->replyComment)->toBeNull()
+        ->and(observe($store, seen(replied: '2026-01-02 00:00:00.123457', reply: 'New'))?->replyComment)->toBe('New');
+})->with('ordering stores');
 
 it('forgets a deletion once the limit has passed', function (string $class): void {
     $store = orderingStore($class);

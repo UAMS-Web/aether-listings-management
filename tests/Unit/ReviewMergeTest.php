@@ -43,6 +43,12 @@ it('orders a version by its time and then its nanoseconds', function (): void {
         ->and(observation(replied: '2026-01-02', replyNanos: 7)->replyVersion())->toBe('2026-01-02 00:00:00.000000007');
 });
 
+it('lets a reply without nanoseconds stand for its whole microsecond', function (): void {
+    expect(observation()->replyVersionCeiling())->toBe('')
+        ->and(observation(replied: '2026-01-02')->replyVersionCeiling())->toBe('2026-01-02 00:00:00.000000999')
+        ->and(observation(replied: '2026-01-02', replyNanos: 7)->replyVersionCeiling())->toBe('2026-01-02 00:00:00.000000007');
+});
+
 it('keeps the nanoseconds of the reply it takes', function (): void {
     $with = observation()->withReply(observation(replied: '2026-01-02', replyNanos: 7));
 

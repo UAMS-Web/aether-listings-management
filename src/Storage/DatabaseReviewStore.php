@@ -88,7 +88,7 @@ final class DatabaseReviewStore implements ReviewStore
     {
         $this->locked($location, $reviewId, function (ReviewStateRecord $state) use ($location, $reviewId, $confirmedAt, $deleted): void {
             // The reply deleted bounds it where it is known; otherwise the time of the confirmation does
-            $known = $deleted?->replyVersion() ?? '';
+            $known = $deleted?->replyVersionCeiling() ?? '';
             $through = max($known === '' ? Timestamps::text($confirmedAt).'000' : $known, Values::str($state->getAttribute('reply_deleted_through')));
 
             // Earlier versions lose it too, or one would bring it back once the newest is purged
@@ -107,6 +107,8 @@ final class DatabaseReviewStore implements ReviewStore
             }
 
             $state->setAttribute('reply_deleted_through', $through);
+            // The deletion is remembered from when it was confirmed, whatever the reply's age
+            $state->setAttribute('reply_deleted_at', max(Timestamps::text($confirmedAt), Values::str($state->getAttribute('reply_deleted_at'))));
             $state->save();
         });
     }
@@ -233,11 +235,8 @@ final class DatabaseReviewStore implements ReviewStore
 
         $cutoff = Timestamps::cutoff($now, $days);
 
-        // A deletion is recorded to the nanosecond, so the cutoff is compared the same way
-        $forgotten = $cutoff.'000';
-
         // Tried again on a deadlock with a save running meanwhile
-        new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff, $forgotten): void {
+        new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff): void {
             // A reply kept from an earlier copy goes when that copy would have
             ReviewVersionRecord::query()
                 ->where('reply_stored_at', '<=', $cutoff)
@@ -246,11 +245,11 @@ final class DatabaseReviewStore implements ReviewStore
             // A review with no version left takes its state with it. A confirmed reply
             // deletion is kept for the limit's length, so a late read cannot bring it back
             $this->orphans()
-                ->where('reply_deleted_through', '>', $forgotten)
+                ->where('reply_deleted_at', '>', $cutoff)
                 ->update(['acknowledged_by' => null, 'acknowledged_at' => null, 'needs_reply' => null, 'needs_reply_set_by' => null, 'needs_reply_set_at' => null, 'reply_conflict' => false]);
             $this->orphans()
-                ->where(function (EloquentBuilder $state) use ($forgotten): void {
-                    $state->whereNull('reply_deleted_through')->orWhere('reply_deleted_through', '<=', $forgotten);
+                ->where(function (EloquentBuilder $state) use ($cutoff): void {
+                    $state->whereNull('reply_deleted_at')->orWhere('reply_deleted_at', '<=', $cutoff);
                 })
                 ->delete();
         }, self::ATTEMPTS);

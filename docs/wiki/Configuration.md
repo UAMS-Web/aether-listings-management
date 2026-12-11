@@ -63,7 +63,7 @@ The command lists the listings and queues the reading, so a queue worker has to 
 
 A review edited since it was stored keeps its earlier text as a version of its own. A review deleted at Google is not removed by the import.
 
-Reads can finish in any order. The latest edit stays current, and the reply keeps its own latest version, so an older read changes neither. A read with no reply leaves the stored one: only a confirmed deletion (`ReviewStore::deleteReply()`) clears it, and no screen or sweep calls that yet. Where two list reads give one reply different moderation states, the import reads that listing's list again once its own pages are done and applies the state it finds.
+Reads can finish in any order. The latest edit stays current, and the reply keeps its own latest version, so an older read changes neither. A read with no reply leaves the stored one: only a confirmed deletion (`ReviewStore::deleteReply()`) clears it, and no screen or sweep calls that yet. A confirmed deletion is remembered for the storage limit, so a late read cannot bring the reply back. Where two list reads give one reply different moderation states, the import reads that listing's list again once its own pages are done and applies the state it finds.
 
 ## Performance metrics
 
