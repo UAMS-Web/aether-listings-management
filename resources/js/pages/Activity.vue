@@ -18,9 +18,12 @@ function filter(change) {
 
     <Header title="Listing sync log" icon="sync">
         <Link :href="settingsUrl">Settings</Link>
-        <Select :model-value="action || EVERY" :options="all(actions, 'Every action')" aria-label="Action" @update:model-value="(value) => filter({ action: value === EVERY ? '' : value })" />
-        <Select :model-value="silo || EVERY" :options="all(silos, 'Every silo')" aria-label="Silo" @update:model-value="(value) => filter({ silo: value === EVERY ? '' : value })" />
     </Header>
+
+    <div class="mb-4 flex flex-wrap gap-2">
+        <Select :model-value="action || EVERY" :options="all(actions, 'Every action')" class="w-48" aria-label="Action" @update:model-value="(value) => filter({ action: value === EVERY ? '' : value })" />
+        <Select :model-value="silo || EVERY" :options="all(silos, 'Every silo')" class="w-48" aria-label="Silo" @update:model-value="(value) => filter({ silo: value === EVERY ? '' : value })" />
+    </div>
 
     <Alert v-if="unreadable" variant="error" text="The log could not be read, so nothing is listed. The next run starts it over." />
 
