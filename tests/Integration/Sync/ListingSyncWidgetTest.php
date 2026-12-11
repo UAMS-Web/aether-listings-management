@@ -244,6 +244,7 @@ it('shows no widget with the sync switched off, even to a super user', function 
 
     $user->email('super@example.com');
     $user->makeSuper();
+
     test()->actingAs($user);
     expect(app(ListingSyncWidget::class)->component())->not->toBeNull();
 
