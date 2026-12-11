@@ -149,6 +149,8 @@ final readonly class ListingSyncRunner
         } catch (ApiException $apiException) {
             // Nothing was reached, so each listing of the run is left in error. A rate limit is retried, so it is not one
             foreach ($apiException instanceof RateLimitedException ? [] : $pending as [$item, , $mode, , , $entryId]) {
+                // A step with an outcome takes its action from it, so whether it waits is never read
+                // @pest-mutate-ignore: FalseToTrue
                 $this->log->record(new SyncStep($item, $mode, new Outcome($item, $mode, Action::Error, $apiException->getMessage()), null, false), $entryId);
             }
 
