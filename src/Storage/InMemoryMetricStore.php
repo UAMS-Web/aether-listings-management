@@ -39,7 +39,7 @@ final class InMemoryMetricStore implements MetricStore
 
     public function zero(string $location, string $metric, string $date): void
     {
-        $hash = CopyHash::metric(new DailyMetric($location, $metric, $date, 0));
+        $hash = CopyHash::metricAt($location, $metric, $date);
 
         if (isset($this->rows[$hash])) {
             $this->rows[$hash]['zero'] = true;
