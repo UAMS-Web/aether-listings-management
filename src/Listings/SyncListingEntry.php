@@ -22,18 +22,24 @@ final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQue
     use Queueable;
 
     /** No limit on tries. */
-    public int $tries = 0;
+    public int $tries;
 
     /** The failures after which the job is given up. */
-    public int $maxExceptions = 5;
+    public int $maxExceptions;
 
     /** The seconds one run may take. */
-    public int $timeout = 60;
+    public int $timeout;
 
     /** The seconds a queued job keeps another for its entry from being queued, should it never start. */
-    public int $uniqueFor = 1800;
+    public int $uniqueFor;
 
-    public function __construct(public readonly string $entryId) {}
+    public function __construct(public readonly string $entryId)
+    {
+        $this->tries = 0;
+        $this->maxExceptions = 5;
+        $this->timeout = 60;
+        $this->uniqueFor = 1800;
+    }
 
     public function uniqueId(): string
     {
