@@ -8,7 +8,6 @@ use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Date;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 
 /**
  * Sync one saved entry's listings: read the entry as it is when the job runs,
@@ -21,6 +20,9 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedExceptio
 final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Queueable;
+
+    /** The seconds before each retry of a failed run. */
+    public const array BACKOFF_SECONDS = [30, 60, 120, 300, 600];
 
     /** No limit on tries. */
     public int $tries;
@@ -64,22 +66,12 @@ final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQue
      */
     public function backoff(): array
     {
-        return [30, 60, 120, 300, 600];
+        return self::BACKOFF_SECONDS;
     }
 
     public function handle(ListingSyncRunner $runner): void
     {
-        try {
-            $resume = $runner->run($this->entryId, $this->recheck);
-        } catch (RateLimitedException $rateLimitedException) {
-            if ($rateLimitedException->refused) {
-                // The wait the worker is about to give this job
-                $delays = $this->backoff();
-                app(SyncBackoff::class)->record(now()->getTimestamp() + $delays[min($this->attempts(), \count($delays)) - 1]);
-            }
-
-            throw $rateLimitedException;
-        }
+        $resume = $runner->run($this->entryId, $this->recheck);
 
         if ($resume !== null) {
             $this->release(Date::createFromTimestamp($resume));
