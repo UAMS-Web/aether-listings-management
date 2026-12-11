@@ -122,15 +122,80 @@ it('stays deleted where the reply was read before it was ever saved', function (
     expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBeNull();
 })->with('ordering stores');
 
-it('counts the held reply as deleted where it is later than the confirmation', function (string $class): void {
+it('keeps a reply written after the one deleted', function (string $class): void {
     $store = orderingStore($class);
-    $held = seen(replied: '2026-01-03 00:00:01', reply: 'Held');
-    observe($store, $held);
+    $newer = seen(replied: '2026-01-05', reply: 'Newer');
+    observe($store, seen(replied: '2026-01-02', reply: 'Old'), $newer);
     $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
     // An earlier confirmation arriving late does not move the point back
     $store->deleteReply('locations/1', 'r1', moment('2026-01-01'));
 
+    expect(observe($store, $newer)?->replyComment)->toBe('Newer')
+        ->and(observe($store, seen(replied: '2026-01-02 12:00:00', reply: 'Between'))?->replyComment)->toBe('Newer');
+})->with('ordering stores');
+
+it('clears the reply named as deleted though it reads later than the confirmation', function (string $class): void {
+    $store = orderingStore($class);
+    $held = seen(replied: '2026-01-03 00:00:01', reply: 'Held');
+    observe($store, $held);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'), $held);
+
     expect(observe($store, $held)?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('remembers a deletion through a purge that runs before the review is saved', function (string $class): void {
+    $store = orderingStore($class);
+    $store->deleteReply('locations/1', 'r1', moment('2026-01-03'));
+    $store->purge(moment('2026-01-04'));
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Old'))?->replyComment)->toBeNull();
+})->with('ordering stores');
+
+it('keeps the age of a reply carried to an edit read without it', function (string $class): void {
+    $store = orderingStore($class);
+    $store->save(seen(replied: '2026-01-02', reply: 'Thanks'), moment('2026-01-01'));
+    $store->save(seen('2026-01-20', 'Edited'), moment('2026-01-29'));
+    $store->save(seen('2026-01-21', 'Edited twice'), moment('2026-01-29'));
+
+    expect($store->purge(moment('2026-02-01')))->toBe(1)
+        ->and($store->find('locations/1', 'r1'))->comment->toBe('Edited twice')->replyComment->toBeNull()
+        ->and(array_column($store->versions('locations/1', 'r1'), 'replyComment'))->toBe([null, null]);
+})->with('ordering stores');
+
+it('ages a reply with its version where the read brought it', function (string $class, bool $olderFirst): void {
+    $store = orderingStore($class);
+    $reply = ['replied' => '2026-01-02', 'reply' => 'Thanks'];
+
+    if ($olderFirst) {
+        $store->save(seen(...$reply), moment('2026-01-01'));
+        $store->save(seen('2026-01-20', 'Edited', ...$reply), moment('2026-01-29'));
+    } else {
+        $store->save(seen('2026-01-20', 'Edited'), moment('2026-01-29'));
+        $store->save(seen(...$reply), moment('2026-01-29'));
+    }
+
+    $store->purge(moment('2026-02-01'));
+
+    expect($store->find('locations/1', 'r1')?->replyComment)->toBe('Thanks');
+})->with('ordering stores')->with(['with the new version' => true, 'on an older version read late' => false]);
+
+it('takes a reason for rejection given after the state', function (string $class): void {
+    $store = orderingStore($class);
+
+    expect(observe($store, seen(replied: '2026-01-02', reply: 'Thanks', state: 'REJECTED'), seen(replied: '2026-01-02', reply: 'Thanks', state: 'REJECTED', violation: 'SPAM'))?->replyPolicyViolation)->toBe('SPAM');
+})->with('ordering stores');
+
+it('takes a version stored without nanoseconds as the one read with them', function (string $class): void {
+    $store = orderingStore($class);
+    $time = '2026-01-01 10:00:00.123456';
+    $stored = new StoredReview('locations/1', 'r1', 4, moment('2025-12-30'), moment($time), 'First', replyComment: 'Thanks', replyUpdatedAt: moment($time), replyState: 'REJECTED');
+    $store->save($stored, moment('2026-01-01'));
+    $store->save(seen($time, 'First', $time, 'Thanks', nanos: 789, replyNanos: 789), moment('2026-01-20'));
+
+    expect($store->versions('locations/1', 'r1'))->toHaveCount(1)
+        ->and($store->find('locations/1', 'r1'))->updatedNanos->toBe(789)->replyState->toBe('REJECTED')
+        // The first date stands
+        ->and($store->purge(moment('2026-02-01')))->toBe(1);
 })->with('ordering stores');
 
 it('keeps the latest review text and the latest reply when only one changed', function (string $class): void {
@@ -175,7 +240,6 @@ it('marks two states of one reply for a fresh read, and applies it to that versi
         // Reading the held state again settles nothing
         ->and(observe($store, $pending) instanceof StoredReview && $store->conflicts() !== [])->toBeTrue()
         ->and($store->resolveReply(seen(replied: '2026-01-01', reply: 'Other', state: 'APPROVED')))->toBeFalse()
-        ->and($store->resolveReply(seen()))->toBeFalse()
         ->and($store->conflicts())->toHaveCount(1)
         ->and($store->resolveReply($rejected))->toBeTrue()
         ->and($store->find('locations/1', 'r1'))->replyState->toBe('REJECTED')->replyPolicyViolation->toBe('SPAM')
@@ -195,13 +259,21 @@ it('drops the mark when the reply changes or is deleted', function (string $clas
     'the review purged' => [static fn (ReviewStore $store): int => $store->purge(moment('2026-03-01'))],
 ]);
 
+it('drops the mark on a fresh read that shows no reply, leaving the one held', function (string $class): void {
+    $store = orderingStore($class);
+    observe($store, seen(replied: '2026-01-02', reply: 'Thanks', state: 'PENDING'), seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED'));
+
+    expect($store->resolveReply(seen()))->toBeTrue()
+        ->and($store->conflicts())->toBe([])
+        ->and($store->find('locations/1', 'r1')?->replyComment)->toBe('Thanks');
+})->with('ordering stores');
+
 it('has no reply to resolve for a review it does not hold', function (string $class): void {
     expect(orderingStore($class)->resolveReply(seen(replied: '2026-01-02', reply: 'Thanks', state: 'APPROVED')))->toBeFalse();
 })->with('ordering stores');
 
-it('keeps the purge name of a version unchanged unless it has nanoseconds', function (): void {
-    expect(CopyHash::review(seen()))->toBe(hash('sha256', serialize(['review', 'locations/1', 'r1', '2026-01-01 10:00:00.000000'])))
-        ->and(CopyHash::review(seen(nanos: 1)))->not->toBe(CopyHash::review(seen()));
+it('names a purged copy as it did before nanoseconds were kept', function (): void {
+    expect(CopyHash::review(seen(nanos: 789)))->toBe(hash('sha256', serialize(['review', 'locations/1', 'r1', '2026-01-01 10:00:00.000000'])));
 });
 
 it('stores one history through two database connections, whichever saves first', function (string $first, string $secondText, string $thirdText): void {

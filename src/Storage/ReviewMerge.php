@@ -16,12 +16,41 @@ final readonly class ReviewMerge
      * @param  StoredReview  $row  The version observed, as it is to be written.
      * @param  ?StoredReview  $newest  The newest version rewritten, where an older one was observed.
      * @param  ?bool  $conflict  Whether the reply's moderation state is in doubt now, or null for no change.
+     * @param  bool  $carried  Whether the row takes a reply this observation did not bring, from the newest version.
+     * @param  bool  $replaced  Whether the rewritten newest version takes the observation's reply.
      */
     private function __construct(
         public StoredReview $row,
         public ?StoredReview $newest,
         public ?bool $conflict,
+        public bool $carried,
+        public bool $replaced,
     ) {}
+
+    /**
+     * Which stored version is the one observed, or null when it is a new one.
+     *
+     * @param  list<StoredReview>  $versions  The stored versions.
+     * @param  StoredReview  $seen  The version observed.
+     */
+    public static function same(array $versions, StoredReview $seen): ?int
+    {
+        $found = null;
+
+        foreach ($versions as $index => $version) {
+            if ($version->compareVersion($seen) !== 0) {
+                continue;
+            }
+
+            if ($version->updatedNanos === $seen->updatedNanos) {
+                return $index;
+            }
+
+            $found = $index;
+        }
+
+        return $found;
+    }
 
     /**
      * Merge an observation with what is stored.
@@ -40,12 +69,16 @@ final readonly class ReviewMerge
 
         [$reply, $conflict] = self::reply($newest, $seen);
 
-        if (! $newest instanceof StoredReview || $seen->version() >= $newest->version()) {
-            return new self($seen->withReply($reply), null, $conflict);
+        // A reply kept from storage, rather than brought again, keeps its age
+        $carried = $newest instanceof StoredReview && $reply === $newest && $newest->replyComment !== null
+            && ($seen->replyComment === null || $seen->compareReply($newest) !== 0);
+
+        if (! $newest instanceof StoredReview || $seen->compareVersion($newest) >= 0) {
+            return new self($seen->withReply($reply), null, $conflict, $carried, false);
         }
 
         // An older version keeps the reply seen with it, as part of its history
-        return new self($seen->withReply($seen->replyComment === null ? $same : $seen), $newest->withReply($reply), $conflict);
+        return new self($seen->withReply($seen->replyComment === null ? $same : $seen), $newest->withReply($reply), $conflict, false, $reply === $seen);
     }
 
     /**
@@ -62,16 +95,18 @@ final readonly class ReviewMerge
             return [$held, null];
         }
 
-        if (! $held instanceof StoredReview || $held->replyComment === null || $seen->replyVersion() > $held->replyVersion()) {
+        if (! $held instanceof StoredReview || $held->replyComment === null) {
             return [$seen, false];
         }
 
-        if ($seen->replyVersion() < $held->replyVersion()) {
-            return [$held, null];
+        $order = $seen->compareReply($held);
+
+        if ($order !== 0) {
+            return $order > 0 ? [$seen, false] : [$held, null];
         }
 
         // The same reply: a single-review read has no state, and two lists may disagree
-        if ($held->replyState === null) {
+        if ($held->replyState === null || ($held->replyState === $seen->replyState && $held->replyPolicyViolation === null)) {
             return [$seen, null];
         }
 

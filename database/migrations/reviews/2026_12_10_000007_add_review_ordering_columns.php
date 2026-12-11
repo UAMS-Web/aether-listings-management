@@ -11,8 +11,11 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('listings_review_versions', function (Blueprint $table): void {
-            $table->unsignedSmallInteger('review_updated_nanos')->default(0);
-            $table->unsignedSmallInteger('reply_updated_nanos')->default(0);
+            // Null on the rows stored before: their nanoseconds are not known
+            $table->unsignedSmallInteger('review_updated_nanos')->nullable();
+            $table->unsignedSmallInteger('reply_updated_nanos')->nullable();
+            // Set where a reply was kept from an earlier copy rather than read again
+            $table->dateTime('reply_stored_at', 6)->nullable()->index();
             $table->dropUnique('listings_review_version_unique');
             $table->unique(['location', 'review_id', 'review_updated_at', 'review_updated_nanos'], 'listings_review_version_unique');
         });
@@ -21,10 +24,18 @@ return new class extends Migration
             $table->string('reply_deleted_through', 32)->nullable();
             $table->boolean('reply_conflict')->default(false)->index();
         });
+
+        Schema::table('listings_review_imports', function (Blueprint $table): void {
+            $table->boolean('settled')->default(false);
+        });
     }
 
     public function down(): void
     {
+        Schema::table('listings_review_imports', function (Blueprint $table): void {
+            $table->dropColumn('settled');
+        });
+
         Schema::table('listings_review_states', function (Blueprint $table): void {
             $table->dropIndex(['reply_conflict']);
             $table->dropColumn(['reply_deleted_through', 'reply_conflict']);
@@ -33,7 +44,8 @@ return new class extends Migration
         Schema::table('listings_review_versions', function (Blueprint $table): void {
             $table->dropUnique('listings_review_version_unique');
             $table->unique(['location', 'review_id', 'review_updated_at'], 'listings_review_version_unique');
-            $table->dropColumn(['review_updated_nanos', 'reply_updated_nanos']);
+            $table->dropIndex(['reply_stored_at']);
+            $table->dropColumn(['review_updated_nanos', 'reply_updated_nanos', 'reply_stored_at']);
         });
     }
 };

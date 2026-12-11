@@ -71,13 +71,16 @@ interface ReviewStore
 
     /**
      * Clear the current reply once Google confirms it is deleted. A reply no newer
-     * than this is not stored again.
+     * than the confirmation, or than the reply deleted, is not stored again. A
+     * reply newer than both is kept.
      *
      * @param  string  $location  The location resource name.
      * @param  string  $reviewId  Google's id for the review.
      * @param  DateTimeImmutable  $confirmedAt  When the deletion was confirmed.
+     * @param  ?StoredReview  $deleted  The review as read with the reply that was deleted, where the
+     *                                  caller has it. It covers a clock behind Google's.
      */
-    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt): void;
+    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void;
 
     /**
      * The reviews whose reply was seen with two moderation states.
@@ -87,10 +90,11 @@ interface ReviewStore
     public function conflicts(): array;
 
     /**
-     * Take the moderation state of a fresh list read, if it is of the reply still current.
+     * Take the moderation state of a fresh list read, if it is of the reply still
+     * current. A read with no reply leaves the reply and drops the doubt.
      *
      * @param  StoredReview  $fresh  The review as just listed.
-     * @return bool False when the current reply is another version, or the read has none.
+     * @return bool False when the current reply is another version than the one read.
      */
     public function resolveReply(StoredReview $fresh): bool;
 

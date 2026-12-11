@@ -11,7 +11,7 @@ use DateTimeImmutable;
  */
 final class InMemoryReviewStore implements ReviewStore
 {
-    /** @var array<string, array<string, array{review: StoredReview, storedAt: string}>> Versions by review, then by update time. */
+    /** @var array<string, array<string, array{review: StoredReview, storedAt: string, replyStoredAt: ?string}>> Versions by review, then by update time. */
     private array $reviews = [];
 
     /** @var array<string, ReviewState> Workflow state by review. */
@@ -31,21 +31,38 @@ final class InMemoryReviewStore implements ReviewStore
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
         $key = $this->key($review->location, $review->reviewId);
-        $version = $review->version();
-        $same = $this->reviews[$key][$version] ?? null;
+        $versions = $this->versions($review->location, $review->reviewId);
+        $index = ReviewMerge::same($versions, $review);
+        $same = $index === null ? null : $versions[$index];
 
         // A purged version stays out while there is a limit, unless it was stored again while there was none
         if ($same === null && in_array(CopyHash::review($review), $this->purged, true) && $this->retention->days() !== null) {
             return false;
         }
 
-        $newest = $this->find($review->location, $review->reviewId);
-        $merge = ReviewMerge::of($review, $same['review'] ?? null, $newest, $this->deleted[$key] ?? '');
+        $newest = $versions === [] ? null : $versions[count($versions) - 1];
+        $held = $newest instanceof StoredReview ? $this->reviews[$key][$newest->version()] : null;
+        $merge = ReviewMerge::of($review, $same, $newest, $this->deleted[$key] ?? '');
+        $storedAt = Timestamps::text($now);
 
-        $this->reviews[$key][$version] = ['review' => $merge->row, 'storedAt' => $same['storedAt'] ?? Timestamps::text($now)];
+        // The same version may be named anew, where its nanoseconds were not known before
+        if ($same instanceof StoredReview) {
+            $storedAt = $this->reviews[$key][$same->version()]['storedAt'];
+            unset($this->reviews[$key][$same->version()]);
+        }
 
-        if ($merge->newest instanceof StoredReview) {
-            $this->reviews[$key][$merge->newest->version()]['review'] = $merge->newest;
+        $this->reviews[$key][$merge->row->version()] = [
+            'review' => $merge->row,
+            'storedAt' => $storedAt,
+            'replyStoredAt' => $merge->carried && $held !== null ? $held['replyStoredAt'] ?? $held['storedAt'] : null,
+        ];
+
+        if ($merge->newest instanceof StoredReview && $held !== null) {
+            $this->reviews[$key][$merge->newest->version()] = [
+                'review' => $merge->newest,
+                'storedAt' => $held['storedAt'],
+                'replyStoredAt' => $merge->replaced ? null : $held['replyStoredAt'],
+            ];
         }
 
         if ($merge->conflict !== null) {
@@ -55,18 +72,19 @@ final class InMemoryReviewStore implements ReviewStore
         return true;
     }
 
-    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt): void
+    public function deleteReply(string $location, string $reviewId, DateTimeImmutable $confirmedAt, ?StoredReview $deleted = null): void
     {
         $key = $this->key($location, $reviewId);
         $current = $this->find($location, $reviewId);
-        $through = max(Timestamps::text($confirmedAt).'000', $this->deleted[$key] ?? '', $current?->replyVersion() ?? '');
+        $through = max(Timestamps::text($confirmedAt).'000', $deleted?->replyVersion() ?? '', $this->deleted[$key] ?? '');
 
-        if ($current instanceof StoredReview) {
+        // A reply written after the one deleted stays
+        if ($current instanceof StoredReview && $current->replyVersion() <= $through) {
             $this->reviews[$key][$current->version()]['review'] = $current->withReply(null);
+            $this->conflicted[$key] = null;
         }
 
         $this->deleted[$key] = $through;
-        $this->conflicted[$key] = null;
     }
 
     public function conflicts(): array
@@ -79,11 +97,18 @@ final class InMemoryReviewStore implements ReviewStore
         $key = $this->key($fresh->location, $fresh->reviewId);
         $current = $this->find($fresh->location, $fresh->reviewId);
 
-        if (! $current instanceof StoredReview || $fresh->replyComment === null || $current->replyVersion() !== $fresh->replyVersion()) {
+        if (! $current instanceof StoredReview) {
             return false;
         }
 
-        $this->reviews[$key][$current->version()]['review'] = $current->withReply($fresh);
+        if ($fresh->replyComment !== null) {
+            if ($current->compareReply($fresh) !== 0) {
+                return false;
+            }
+
+            $this->reviews[$key][$current->version()]['review'] = $current->withReply($fresh);
+        }
+
         $this->conflicted[$key] = null;
 
         return true;
@@ -149,9 +174,17 @@ final class InMemoryReviewStore implements ReviewStore
                 }
             }
 
-            // A review with no version left takes its state with it
+            // A reply kept from an earlier copy goes when that copy would have
+            foreach ($this->reviews[$key] as $version => $row) {
+                if ($row['replyStoredAt'] !== null && $row['replyStoredAt'] <= $cutoff) {
+                    $this->reviews[$key][$version]['review'] = $row['review']->withReply(null);
+                    $this->reviews[$key][$version]['replyStoredAt'] = null;
+                }
+            }
+
+            // A review with no version left takes its state with it; a confirmed reply deletion is kept
             if ($this->reviews[$key] === []) {
-                unset($this->reviews[$key], $this->states[$key], $this->deleted[$key], $this->conflicted[$key]);
+                unset($this->reviews[$key], $this->states[$key], $this->conflicted[$key]);
             }
         }
 

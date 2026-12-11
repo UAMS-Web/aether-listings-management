@@ -106,33 +106,49 @@ final readonly class ReviewImport
             $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('attempts')->orderBy('id')->first();
 
             if ($listing === null) {
-                break;
+                return $this->settle($pages, $now);
             }
 
             $this->page($listing, $now);
             $pages--;
         }
 
-        $more = $this->unfinished();
-
-        if (! $more) {
-            $this->settle($now);
-        }
-
-        return $more;
+        return $this->unfinished() || $this->unsettled() !== null;
     }
 
     /**
-     * Settle the replies seen with two moderation states, from a fresh list read.
+     * Settle the replies seen with two moderation states, from a fresh list read,
+     * carrying on where the last call stopped. One that cannot be settled stays
+     * for the next import.
      *
-     * One that cannot be settled stays for the next run.
-     *
+     * @param  int  $pages  The most pages to read.
      * @param  DateTimeImmutable  $now  When they are fetched.
+     * @return bool Whether any listing is still to be read again.
      *
-     * @throws RateLimitedException When Google still asks to slow down after the retries.
      * @throws UnavailableException When Google cannot be reached or refuses the sign-in.
      */
-    public function settle(DateTimeImmutable $now): void
+    public function settle(int $pages, DateTimeImmutable $now): bool
+    {
+        while ($pages > 0) {
+            $next = $this->unsettled();
+
+            if ($next === null) {
+                return false;
+            }
+
+            $this->settlePage($next[0], $next[1], $now);
+            $pages--;
+        }
+
+        return $this->unsettled() !== null;
+    }
+
+    /**
+     * The first listing still to be read again for a reply in doubt, with those reviews' ids.
+     *
+     * @return ?array{ReviewImportRecord, array<string, true>}
+     */
+    private function unsettled(): ?array
     {
         $open = [];
 
@@ -140,40 +156,52 @@ final readonly class ReviewImport
             $open[$conflict['location']][$conflict['reviewId']] = true;
         }
 
-        foreach (ReviewImportRecord::query()->whereIn('listing', array_keys($open))->orderBy('id')->get() as $record) {
-            $row = $record->getAttributes();
-            $listing = Values::str($row['listing'] ?? null);
-            $token = '';
-            $pages = 0;
+        $record = ReviewImportRecord::query()->where('settled', false)->whereIn('listing', array_keys($open))->orderBy('id')->first();
 
-            do {
-                try {
-                    $page = $this->reviews->page(Values::str($row['account'] ?? null), $listing, $token);
-                } catch (UnavailableException|RateLimitedException $exception) {
-                    throw $exception;
-                } catch (ApiException) {
-                    break;
-                }
+        return $record === null ? null : [$record, $open[Values::str($record->getAttribute('listing'))]];
+    }
 
-                foreach ($page->reviews as $review) {
-                    $fresh = isset($open[$listing][$review->reviewId]) ? $this->stored($review, $listing, $row) : null;
+    /**
+     * Read one page again for the replies in doubt. The listing is done with once
+     * they are all met, its list ends or Google refuses the read.
+     *
+     * @param  array<string, true>  $open  The ids of its reviews in doubt.
+     */
+    private function settlePage(ReviewImportRecord $record, array $open, DateTimeImmutable $now): void
+    {
+        $row = $record->getAttributes();
+        $listing = Values::str($row['listing'] ?? null);
+        $token = Values::str($row['page_token'] ?? null);
 
-                    if (! $fresh instanceof StoredReview) {
-                        continue;
-                    }
+        try {
+            $page = $this->reviews->page(Values::str($row['account'] ?? null), $listing, $token);
+        } catch (UnavailableException $unavailableException) {
+            throw $unavailableException;
+        } catch (ApiException) {
+            // A refusal or a limit is not asked again in this import, so it cannot go on without end
+            $record->forceFill(['settled' => true, 'page_token' => null])->save();
 
-                    // A newer reply is stored as any other observation is
-                    if (! $this->store->resolveReply($fresh)) {
-                        $this->store->save($fresh, $now);
-                    }
-
-                    unset($open[$listing][$review->reviewId]);
-                }
-
-                $token = $page->nextPageToken;
-                $pages++;
-            } while ($token !== '' && $open[$listing] !== [] && $pages < Client::MAX_PAGES);
+            return;
         }
+
+        foreach ($page->reviews as $review) {
+            $fresh = isset($open[$review->reviewId]) ? $this->stored($review, $listing, $row) : null;
+
+            if (! $fresh instanceof StoredReview) {
+                continue;
+            }
+
+            // A newer reply is stored as any other observation is
+            if (! $this->store->resolveReply($fresh)) {
+                $this->store->save($fresh, $now);
+            }
+
+            unset($open[$review->reviewId]);
+        }
+
+        $ended = $open === [] || $page->nextPageToken === '' || $page->nextPageToken === $token;
+
+        $record->forceFill(['settled' => $ended, 'page_token' => $ended ? null : $page->nextPageToken])->save();
     }
 
     /**

@@ -136,20 +136,52 @@ it('leaves the disagreement for the next run where the fresh read fails', functi
     try {
         importOnce();
     } catch (UnavailableException) {
-        // A lost connection stops the run, which keeps the mark
+        // A lost sign-in stops the run, which keeps the mark
     }
 
     expect(heldState())->toBe('PENDING')
         ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
 
     $this->google->lists = [repliedPage('APPROVED')];
-    app(ReviewImport::class)->settle(now()->toDateTimeImmutable());
+    importOnce();
 
     expect(heldState())->toBe('APPROVED');
 })->with([
     'refused' => [FakeTransport::json(['error' => ['message' => 'No access']], 403)],
     'sign-in lost' => [FakeTransport::json(['error' => ['message' => 'Signed out']], 401)],
+    'a limit by the day' => [FakeTransport::json(['error' => ['message' => 'Quota exceeded for requests per day']], 429)],
 ]);
+
+it('reads the pages again a few at a time, carrying on where it stopped', function (): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: 'p2', id: 'other'), repliedPage('APPROVED', next: 'p3', id: 'more'), repliedPage('REJECTED')];
+    $this->google->reads = 0;
+
+    app(ReviewImport::class)->plan();
+
+    // The first page is the import's own; each later call reads one more
+    expect(app(ReviewImport::class)->read(1, now()->toDateTimeImmutable()))->toBeTrue()
+        ->and(app(ReviewImport::class)->read(1, now()->toDateTimeImmutable()))->toBeTrue()
+        ->and(app(ReviewImport::class)->read(1, now()->toDateTimeImmutable()))->toBeTrue()
+        ->and($this->google->reads)->toBe(3)
+        ->and(app(ReviewImport::class)->read(1, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and($this->google->reads)->toBe(4)
+        ->and(heldState())->toBe('REJECTED');
+});
+
+it('stops asking about a review the list no longer holds', function (string $next): void {
+    $this->google->lists = [repliedPage('PENDING')];
+    importOnce();
+    $this->google->lists = [repliedPage('APPROVED'), repliedPage('APPROVED', next: $next, id: 'other')];
+    $this->google->reads = 0;
+
+    app(ReviewImport::class)->plan();
+
+    expect(app(ReviewImport::class)->read(10, now()->toDateTimeImmutable()))->toBeFalse()
+        ->and($this->google->reads)->toBeLessThanOrEqual(3)
+        ->and(app(ReviewStore::class)->conflicts())->toHaveCount(1);
+})->with(['the list ends' => '', 'a token handed back' => 'p2']);
 
 it('keeps the nanoseconds Google sends', function (): void {
     $this->google->lists = [repliedPage('PENDING', '2026-01-03T00:00:00.1234569Z')];
