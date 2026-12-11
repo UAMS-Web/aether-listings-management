@@ -11,13 +11,19 @@ use Statamic\Structures\CollectionStructure;
 use Statamic\Structures\CollectionTree;
 use Statamic\Taxonomies\Taxonomy;
 use Statamic\Taxonomies\Term;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Kind;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Photo;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SpecialHours;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
+use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
 /**
@@ -73,17 +79,50 @@ it('leaves special hours out where the site binds no source for them', function 
         ->and($items[1]->fields)->not->toHaveKey('specialHours');
 });
 
-it("states the special hours the site's source merges", function (): void {
-    app()->instance(SpecialHoursSource::class, new class implements SpecialHoursSource
+it("states the special hours the site's source merges from the mapped field", function (): void {
+    config()->set('aether-listings-management.mapping.location.special_hours', 'holiday_hours');
+    $source = new class implements SpecialHoursSource
     {
-        public function rowsFor(EntryItem $location): mixed
+        public function rowsFor(EntryItem $location, mixed $rows): mixed
         {
-            return [['type' => 'temporary_change', 'enabled' => true, 'date_from' => '2999-01-01', 'date_until' => '2999-01-01', 'closed' => true]];
-        }
-    });
-    $items = listingItems(openClinic());
+            // The host adds a closure to the rows the entry holds
+            $closure = ['type' => 'holiday', 'enabled' => true, 'rules' => [['type' => 'rule', 'date' => $location->get('closure_date'), 'service_mode' => 'in_person', 'status' => 'closed']]];
 
-    expect($items[0]->fields)->toHaveKey('specialHours');
+            return [...(is_array($rows) ? $rows : []), $closure];
+        }
+    };
+    app()->instance(SpecialHoursSource::class, $source);
+    $today = new DateTimeImmutable(SpecialHours::today());
+    [$first, $second] = [$today->modify('+3 days'), $today->modify('+5 days')];
+    $clinic = openClinic([
+        'closure_date' => $second->format('Y-m-d'),
+        'holiday_hours' => [['type' => 'holiday', 'enabled' => true, 'rules' => [['type' => 'rule', 'date' => $first->format('Y-m-d'), 'service_mode' => 'in_person', 'status' => 'closed']]]],
+    ]);
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-west']]);
+    $closed = static fn (DateTimeImmutable $date): array => ['startDate' => ['year' => (int) $date->format('Y'), 'month' => (int) $date->format('n'), 'day' => (int) $date->format('j')], 'closed' => true];
+    $expected = ['specialHourPeriods' => [$closed($first), $closed($second)]];
+    $items = listingItems($clinic);
+
+    expect($items)->toHaveCount(2)
+        ->and($items[0]->fields['specialHours'] ?? null)->toBe($expected)
+        ->and($items[1]->fields['specialHours'] ?? null)->toBe($expected);
+});
+
+it("leaves the site's own bindings in place", function (): void {
+    $contracts = [Client::class, Silos::class, ProviderEligibility::class, ListingEntryMatcher::class, ListingSyncEntries::class, ReviewListingLookup::class];
+    $theirs = [];
+
+    foreach ($contracts as $contract) {
+        $theirs[$contract] = Mockery::mock();
+        app()->instance($contract, $theirs[$contract]);
+    }
+
+    $provider = app()->getProvider(ServiceProvider::class);
+    new ReflectionMethod(ServiceProvider::class, 'bindListingSync')->invoke($provider);
+
+    foreach ($contracts as $contract) {
+        expect(app($contract))->toBe($theirs[$contract], $contract);
+    }
 });
 
 it('lists nothing for an entry that is unpublished or of another collection', function (): void {

@@ -185,7 +185,7 @@ final readonly class ListingSyncEntries
     {
         $raw = $entry->get($handle);
         if ($role === 'special_hours') {
-            return $this->specialHours?->rowsFor($entry);
+            return $this->specialHours?->rowsFor($entry, $raw);
         }
 
         if (in_array($role, ['name', 'short_name'], true)) {

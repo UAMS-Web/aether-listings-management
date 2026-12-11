@@ -17,7 +17,8 @@ interface SpecialHoursSource
      * The merged special-hours rows of a location.
      *
      * @param  Entry  $location  The location's entry.
-     * @return mixed The rows, in the shape of the special hours field.
+     * @param  mixed  $rows  What the entry holds in the field `mapping.location.special_hours` names.
+     * @return mixed The merged rows, in the same shape.
      */
-    public function rowsFor(Entry $location): mixed;
+    public function rowsFor(Entry $location, mixed $rows): mixed;
 }

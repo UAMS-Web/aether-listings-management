@@ -32,7 +32,7 @@ No credential or account group identifier belongs in the file shipped with the a
 `Listings\ListingSyncRunner::run($entryId)` syncs the listings of one location or provider entry. The site calls it, usually from a queued job: it returns the time to run again when another run holds the lock or Google has paused creates, and null when there is nothing left to do, and it throws `RateLimitedException` for a failure to retry. The site binds a `Transport` and a `CreateQuotaStore`. Two more bindings are optional:
 
 - `Listings\ProviderEligibility` says which providers get listings. **With none bound, every published provider is eligible.**
-- `Listings\SpecialHoursSource` gives a location's holiday hours and temporary changes, merged with any closures that apply to it. **With none bound, no special hours are written**, and what Google holds is left as it is.
+- `Listings\SpecialHoursSource` gives a location's holiday hours and temporary changes, merged with any closures that apply to it. It receives the entry and what its mapped special hours field holds. **With none bound, no special hours are written**, and what Google holds is left as it is.
 
 ## Review and statistics access
 
