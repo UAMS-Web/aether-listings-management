@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Filesystem\LockTimeoutException;
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\Filesystem\LockableFile;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -16,6 +20,7 @@ use Statamic\Facades\User;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Kind;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
@@ -23,6 +28,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
@@ -35,6 +41,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
 /**
@@ -42,7 +49,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/ControlPanelTest.php
  */
-covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class, ListingSyncRunner::class, Permissions::class);
+covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class, ListingSyncRunner::class, Permissions::class, Client::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -204,6 +211,74 @@ it('saves only what the page changed over what is saved', function (): void {
     $this->postJson(panelUrl('settings.update'), [])->assertUnprocessable();
 });
 
+it('keeps both silo changes when two settings saves overlap', function (): void {
+    panelUser('manage listing sync');
+    $store = app(ModeStore::class);
+    $store->save(['uams' => 'live', 'partner' => 'off']);
+
+    $controller = app(SettingsController::class);
+    $silos = app(Silos::class);
+    $request = static fn (array $modes): Request => Request::create(panelUrl('settings.update'), 'POST', ['modes' => $modes]);
+    $turnOff = static function () use ($controller, $request, $silos, $store): void {
+        $controller->update($request(['uams' => 'off']), $silos, $store);
+        expect($store->all())->toBe(['uams' => 'off', 'partner' => 'off']);
+    };
+    // Complete the second save as the first is about to persist its changes.
+    $overlapping = new readonly class($store, $turnOff) implements ModeStore
+    {
+        public function __construct(private ModeStore $store, private Closure $beforeSave) {}
+
+        public function all(): ?array
+        {
+            return $this->store->all();
+        }
+
+        public function save(array $modes, array $ifUnreadable = []): void
+        {
+            ($this->beforeSave)();
+            $this->store->save($modes, $ifUnreadable);
+        }
+    };
+
+    $controller->update($request(['partner' => 'dry-run']), $silos, $overlapping);
+
+    expect($store->all())->toBe(['uams' => 'off', 'partner' => 'dry-run'])
+        ->and(app(Silos::class)->mode('uams'))->toBe(Mode::Off);
+});
+
+it('excludes another save while reading and replacing saved modes', function (): void {
+    $store = app(ModeStore::class);
+    $store->save(['uams' => 'off']);
+
+    $path = statePath('modes.json');
+    $other = new LockableFile($path.'.lock', 'c');
+    $files = new Filesystem;
+
+    try {
+        $mock = File::partialMock();
+        $mock->shouldReceive('get')->once()->with($path)->andReturnUsing(
+            static function () use ($other): string {
+                expect(fn () => $other->getExclusiveLock())->toThrow(LockTimeoutException::class);
+
+                return '{"uams":"off"}';
+            },
+        );
+        $mock->shouldReceive('replace')->once()->with($path, '{"uams":"off","partner":"dry-run"}')->andReturnUsing(
+            static function (string $path, string $contents) use ($files, $other): void {
+                expect(fn () => $other->getExclusiveLock())->toThrow(LockTimeoutException::class);
+                $files->replace($path, $contents);
+            },
+        );
+
+        $store->save(['partner' => 'dry-run']);
+
+        expect($other->getExclusiveLock())->toBe($other)
+            ->and($files->get($path))->toBe('{"uams":"off","partner":"dry-run"}');
+    } finally {
+        $other->close();
+    }
+});
+
 it('treats a state file it cannot open as unreadable, without throwing', function (): void {
     File::ensureDirectoryExists(statePath('modes.json'));
     $spy = Log::spy();
@@ -328,6 +403,26 @@ it('writes each entry in full, with no credential', function (): void {
 
     expect($log->attention())->toBe([$entry])
         ->and($log->recent())->toBe([['time' => 1893553445, 'store_code' => 'east', 'silo' => '', 'mode' => 'live', 'action' => 'skip', 'reason' => 'Because', 'entry' => 'clinical_locations-east'], $entry]);
+});
+
+it('leaves the Google access token out of the stored and displayed activity', function (): void {
+    panelUser('manage listing sync');
+    config()->set('aether-listings-management.modes.uams', 'dry-run');
+    $token = 'fake+/access-token';
+    $encoded = rawurlencode($token);
+    $google = new FakeTransport(static fn (string $method, string $url): HttpResponse => str_ends_with($url, '/token')
+        ? FakeTransport::json(['access_token' => $token])
+        : FakeTransport::json(['error' => ['message' => "Rejected bearer {$token} ({$encoded})"]], 401));
+    app()->instance(Transport::class, $google);
+
+    expect(fn () => app(ListingSyncRunner::class)->run('clinical_locations-west'))->toThrow(ApiException::class);
+    expect($google->apiRequests()[0]['headers']['Authorization'])->toBe('Bearer '.$token)
+        ->and($google->writes())->toBe([]);
+
+    $attention = Values::arr(pageProps(panelUrl('activity'), 'Activity')['attention'] ?? null);
+    $entry = Values::arr($attention[0] ?? null);
+    expect($entry['reason'] ?? null)->toBe('Google API GET failed (401): Rejected bearer [redacted] ([redacted])')
+        ->and(File::get(statePath('activity.json')))->not->toContain($token, $encoded);
 });
 
 it('starts over from a log it cannot read, and never fails a run', function (): void {

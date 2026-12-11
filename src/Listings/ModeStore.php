@@ -17,9 +17,10 @@ interface ModeStore
     public function all(): ?array;
 
     /**
-     * Replace the saved modes.
+     * Merge changes into the latest saved modes as one operation.
      *
      * @param  array<array-key, string>  $modes  Silo name => mode.
+     * @param  array<array-key, string>  $ifUnreadable  Modes to start with if the saved data cannot be read.
      */
-    public function save(array $modes): void;
+    public function save(array $modes, array $ifUnreadable = []): void;
 }
