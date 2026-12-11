@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Bus;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncQueue;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\QueueAllListings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
@@ -70,6 +71,25 @@ it('queues every published location and provider, no more than the configured nu
     'less than none' => [-3, 15],
 ]);
 
+it('queues rechecks that leave a save free to be queued', function (): void {
+    app(QueueAllListings::class)->queue();
+    // A save of an entry whose recheck is still waiting
+    app(ListingSyncQueue::class)->push('people-jane', 20);
+    // And a second pass, after the 30 minutes a save's job holds
+    $this->travel(31)->minutes();
+    app(QueueAllListings::class)->queue();
+
+    $jane = [];
+    foreach (Bus::dispatched(SyncListingEntry::class) as $job) {
+        if ($job instanceof SyncListingEntry && $job->entryId === 'people-jane') {
+            $jane[] = [$job->recheck, $job->uniqueId(), $job->uniqueFor];
+        }
+    }
+
+    // The sixth start waits 75 seconds, and holds its place that much longer
+    expect($jane)->toBe([[true, 'recheck:people-jane', 1875], [false, 'people-jane', 1820]]);
+});
+
 it('queues nothing with every silo off', function (): void {
     config()->set('aether-listings-management.modes', ['uams' => 'off']);
 
@@ -89,4 +109,18 @@ it('says there is no queue to put them on', function (): void {
 
     expect(app(QueueAllListings::class)->queue())->toBeNull()
         ->and(queuedSchedule())->toBe([]);
+});
+
+it('has a queued recheck go to Google for a listing nothing changed on', function (): void {
+    Bus::fake([]);
+    $google = ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'a', 'title' => 'Old']]]);
+    app(ListingSyncRunner::class)->run('clinical_locations-a');
+    $reads = count($google->requests);
+
+    // A save's job leaves a settled listing alone, and a recheck reads Google again
+    new SyncListingEntry('clinical_locations-a')->handle(app(ListingSyncRunner::class));
+    expect($google->requests)->toHaveCount($reads);
+    new SyncListingEntry('clinical_locations-a', true)->handle(app(ListingSyncRunner::class));
+
+    expect(count($google->requests))->toBeGreaterThan($reads);
 });

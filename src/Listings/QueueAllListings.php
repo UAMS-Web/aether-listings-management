@@ -10,7 +10,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 
 /**
  * Queue the sync of every published location and provider, spaced out so a full
- * pass stays inside Google's rate limits.
+ * pass stays inside Google's rate limits. Each is checked against Google, even
+ * where nothing changed since it was last settled.
  */
 final readonly class QueueAllListings
 {
@@ -24,7 +25,7 @@ final readonly class QueueAllListings
     ) {}
 
     /**
-     * @return ?int How many entries were queued, or null where the queue keeps no jobs.
+     * @return ?int How many entries the pass covers, one already waiting from an earlier pass included, or null where the queue keeps no jobs.
      */
     public function queue(): ?int
     {
@@ -45,7 +46,7 @@ final readonly class QueueAllListings
         $entries = $this->entries->all();
 
         foreach ($entries as $position => $entry) {
-            $this->queue->push(Values::str($entry->id()), $position * $spacing);
+            $this->queue->push(Values::str($entry->id()), $position * $spacing, true);
         }
 
         return \count($entries);

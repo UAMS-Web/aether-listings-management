@@ -35,8 +35,13 @@ final readonly class ListingSyncRunner
         private CreateQuotaStore $quotaStore,
     ) {}
 
-    /** Return an absolute retry time for a busy runner or a deferred create. */
-    public function run(string $entryId): ?int
+    /**
+     * Return an absolute retry time for a busy runner or a deferred create.
+     *
+     * @param  string  $entryId  The entry.
+     * @param  bool  $recheck  Whether to check Google even where the inputs are as last settled.
+     */
+    public function run(string $entryId, bool $recheck = false): ?int
     {
         $lock = Cache::lock(self::LOCK, 120);
         if (! $lock->get()) {
@@ -46,18 +51,18 @@ final readonly class ListingSyncRunner
         try {
             $entry = Entries::find($entryId);
 
-            return $entry instanceof Entry ? $this->sync($entry) : null;
+            return $entry instanceof Entry ? $this->sync($entry, $recheck) : null;
         } finally {
             $lock->release();
         }
     }
 
-    private function sync(Entry $entry): ?int
+    private function sync(Entry $entry, bool $recheck): ?int
     {
         $resume = null;
         $retry = false;
 
-        foreach ($this->write($this->pending([$entry], $this->silos, null, true), $this->silos, true) as $step) {
+        foreach ($this->write($this->pending([$entry], $this->silos, null, ! $recheck), $this->silos, true) as $step) {
             // One quota defers every create of a run to the same time
             $resume = $step->outcome->resumeAt ?? $resume;
             $retry = $retry || $step->waiting || $step->outcome?->retryable === true;

@@ -60,6 +60,25 @@ it('refuses a silo it does not have', function (): void {
     expect($status)->toBe(1)->and($output)->toStartWith('Unknown silo: nope. Known silos: uams');
 });
 
+it('does not read an empty silo as every silo', function (): void {
+    $google = janeAtBoth();
+
+    [$status, $output] = syncByHand(['--all' => true, '--silo' => '']);
+
+    expect($status)->toBe(1)->and($output)->toStartWith('Unknown silo: .')
+        ->and($google->requests)->toBe([]);
+});
+
+it('passes over a listing Google does not show yet', function (): void {
+    ListingContent::listings(['accounts/101' => []]);
+    Cache::forever(handKey('accounts/101', 'west'), ['listing' => 'locations/1', 'awaiting_inventory' => true]);
+
+    [$status, $output] = syncByHand(['entries' => ['clinical_locations-west']]);
+
+    expect($status)->toBe(0)
+        ->and($output)->toContain('west  uams  live  skip  New listing is not yet visible in Google inventory', 'Done: 1 skip');
+});
+
 it('says which ids are no published provider or location, and syncs the rest', function (): void {
     ListingContent::entry('organizations', 'partner');
     ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]);

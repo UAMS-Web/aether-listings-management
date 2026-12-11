@@ -30,20 +30,27 @@ final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQue
     /** The seconds one run may take. */
     public int $timeout;
 
-    /** The seconds a queued job keeps another for its entry from being queued, should it never start. */
+    /** The seconds a queued job keeps another of its kind for its entry from being queued, should it never start. */
     public int $uniqueFor;
 
-    public function __construct(public readonly string $entryId)
+    /**
+     * @param  string  $entryId  The entry.
+     * @param  bool  $recheck  Whether to check Google even where the inputs are as last settled.
+     * @param  int  $waits  The seconds the job is to wait before it can start.
+     */
+    public function __construct(public readonly string $entryId, public readonly bool $recheck = false, int $waits = 0)
     {
         $this->tries = 0;
         $this->maxExceptions = 5;
         $this->timeout = 60;
-        $this->uniqueFor = 1800;
+        // Counted from the end of its wait, so a later pass does not queue it again
+        $this->uniqueFor = 1800 + $waits;
     }
 
     public function uniqueId(): string
     {
-        return $this->entryId;
+        // A recheck may wait for hours, and must not hold back the job a save queues
+        return $this->recheck ? 'recheck:'.$this->entryId : $this->entryId;
     }
 
     /**
@@ -58,7 +65,7 @@ final class SyncListingEntry implements ShouldBeUniqueUntilProcessing, ShouldQue
 
     public function handle(ListingSyncRunner $runner): void
     {
-        $resume = $runner->run($this->entryId);
+        $resume = $runner->run($this->entryId, $this->recheck);
 
         if ($resume !== null) {
             $this->release(Date::createFromTimestamp($resume));

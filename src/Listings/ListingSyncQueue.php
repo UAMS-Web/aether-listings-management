@@ -44,14 +44,15 @@ final readonly class ListingSyncQueue
     }
 
     /**
-     * Queue one entry's sync, unless a job for it is already waiting.
+     * Queue one entry's sync, unless a job of its kind is already waiting for it.
      *
      * @param  string  $entryId  The entry.
      * @param  int  $delay  The seconds the job waits.
+     * @param  bool  $recheck  Whether the job checks Google even where nothing changed here.
      */
-    public function push(string $entryId, int $delay): void
+    public function push(string $entryId, int $delay, bool $recheck = false): void
     {
-        SyncListingEntry::dispatch($entryId)
+        SyncListingEntry::dispatch($entryId, $recheck, $delay)
             ->onConnection($this->connection())
             ->onQueue(Values::str(config('aether-listings-management.sync.queue.name')) ?: null)
             ->delay($delay)

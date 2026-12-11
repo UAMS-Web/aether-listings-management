@@ -46,7 +46,8 @@ final class SyncListings extends Command
             return self::FAILURE;
         }
 
-        $silo = Values::str($this->option('silo')) ?: null;
+        // Given and empty is a silo that does not exist, never every silo
+        $silo = $this->option('silo') === null ? null : Values::str($this->option('silo'));
 
         if ($silo !== null && ! $silos->has($silo)) {
             $this->error('Unknown silo: '.$silo.'. Known silos: '.implode(', ', array_keys($silos->silos)));
@@ -110,7 +111,8 @@ final class SyncListings extends Command
 
         foreach ($steps as $step) {
             $outcome = $step->outcome;
-            $action = $outcome->action ?? Action::Review;
+            // A listing Google does not show yet needs only another run, not a person
+            $action = $outcome->action ?? ($step->waiting ? Action::Skip : Action::Review);
             $counts[$action->value] = ($counts[$action->value] ?? 0) + 1;
             $this->line(implode('  ', [$step->item->storeCode, (string) $step->item->silo, $step->mode->value, $action->value, $outcome->reason ?? $step->held]));
             $failed = $failed || $action === Action::Review || $action === Action::Error;
