@@ -2,7 +2,7 @@ By the end of this page you will have one silo set to `dry-run` and a run that r
 
 It assumes the add-on is installed (see [Installation (README)](https://github.com/UAMS-Web/aether-listings-management#installation)) in a Statamic site that has provider and location entries, and that you have a Google OAuth client and a refresh token granted for the Business Profile scope.
 
-The add-on has no command that syncs, so the last steps are code in the site that calls it. Where the site already has that code, read steps 4 and 5 as what it does.
+The add-on includes a command for running the sync by hand. You can leave the automatic sync switched off while you test.
 
 ## 1. Publish the configuration
 
@@ -47,53 +47,27 @@ In the published file, set one silo with its two account groups and run it as a 
 
 ## 4. Run the sync
 
-```php
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\{Client, Credentials, FieldMapper, ListingIndex, Mode, Silos, Sync};
+Use the ID of one published location or provider entry.
 
-$config = config('aether-listings-management');
-
-$client = new Client(
-    new Credentials(
-        $config['credentials']['client_id'],
-        $config['credentials']['client_secret'],
-        $config['credentials']['refresh_token'],
-    ),
-    $transport,
-);
-
-$silos = Silos::fromConfig(
-    $config['silos'],
-    $config['modes'],
-    Mode::isProductionHost(request()->getHost(), $config['production_host']),
-);
-
-// Every account group of every silo, so a store code anywhere is found
-$accounts = [];
-foreach ($silos->silos as $silo) {
-    array_push($accounts, ...array_values($silo['accounts']));
-}
-$index = ListingIndex::fromClient($client, array_values(array_unique(array_filter($accounts))));
-
-$mapper = new FieldMapper($config['mapping']);
-$sync = new Sync($client, $silos, $index, fn ($outcome) => logger()->info('listing', $outcome->toArray()));
-
-$outcomes = $sync->run([$mapper->locationItem($locationData, $silos)]);
+```bash
+listing_entry_id='your-entry-id'
+php please listings-management:sync "$listing_entry_id" --silo=uams --dry-run
 ```
 
-`$transport` is a `Transport`, such as `app(Transport::class)`, and `$locationData` is an `EntryData` read from the entry. See [Classes](Classes.md).
+The command reports what it would change for the `uams` silo. For a full pass of that silo, use `--all` in place of the entry ID. Keep `--dry-run` in either command.
 
 ## 5. Read the outcomes
 
-Each outcome says what a live run would do. In a dry run you see:
+The command prints the store code, silo, mode, action, and reason for each listing. In a dry run you see:
 
-- `update` with the reason `Dry run, no write made`, and the `fields` it would write.
+- `update` with the reason `Dry run, no write made`.
 - `create` with the reason `Dry run, no listing created`.
 - `noop` with `Listing already matches`.
 - `review` where a person has to look.
 
-Nothing was sent to Google. See [Outcomes and actions](Outcomes-and-actions.md) for the full list.
+A dry run reads from Google and leaves its listings unchanged. See [Outcomes and actions](Outcomes-and-actions.md) for the full list.
 
-**Note:** a dry run still reads from Google: it signs in and reads every listing in the silo's account groups, so the credentials and the account groups must be right.
+**Note:** the run signs in and reads the listing inventory, so the credentials and the account groups must be right.
 
 ## Go further
 

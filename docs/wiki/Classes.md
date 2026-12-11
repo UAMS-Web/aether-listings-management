@@ -1,4 +1,4 @@
-Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the configuration file (merged under `aether-listings-management` and published with the tag `aether-listings-management-config`) and the Control Panel Vite build, whose script is empty. With the review and performance switches off, it registers no route, tag, permission, listener, Control Panel screen or fieldtype, and one command: the retention purge, whose scheduled run is skipped until a storage table exists. The review switch adds a second, the review import. The classes below, all in `BusinessProfile\`, are called by the site. None of the gateways stores anything. [Storage](#storage) lists what the switches add.
+Everything the add-on ships is in the `UAMSWeb\Aether\People\ListingsManagement` namespace. The service provider registers the `aether-listings-management` configuration and the Control Panel assets. It registers the listing sync and retention purge commands when the add-on boots. With the sync enabled, it adds the entry listeners, settings, activity log, and `manage listing sync` permission. The dashboard widget is available to configure and appears only when the sync is enabled and the user has permission. [Listing sync](#listing-sync) covers the sync classes, and [Storage](#storage) covers the review and performance switches.
 
 Nothing in them reads Laravel's configuration or touches the network by itself: the settings are passed in, and a `Transport` sends each request. The add-on binds a transport and a quota store backed by Laravel (see [Listing sync](#listing-sync)).
 
@@ -118,8 +118,7 @@ See [Performance metrics](Configuration.md#performance-metrics).
 
 ## What the site supplies
 
-- The decision of when a run happens (on a save, or by a queue or command of the site's).
-- For the review import and the metrics run, a queue worker.
-- Where they apply, `ProviderEligibility` and `SpecialHoursSource`.
-- The record of photo addresses already sent, kept from each outcome's `photos_sent`.
-- The activity log, fed by the logger closure passed to `Sync`.
+- The Google credentials, the account groups for each silo, and the collection handles. See [Configuration](Configuration.md).
+- A queue worker for the listing sync, review import, or metrics jobs the site enables.
+- `Listings\ProviderEligibility` to apply the site's eligibility rules and `Listings\SpecialHoursSource` to supply holiday hours and closures.
+- Shared cache storage for the listing history and create quota, and persistent storage for the saved modes and activity log.
