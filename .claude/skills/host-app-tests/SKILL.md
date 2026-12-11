@@ -55,14 +55,22 @@ Do not run these in the primary host checkout. It is served, holds the main bran
 
    Run the refresh **before** step 3, not after, so that the copy in step 3 is the last write to `vendor/` in every case rather than in most. The refresh's `composer install` will not overwrite an already-installed package, so it usually leaves a copied-in branch alone; but when the lockfile has moved to a newer release it replaces the package wholesale, and your copy goes with it.
 
-3. **Point the vendored package at your branch.** `composer install` places the package under `vendor/<vendor>/<package>`, often as a **dist (zip) extract with no `.git`**, so you cannot just `git checkout` inside it. Sync `src/` and `tests/` wholesale from your package branch worktree:
+3. **Point the vendored package at your branch.** `composer install` places the package under `vendor/<vendor>/<package>`, often as a **dist (zip) extract with no `.git`**, so you cannot just `git checkout` inside it. Sync every directory the package ships that the host can load at run time wholesale from your package branch worktree, `src/` and `tests/` always among them:
 
    ```
    SRC=/path/to/package-branch-worktree
    DST=vendor/<vendor>/<package>
-   rsync -a --delete "$SRC/src/"   "$DST/src/"
-   rsync -a --delete "$SRC/tests/" "$DST/tests/"
+   DIRS="src tests"    # add each other runtime directory, such as data (see below)
+   for d in $DIRS; do rsync -a --delete "$SRC/$d/" "$DST/$d/"; done
    ```
+
+   **List the directories from what the package ships, not from memory.** The vendored copy is the package's dist archive, so the top-level directories of that archive are the ones the host can load:
+
+   ```
+   git -C "$SRC" archive HEAD | tar -t | grep / | cut -d/ -f1 | sort -u
+   ```
+
+   Put every directory on that list that holds files the host reads or runs into `DIRS`. A directory left out stays at the pinned release while the rest of the package is the branch.
 
    **Sync the whole tree. Never copy `git diff --name-only origin/main HEAD`.** The host pins a tagged range, so `vendor/` sits at the newest release the constraint allows, which lags the main branch by every PR merged since. A diff-only copy lays your branch's changes onto *the last release's everything-else*, and the result is a tree that matches no commit that has ever existed. It bites three ways, all silent:
 
@@ -75,10 +83,10 @@ Do not run these in the primary host checkout. It is served, holds the main bran
    Either way, **verify the vendored tree matches the branch** before trusting a run. Diff it: a token grep only proves your *change* arrived, which is exactly the check that passes while every file you did not touch is still at the pinned release.
 
    ```
-   diff -rq "$SRC/src" "$DST/src" && diff -rq "$SRC/tests" "$DST/tests" && echo "vendor == branch"
+   bad=0; for d in $DIRS; do diff -rq "$SRC/$d" "$DST/$d" || bad=1; done; [ "$bad" = 0 ] && echo "vendor == branch"
    ```
 
-   Expect **no output** before the echo. `Only in ...` lines are the deletion case; `differ` lines are the stale-release case.
+   The check walks the same `DIRS` as the sync, so a directory left out of the list is the one gap it cannot see: build the list from the archive command above, not from the two directories the examples start with. Expect **no output** before the echo. `Only in ...` lines are the deletion case; `differ` lines are the stale-release case.
 
 4. **Prepare whatever the host's own CI prepares before its suites.** A session following this skill is exactly the path that skips it, and skipping it does not fail cleanly: see *Interpreting results*. The preparation is state the host owns (a content mirror, a cache snapshot, a database), so the host's CI configuration is the specification, and **a run consumes that state**, so a value that changes between runs of unchanged code is often residue rather than a flake.
 
@@ -112,7 +120,7 @@ This subset carries a standing set of **pre-existing** failures that are unrelat
 
 1. **There is no live known-failure catalog: revert-and-compare (step 3 below) is the primary method.** A closed umbrella ticket is the worst kind of reference here: it still renders, still has a title that reads like a catalog, and still lists historical failures, so the step *appears* to work while telling you nothing about a red test you are looking at today. Per-file trackers are the replacement, and they close.
 
-   **A stale vendored file is its own attribution cause, and it is on no tracker.** If setup step 3's copy was a diff rather than a whole-tree sync, the failing file may simply be the *pinned release's* copy of a test the main branch has since fixed. `diff -rq` the vendored tree against the branch before reaching for any tracker.
+   **A stale vendored file is its own attribution cause, and it is on no tracker.** If setup step 3's copy was a diff rather than a whole-tree sync, or left a runtime directory out of `DIRS` (`data/` is the observed case), the failing file may simply be the *pinned release's* copy of a test or a data file the main branch has since fixed. `diff -rq` every directory the package ships against the branch before reaching for any tracker.
 
 2. **Watch for content-model drift.** The host's `content/` submodule moves ahead of the tests. A test asserting a taxonomy term long after that taxonomy became a collection fails on current content regardless of the branch, and no cache warm can conjure a taxonomy that no longer exists.
 
