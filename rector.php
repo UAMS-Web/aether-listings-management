@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Rector\CodeQuality\Rector\Class_\InlineConstructorDefaultToPropertyRector;
 use Rector\CodeQuality\Rector\ClassMethod\LocallyCalledStaticMethodToNonStaticRector;
 use Rector\Config\RectorConfig;
 use Rector\DeadCode\Rector\Property\RemoveUselessVarTagRector;
@@ -126,6 +127,9 @@ return RectorConfig::configure()
         // __DIR__.'/tests/Integration/vendor',
         ...$neverRules,
         ...($isSweepProfile ? [] : $sweepOnlyRules),
+        // The sync job's limits are properties, for Laravel 12, assigned in its
+        // constructor so that mutation testing can check them
+        InlineConstructorDefaultToPropertyRector::class => [__DIR__.'/src/Listings/SyncListingEntry.php'],
     ])
     ->withPreparedSets(
         deadCode: true,

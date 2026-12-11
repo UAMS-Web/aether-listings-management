@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Statamic\Entries\Entry;
+use Statamic\Events\EntrySaved;
+use Statamic\Events\EntryScheduleReached;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
@@ -14,6 +17,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
@@ -106,4 +110,12 @@ it("keeps a site's own transport, quota store and credentials", function (): voi
     expect(app(Transport::class))->toBe($transport)
         ->and(app(CreateQuotaStore::class))->toBe($store)
         ->and(app(Credentials::class))->toBe($credentials);
+});
+
+it('listens for no entry event where the sync is switched off', function (): void {
+    $listeners = Event::getRawListeners();
+
+    foreach ([EntrySaved::class, EntryScheduleReached::class] as $event) {
+        expect($listeners[$event] ?? [])->not->toContain(DispatchListingSync::class);
+    }
 });

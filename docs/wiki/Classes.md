@@ -43,6 +43,7 @@ See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
 
 | Class | What it is for |
 | --- | --- |
+| `Listings\DispatchListingSync`, `Listings\SyncListingEntry` | With the sync switched on, the listener for entry saves and publications, and the job it queues. |
 | `Listings\ListingSyncRunner` | `run($entryId)` syncs one saved entry, one run at a time. A run whose inputs have not changed since a settled one makes no request. |
 | `Listings\ListingSyncEntries` | The listings a saved entry asks for: a location and the providers there, or a provider at each of their locations. |
 | `Listings\ListingEntryMatcher` | The published entry or entry pair behind one Google store code, or null where it is not exactly one. |
