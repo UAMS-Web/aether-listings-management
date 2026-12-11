@@ -34,6 +34,9 @@ final readonly class ReviewImport
 
     private const string UNUSABLE = 'unusable';
 
+    /** The refusals in a row after which a listing is given up. */
+    public const int MOST_REFUSALS = 5;
+
     /**
      * @param  SyncedListings  $listings  Which listings the site syncs.
      * @param  ReviewsGateway  $reviews  Reads the reviews.
@@ -100,7 +103,7 @@ final readonly class ReviewImport
     public function read(int $pages, DateTimeImmutable $now): bool
     {
         while ($pages > 0) {
-            $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('id')->first();
+            $listing = ReviewImportRecord::query()->where('status', ListingResult::PENDING)->orderBy('attempts')->orderBy('id')->first();
 
             if ($listing === null) {
                 return false;
@@ -156,8 +159,27 @@ final readonly class ReviewImport
 
         try {
             $page = $this->reviews->page($account, $listing, $token);
-        } catch (RateLimitedException|UnavailableException $passing) {
-            throw $passing;
+        } catch (UnavailableException $unavailableException) {
+            throw $unavailableException;
+        } catch (RateLimitedException $rateLimitedException) {
+            // A used-up quota is not the listing's doing, so it is not counted against it
+            if (! $rateLimitedException->daily) {
+                // PHP adds a numeric string and an integer the same way
+                // @pest-mutate-ignore: RemoveIntegerCast
+                $attempts = (int) Values::str($row['attempts'] ?? null) + 1;
+                $record->forceFill(['attempts' => $attempts]);
+
+                // One listing Google keeps failing on must not be asked for without end
+                if ($attempts >= self::MOST_REFUSALS) {
+                    $this->finish($record, ListingResult::FAILED, $rateLimitedException->getMessage());
+
+                    return;
+                }
+
+                $record->save();
+            }
+
+            throw $rateLimitedException;
         } catch (ApiException $apiException) {
             // A saved token can lapse while the run is stopped, so the listing is read once more from the start
             if ($token !== '' && ! $record->getAttribute('restarted')) {
@@ -186,6 +208,7 @@ final readonly class ReviewImport
 
         $record->forceFill($this->counts($id) + [
             'page_token' => $page->nextPageToken,
+            'attempts' => 0,
             'pages' => $read,
             'total' => $page->totalCount ?? $record->getAttribute('total'),
         ])->save();
