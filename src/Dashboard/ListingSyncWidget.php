@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Dashboard;
 
-use Statamic\Facades\User;
+use Illuminate\Support\Facades\Gate;
 use Statamic\Widgets\VueComponent;
 use Statamic\Widgets\Widget;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
@@ -24,7 +24,7 @@ final class ListingSyncWidget extends Widget
     #[\Override]
     public function component(): ?VueComponent
     {
-        if (User::current()?->can(Permissions::MANAGE_SYNC) !== true) {
+        if (! Gate::allows(Permissions::MANAGE_SYNC)) {
             return null;
         }
 

@@ -42,6 +42,23 @@ With `sync.enabled` on, two pages are listed under Tools, both opened by the `ma
 - **Listing sync** shows each configured silo with its account groups and sets its mode to off, dry run or live. A saved mode wins over `modes` in configuration and takes effect on the next run. Silos are defined in configuration only. The page says whether the credentials are set and never shows them. It also queues a sync of every published location and provider.
 - **Listing sync log** lists what runs did, newest first, up to 300 entries, filtered by action and silo. A listing that already matched is not listed. A listing left for review or in error is also held under Needs attention, one entry a store code, until a later run for that store code settles. A dry run is logged and settles nothing it would have changed.
 
+### The dashboard widget
+
+With `sync.enabled` on, the add-on also registers a `listing_sync` dashboard widget. Statamic places no widget by itself, so add it to `widgets` in `config/statamic/cp.php`:
+
+```php
+'widgets' => [['type' => 'listing_sync', 'width' => 50]],
+```
+
+Only a user with the `manage listing sync` permission sees it. It shows:
+
+- **One status:** `Off` (every silo off), `Backed off until <time>` (Google refused a queued run, which tries again then), `Creates paused until <time>` (Google refused a create for the day, or the budget is spent), `Dry run` (no silo is live), `Running` or `Idle`, in that order of precedence.
+- **Creates sent by this site** today against `create_budget`, and on each of the last seven Pacific days. Google reports no remaining quota to this integration, so the Google Cloud console is the authority.
+- **The queue:** the sync jobs ready now and delayed, and a count for each of the next 24 hours. It is read from a `database` or single-server `redis` queue; on any other driver it says the queue cannot be counted.
+- **The last 24 hours:** how many listings were logged as created, updated, left for review or in error, each linking to the log filtered to that action. A dry run counts what it would have done.
+
+The widget makes no call to Google and does not refresh itself.
+
 The saved modes and the log are two files in `storage/statamic/listings-management`, or in the directory `state_path` names. A deploy has to keep that directory, and servers that do not share storage each keep their own: bind `Listings\ModeStore` and `Listings\ActivityLog` to keep them elsewhere. While the saved modes cannot be read, every silo is off. The web server, the queue worker and the scheduler all need to read and write that directory, as they do the rest of `storage`. A run that cannot reach Google at all leaves each of its listings in error.
 
 `Listings\QueueAllListings::queue()` queues every published location and provider, spaced so that no more than `sync.per_minute` jobs (4 by default) start in a minute. Each of those jobs checks Google even where nothing changed here since the listing was last settled. It returns how many entries the pass covers, 0 with every silo off, or null where the queue connection keeps no jobs. An entry still waiting from an earlier pass is not queued again, and a save is queued as usual while a pass is waiting.

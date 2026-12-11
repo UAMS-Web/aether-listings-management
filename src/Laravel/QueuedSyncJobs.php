@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+// cspell:ignore lrange zrange zrangebyscore withscores
+
 namespace UAMSWeb\Aether\People\ListingsManagement\Laravel;
 
 use Exception;

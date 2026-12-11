@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+// cspell:ignore lrange zrange zrangebyscore withscores
+
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Queue\RedisQueue;
 use Illuminate\Redis\Connections\Connection;
 use Illuminate\Redis\Connections\PhpRedisClusterConnection;
@@ -68,6 +71,15 @@ beforeEach(function (): void {
     });
 });
 
+/**
+ * @return array{
+ *     status: array{state: string, label: string, detail: string},
+ *     quota: array{today: int, budget: int, resets: string, days: list<array{day: string, created: int}>},
+ *     queue: ?array<array-key, mixed>,
+ *     outcomes: array<string, int>,
+ *     unreadable: bool
+ * }
+ */
 function widgetData(): array
 {
     return app(SyncOverview::class)->data();
@@ -144,7 +156,7 @@ it('picks one status', function (Closure $set, string $state, string $label, str
 
     expect(widgetData()['status'])->toBe(['state' => $state, 'label' => $label, 'detail' => $detail]);
 })->with([
-    'nothing to do' => [static fn () => null, 'idle', 'Idle'],
+    'nothing to do' => [static fn (): null => null, 'idle', 'Idle'],
     'a job being run' => [static fn () => widgetJob(0, reserved: now()->getTimestamp()), 'running', 'Running'],
     'every silo off, with nothing queued' => [static fn () => app(ModeStore::class)->save(['uams' => 'off', 'partner' => 'off']), 'off', 'Off'],
     'no silo live' => [static fn () => app(ModeStore::class)->save(['uams' => 'dry-run']), 'dry-run', 'Dry run'],
@@ -293,7 +305,12 @@ it('records the wait of a run Google refused, longer with each attempt', functio
     foreach ([2 => 60, 9 => 600] as $attempts => $wait) {
         Cache::flush();
         $job = new SyncListingEntry('clinical_locations-west')->withFakeQueueInteractions();
-        $job->job->attempts = $attempts;
+        $queued = $job->job;
+        if (! $queued instanceof FakeJob) {
+            throw new RuntimeException('The job has no fake queue job to count attempts on.');
+        }
+
+        $queued->attempts = $attempts;
         expect(fn () => $job->handle(app(ListingSyncRunner::class)))->toThrow(RateLimitedException::class)
             ->and(app(SyncBackoff::class)->until())->toBe(now()->getTimestamp() + $wait);
     }
