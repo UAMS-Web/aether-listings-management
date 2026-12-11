@@ -201,7 +201,9 @@ class ServiceProvider extends AddonServiceProvider
     {
         $directory = Values::str(config('aether-listings-management.state_path'));
 
-        return new StateFile(($directory === '' ? storage_path('statamic/listings-management') : $directory).'/'.$name);
+        // Not concatenated: a mutation run that drops the directory from a concatenation writes the files into
+        // the working tree, which fails the run
+        return new StateFile(sprintf('%s/%s', $directory === '' ? storage_path('statamic/listings-management') : $directory, $name));
     }
 
     /**
