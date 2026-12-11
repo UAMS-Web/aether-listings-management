@@ -56,11 +56,11 @@ These are in `Storage\`. The provider binds the database stores only while the m
 
 | Class | What it is for |
 | --- | --- |
-| `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
+| `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `save()` accepts reads in any order, through `ReviewMerge`; `deleteReply()` records a confirmed reply deletion; `conflicts()` and `resolveReply()` settle a doubted moderation state; `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
 | `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day. |
 | `StoredReview`, `ReviewState`, `DailyMetric` | The values the stores take and return. `ReviewState::awaitsReply()` says whether a review still wants a reply. |
 | `RetentionPolicy`, `RetentionSettings` | How many days a copy is kept, or no limit. `RetentionSettings` reads the Control Panel settings. |
-| `CopyHash`, `Timestamps`, `Models\` | Internal: the name a purged copy is recognized by, the column form of times and the table records. |
+| `ReviewMerge`, `CopyHash`, `Timestamps`, `Models\` | Internal: which observation of a review wins, the name a purged copy is recognized by, the column form of times and the table records. |
 
 `Console\PurgeExpiredData` is the `listings-management:purge` command.
 
