@@ -12,6 +12,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\InMemoryCreateQuota
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
@@ -34,6 +36,14 @@ beforeEach(function (): void {
     ListingContent::site();
     ListingContent::listings([]);
     app()->forgetInstance(ProviderEligibility::class);
+});
+
+it('binds the transport and the quota store the sync reaches Google through', function (): void {
+    app()->forgetInstance(Transport::class);
+    app()->forgetInstance(CreateQuotaStore::class);
+
+    expect(app(Transport::class))->toBeInstanceOf(HttpClientTransport::class)
+        ->and(app(CreateQuotaStore::class))->toBeInstanceOf(CacheCreateQuotaStore::class);
 });
 
 it('binds each part of the listing sync', function (): void {

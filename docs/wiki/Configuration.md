@@ -84,7 +84,7 @@ Reads can finish in any order. The latest edit stays current, and the reply keep
 
 ## Performance metrics
 
-With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. It uses the same `Transport` and `Notifications\ReviewListingLookup` as the review import, both bound by the add-on. The scheduled run is skipped while a credential is missing.
+With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. It uses the same `Transport` and `Notifications\ReviewListingLookup` as the review import, both bound by the add-on. The scheduled run is skipped while a credential is missing from the `Credentials` binding, so a site that binds its own `Client` with credentials from somewhere else binds `Credentials` too.
 
 - A listing read for the first time gets every day Google still returns. Google was seen to keep about 18 months.
 - Later runs start two weeks before the last day reached, so a day Google processes late or revises within that time is stored, and a missed run loses nothing. A day processed later than that needs `--backfill`.

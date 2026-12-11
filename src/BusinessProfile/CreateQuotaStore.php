@@ -7,7 +7,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
 /**
  * Where the create quota keeps its state between runs: the pause, and the creates sent each day.
  *
- * The host supplies one that outlives a request, such as its cache. Runs can
+ * The add-on binds one kept in the cache, and a site can bind its own. Runs can
  * overlap, so recordCreate() should add one atomically.
  */
 interface CreateQuotaStore

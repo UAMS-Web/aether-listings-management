@@ -13,8 +13,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
  *
  * The add-on binds it where the site binds no store. The cache has to be one
  * that every worker shares and that is not cleared on each deploy, or the day's
- * count starts again. The listing sync holds one write lock, so two runs do not
- * count at once.
+ * count starts again. The database and Redis stores add one atomically. The file
+ * store does not, so there two runs that overlap can count one create for two.
  */
 final readonly class CacheCreateQuotaStore implements CreateQuotaStore
 {

@@ -25,7 +25,7 @@ final class ImportListingReviews extends Command
 {
     public function handle(): int
     {
-        // Both come from the site, so a missing one is named instead of failing to resolve
+        // The add-on binds both, so one is missing only where the site removed it
         foreach ([Transport::class, ReviewListingLookup::class] as $contract) {
             if (! $this->laravel->bound($contract)) {
                 $this->error('The site has not bound '.$contract.', so nothing can be imported.');

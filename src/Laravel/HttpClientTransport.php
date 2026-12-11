@@ -6,6 +6,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Laravel;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\RequestException;
 use SensitiveParameter;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
@@ -41,6 +42,9 @@ final readonly class HttpClientTransport implements Transport
         } catch (ConnectionException) {
             // The exception's own message can carry the URL, so it is not passed on
             return new HttpResponse(0, 'Could not connect to Google.');
+        } catch (RequestException $exception) {
+            // A transfer that broke after a refusal arrived: the refusal is still the answer
+            $response = $exception->response;
         }
 
         return new HttpResponse($response->status(), $response->body());

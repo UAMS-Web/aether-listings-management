@@ -80,7 +80,7 @@ $sync = new Sync($client, $silos, $index, fn ($outcome) => logger()->info('listi
 $outcomes = $sync->run([$mapper->locationItem($locationData, $silos)]);
 ```
 
-`$transport` is the site's implementation of `Transport`, and `$locationData` is an `EntryData` read from the entry. See [Classes](Classes.md).
+`$transport` is a `Transport`, such as `app(Transport::class)`, and `$locationData` is an `EntryData` read from the entry. See [Classes](Classes.md).
 
 ## 5. Read the outcomes
 

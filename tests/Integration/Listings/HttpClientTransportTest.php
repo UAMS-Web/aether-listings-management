@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\Response as Psr7Response;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
@@ -44,6 +47,14 @@ it('reports a request never made as status 0, passing on nothing from the failur
     $response = app(HttpClientTransport::class)->send('GET', 'https://example.test', [], null);
 
     expect([$response->status, $response->body])->toBe([0, 'Could not connect to Google.']);
+});
+
+it('hands back a refusal that arrived before the transfer broke', function (): void {
+    Http::fake(static fn (): never => throw new RequestException(new Response(new Psr7Response(500, [], 'cut sho'))));
+
+    $response = app(HttpClientTransport::class)->send('GET', 'https://example.test', [], null);
+
+    expect([$response->status, $response->body])->toBe([500, 'cut sho']);
 });
 
 it('is the transport where the site binds none', function (): void {
