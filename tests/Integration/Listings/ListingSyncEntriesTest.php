@@ -249,6 +249,15 @@ it('leaves out a child location that is not published', function (): void {
     expect(codes($campus))->toBe(['campus', 'campus_live']);
 });
 
+it('lists only its own for a location in a collection with no structure', function (): void {
+    $collection = Collection::make('clinical_locations');
+    $collection->sites(['default']);
+    $collection->save();
+    $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
+
+    expect(codes($campus))->toBe(['campus']);
+});
+
 it("does not add the parent's listings to a child's", function (): void {
     ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
     $child = ListingContent::entry('clinical_locations', 'child');

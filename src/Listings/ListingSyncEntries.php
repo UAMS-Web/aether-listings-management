@@ -101,7 +101,7 @@ final readonly class ListingSyncEntries
     /**
      * The listings of one location: its own, then those of the providers there.
      *
-     * @return list<SyncItem>
+     * @return array<int, SyncItem>
      */
     private function locationListings(Entry $entry): array
     {
@@ -113,7 +113,7 @@ final readonly class ListingSyncEntries
             }
         }
 
-        return array_values(array_filter($items, fn (SyncItem $item): bool => $item->kind === Kind::Provider || $this->matches($item, $entry)));
+        return array_filter($items, fn (SyncItem $item): bool => $item->kind === Kind::Provider || $this->matches($item, $entry));
     }
 
     /**
@@ -131,9 +131,11 @@ final readonly class ListingSyncEntries
         $pages = $page->flattenedPages();
         $children = [];
         foreach (is_iterable($pages) ? $pages : [] as $child) {
-            // Statamic's pages are untyped; each is a page with an entry
+            // A structure holds only its own collection's entries, and Statamic's pages are untyped, so the checks narrow the types
+            // @pest-mutate-ignore: InstanceOfToTrue
             $location = $child instanceof Page ? $child->entry() : null;
-            if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations && $location->status() === 'published') {
+            // @pest-mutate-ignore: InstanceOfToTrue
+            if ($location instanceof Entry && $location->status() === 'published') {
                 $children[] = $location;
             }
         }
