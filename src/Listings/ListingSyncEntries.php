@@ -117,7 +117,7 @@ final readonly class ListingSyncEntries
     }
 
     /**
-     * The published locations below a location in its structure, at any depth.
+     * The locations below a location in its structure, at any depth. One that is not published gives no listing, as the matcher finds no published entry for it.
      *
      * @return list<Entry>
      */
@@ -135,7 +135,7 @@ final readonly class ListingSyncEntries
             // @pest-mutate-ignore: InstanceOfToTrue
             $location = $child instanceof Page ? $child->entry() : null;
             // @pest-mutate-ignore: InstanceOfToTrue
-            if ($location instanceof Entry && $location->status() === 'published') {
+            if ($location instanceof Entry) {
                 $children[] = $location;
             }
         }

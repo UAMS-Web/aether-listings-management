@@ -244,6 +244,7 @@ it('leaves out a child location that is not published', function (): void {
     $campus = ListingContent::entry('clinical_locations', 'campus', ListingContent::address());
     ListingContent::entry('clinical_locations', 'child', published: false);
     ListingContent::entry('clinical_locations', 'live');
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-child']] + ListingContent::personName());
     locationTree([['entry' => 'clinical_locations-campus', 'children' => [['entry' => 'clinical_locations-child'], ['entry' => 'clinical_locations-live']]]]);
 
     expect(codes($campus))->toBe(['campus', 'campus_live']);
