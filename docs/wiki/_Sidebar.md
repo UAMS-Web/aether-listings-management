@@ -3,6 +3,7 @@
 **Getting started**
 
 - [Installation (README)](https://github.com/UAMS-Web/aether-listings-management#installation)
+- [Host setup checklist](Host-setup-checklist.md)
 - [Your first dry run](Your-first-dry-run.md)
 
 **Guides**
