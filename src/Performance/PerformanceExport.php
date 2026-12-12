@@ -43,6 +43,24 @@ final class PerformanceExport
     }
 
     /**
+     * Write what the rows cover, below them, one sentence to a line after a blank line.
+     *
+     * A file opened later still tells a missing figure from a zero, and it does so when it has no rows at all.
+     *
+     * @param  resource  $stream  The open stream.
+     * @param  list<string>  $notes  The sentences.
+     */
+    public static function notes($stream, array $notes): void
+    {
+        self::line($stream, []);
+        self::line($stream, ['Coverage']);
+
+        foreach ($notes as $note) {
+            self::line($stream, [$note]);
+        }
+    }
+
+    /**
      * The total of every day and measure over the listings the rows are of, oldest day first and each day's measures by name.
      *
      * @param  iterable<int, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: int}>  $rows  Rows of day, clinic, provider, listing type, service lines, measure and value.

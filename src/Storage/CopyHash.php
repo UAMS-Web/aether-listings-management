@@ -43,6 +43,17 @@ final class CopyHash
     }
 
     /**
+     * The name of a listing's day, which Google answered for every metric.
+     *
+     * @param  string  $listing  The listing resource name.
+     * @param  string  $date  The day measured, `YYYY-MM-DD`.
+     */
+    public static function coverage(string $listing, string $date): string
+    {
+        return self::of(['coverage', $listing, $date]);
+    }
+
+    /**
      * Hash a list of parts so that no two lists share a name.
      *
      * @param  list<string>  $parts  The parts that identify the copy.

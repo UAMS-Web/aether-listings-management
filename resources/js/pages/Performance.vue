@@ -72,7 +72,7 @@ const charts = computed(() =>
             top,
             current: runs(measure.series, top, measure.series.length),
             before: runs(measure.previous, top, measure.previous.length),
-            change: change(measure.total, measure.previousTotal),
+            change: props.report.coverage.comparable ? change(measure.total, measure.previousTotal) : 'Not compared, because the two periods are not both covered in full',
             rows: measure.series.map((point, index) => ({ date: point.date, value: point.value, previous: measure.previous[index]?.value ?? null, previousDate: measure.previous[index]?.date ?? '' })),
         }
     }),
@@ -135,6 +135,7 @@ const measureLabels = computed(() => (props.report?.measures ?? []).map((measure
         <Text :text="`Showing ${report.listings} listings from ${report.from} to ${report.to}.`" class="mb-2" />
         <Text :text="`Google settles each day's figures over about ${lagDays} days. Days newer than ${report.finalThrough} are not final: they are marked, left out of the totals, and not drawn as zero.`" class="mb-2" />
         <Text v-if="report.unread" :text="`${report.unread} listings have not been read from Google yet and show no figures.`" class="mb-2" />
+        <Text v-for="(line, index) in report.coverage.summary" :key="`coverage-${index}`" :text="line" class="mb-2" />
         <Text text="Every figure is the sum of listing-level values. A person who sees two listings counts twice, so impressions are listing impressions and not people." class="mb-4" />
 
         <Panel v-for="chart in charts" :key="chart.key" :heading="chart.label" :subheading="chart.description" class="mb-4">
