@@ -2,19 +2,24 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\CP\Navigation\Nav as Navigation;
 use Statamic\CP\Navigation\NavItem;
+use Statamic\Entries\Entry;
 use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
+use Statamic\Facades\Entry as Entries;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\Access\InMemoryEntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
@@ -25,6 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -40,7 +46,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
 
@@ -180,6 +186,21 @@ function act(string $action, array $data = [], string $id = 'r1'): TestResponse
 function refused(string $action, array $data = [], string $id = 'r1'): void
 {
     test()->postJson(Values::str(cp_route('listings-management.reviews.'.$action)), ['location' => 'locations/2', 'review' => $id, ...$data])->assertForbidden();
+}
+
+/**
+ * Give these entries these titles.
+ *
+ * @param  array<string, string>  $titles
+ */
+function titled(array $titles): void
+{
+    Entries::shouldReceive('find')->andReturnUsing(static function (string $id) use ($titles): MockInterface {
+        $entry = Mockery::mock(Entry::class);
+        $entry->shouldReceive('get')->with('title')->andReturn($titles[$id] ?? null);
+
+        return $entry;
+    });
 }
 
 /**
@@ -377,6 +398,87 @@ test('a page past the end is the last one', function (): void {
         ->and($list['rows'])->toHaveCount(1);
 });
 
+test('a page before the first is the first, whatever the request says', function (): void {
+    foreach (range(1, 26) as $number) {
+        onPage('p'.$number);
+    }
+
+    $user = reviewer(PAGE_READER);
+    request()->merge(['page' => 2]);
+
+    expect(app(ReviewList::class)->page($user, ReviewFilters::fromRequest(request()), 0)['page'])->toBe(1);
+});
+
+test('a rating from one to five is a filter and no other is', function (string $asked, string $held): void {
+    expect(ReviewFilters::fromRequest(Request::create('/', 'GET', ['rating' => $asked]))->toArray()['rating'])->toBe($held);
+})->with([['0', ''], ['1', '1'], ['5', '5'], ['6', '']]);
+
+test('the filter choices are ordered by title and then id, and a row shows the titles', function (): void {
+    foreach (['a', 'd', 'c', 'b'] as $number => $id) {
+        onPage('r'.$number, ['locationEntryId' => $id, 'providerEntryId' => $id, 'createdAt' => new DateTimeImmutable('2026-03-0'.($number + 1))]);
+    }
+
+    titled(['a' => 'Zed', 'b' => 'Same', 'c' => 'Alpha', 'd' => 'Same']);
+    $user = reviewer(PAGE_READER);
+    $list = app(ReviewList::class);
+    $ordered = [['value' => 'c', 'label' => 'Alpha'], ['value' => 'b', 'label' => 'Same'], ['value' => 'd', 'label' => 'Same'], ['value' => 'a', 'label' => 'Zed']];
+
+    expect($list->options($user))->toBe(['locations' => $ordered, 'providers' => $ordered]);
+
+    $row = $list->page($user, ReviewFilters::fromRequest(Request::create('/')), 1)['rows'][0];
+
+    expect([$row['locationTitle'], $row['providerTitle']])->toBe(['Same', 'Same']);
+});
+
+test('a review purged while the page is read is left out, and the rest are listed', function (): void {
+    onPage('r1', ['createdAt' => new DateTimeImmutable('2026-03-03')]);
+    onPage('r2', ['createdAt' => new DateTimeImmutable('2026-03-02')]);
+    onPage('r3', ['createdAt' => new DateTimeImmutable('2026-03-01')]);
+    $user = reviewer(PAGE_READER);
+
+    $real = app(ReviewStore::class);
+    $store = Mockery::mock(ReviewStore::class);
+    $store->shouldReceive('find')->andReturnUsing(static fn (string $location, string $id): ?StoredReview => $id === 'r2' ? null : $real->find($location, $id));
+    $store->shouldReceive('state')->andReturnUsing($real->state(...));
+    app()->instance(ReviewStore::class, $store);
+
+    $rows = app(ReviewList::class)->page($user, ReviewFilters::fromRequest(Request::create('/')), 1)['rows'];
+
+    expect(array_column($rows, 'reviewId'))->toBe(['r1', 'r3']);
+});
+
+test('an acknowledged review says so', function (): void {
+    onPage('r1');
+    reviewer(PAGE_WORKER);
+    expectToasts('Review marked as acknowledged.');
+    act('acknowledge');
+
+    expect(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])->toMatchArray(['acknowledged' => true]);
+});
+
+test('a flag needs a yes or a no, and says which was recorded', function (): void {
+    onPage('r1');
+    reviewer(PAGE_WORKER);
+
+    act('flag')->assertSessionHasErrors('needs_reply');
+    act('flag', ['needs_reply' => 'maybe'])->assertSessionHasErrors('needs_reply');
+
+    expectToasts('Review marked as not needing a reply.');
+    act('flag', ['needs_reply' => false])->assertSessionHasNoErrors();
+});
+
+test('the controller refuses when no user is signed in, whatever the route lets through', function (string $action): void {
+    $status = null;
+
+    try {
+        app()->call(ReviewsController::class.'@'.$action);
+    } catch (HttpException $httpException) {
+        $status = $httpException->getStatusCode();
+    }
+
+    expect($status)->toBe(403);
+})->with(['index', 'acknowledge']);
+
 test('the page holds the filters it was asked for', function (): void {
     reviewer(PAGE_READER);
 
@@ -394,11 +496,30 @@ test('the page carries the guardrail, the byte limit and where each action goes'
     expect(Values::arr($props['guardrail'])['warning'])->toStartWith('A reply is public.')
         ->and(array_keys(Values::arr(Values::arr($props['guardrail'])['checklist'])))->toBe(['no_patient', 'no_health_information'])
         ->and($props['maxBytes'])->toBe(4096)
+        ->and($props['url'])->toBe(cp_route('listings-management.reviews'))
         ->and($props['replyUrl'])->toBe(cp_route('listings-management.reviews.reply'))
         ->and($props['deleteUrl'])->toBe(cp_route('listings-management.reviews.delete-reply'))
         ->and($props['acknowledgeUrl'])->toBe(cp_route('listings-management.reviews.acknowledge'))
         ->and($props['flagUrl'])->toBe(cp_route('listings-management.reviews.flag'));
 });
+
+test('the checklist is complete whatever else is sent with it', function (): void {
+    expect(app(ReplyGuardrail::class)->isComplete([['nested'], 'no_patient', 'no_health_information']))->toBeTrue();
+});
+
+test('a reply can wait only on a connection that stores jobs', function (string $default, mixed $connection, bool $waits): void {
+    config()->set('queue.default', $default);
+    config()->set('aether-listings-management.reviews.queue.connection', $connection);
+
+    expect(RetryReviewReply::canWait())->toBe($waits);
+})->with([
+    'the default stores' => ['database', null, true],
+    'the default runs at once' => ['sync', null, false],
+    'a named one that stores' => ['sync', 'database', true],
+    'a named one that runs at once' => ['database', 'sync', false],
+    'an empty name' => ['database', '', true],
+    'not a name' => ['database', ['sync'], true],
+]);
 
 test('a confirmed reply is sent, stored and recorded without its text', function (): void {
     onPage('r1');

@@ -34,6 +34,8 @@ final class ReplyGuardrail
         $items = [];
 
         foreach (Values::arr(trans('aether-listings-management::reviews.checklist')) as $key => $text) {
+            // A key is an int or a string already, and an array key of either stays as it is
+            // @pest-mutate-ignore: RemoveStringCast
             $items[(string) $key] = Values::str($text);
         }
 

@@ -54,6 +54,8 @@ final class ReviewList
         $found = $at(max($page, 1));
 
         // An action can empty the last page, so a page past the end is the last one
+        // Asking the last page for itself again reads the same rows
+        // @pest-mutate-ignore: GreaterToGreaterOrEqual
         if ($found->currentPage() > $found->lastPage()) {
             $found = $at($found->lastPage());
         }

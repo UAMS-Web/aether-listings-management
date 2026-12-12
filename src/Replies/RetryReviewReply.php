@@ -54,7 +54,8 @@ final class RetryReviewReply implements ShouldQueue
     public static function canWait(): bool
     {
         $connection = config('aether-listings-management.reviews.queue.connection');
-        $driver = Queue::connection(is_string($connection) && $connection !== '' ? $connection : null);
+        // An empty name is the default connection too, which the queue manager sees to
+        $driver = Queue::connection(is_string($connection) ? $connection : null);
 
         return ! $driver instanceof SyncQueue && ! $driver instanceof NullQueue;
     }
