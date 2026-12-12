@@ -12,19 +12,23 @@ export const Header = defineComponent({
     setup: (props, { slots }) => () => h('header', [h('h1', props.title), slots.default?.()]),
 });
 
+// The real components render these props as HTML, so the stand-ins do too: a page that passes
+// someone else's words to one fails its tests here as it would in the Control Panel.
 export const Button = defineComponent({
     props: ['href', 'text'],
-    setup: (props) => () => h(props.href ? 'a' : 'button', { href: props.href }, props.text),
+    setup: (props) => () => h(props.href ? 'a' : 'button', { href: props.href, innerHTML: props.text }),
 });
+
+export const Card = defineComponent({ setup: (_, { slots }) => () => h('div', body(slots)) });
 
 export const Alert = defineComponent({
     props: ['variant', 'text'],
-    setup: (props) => () => h('div', { role: 'alert' }, props.text),
+    setup: (props, { slots }) => () => (props.text ? h('div', { role: 'alert', innerHTML: props.text }) : h('div', { role: 'alert' }, body(slots))),
 });
 
 export const Panel = defineComponent({
     props: ['heading', 'subheading'],
-    setup: (props, { slots }) => () => h('section', { 'aria-label': props.heading }, [h('h2', props.heading), props.subheading ? h('p', props.subheading) : null, slots.default?.()]),
+    setup: (props, { slots }) => () => h('section', { 'aria-label': props.heading }, [h('h2', { innerHTML: props.heading }), props.subheading ? h('p', { innerHTML: props.subheading }) : null, slots.default?.()]),
 });
 
 export const Text = defineComponent({

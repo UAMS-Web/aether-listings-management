@@ -332,6 +332,22 @@ it('waits an hour after a per-day quota and longer after each later attempt', fu
     expect($replies->post(REPLY_REVIEW, 'Thank you')->retryIn)->toBe(3600);
 });
 
+it('says a rate-limited change was not sent where the queue cannot hold it for later', function (string $driver): void {
+    config()->set('queue.connections.replies-now', ['driver' => $driver]);
+    config()->set('aether-listings-management.reviews.queue', ['connection' => 'replies-now', 'name' => null]);
+
+    $log = Log::spy();
+
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you.');
+
+    expect($result->status)->toBe(ReplyStatus::Unavailable)
+        ->and($result->retryIn)->toBeNull()
+        ->and($result->message)->toBe('Google asked to slow down, and no queue here can try again later, so the post was not sent. Try again in 60 seconds.');
+    $log->shouldHaveReceived('warning')->with('A rate-limited reply post needs a queue connection that stores jobs for a worker: '.REPLY_REVIEW)->once();
+})->with(['sync', 'null']);
+
 it('queues the retry on the configured connection and queue, to run after its wait', function (): void {
     Queue::fake();
     config()->set('aether-listings-management.reviews.queue', ['connection' => 'sync', 'name' => 'replies']);

@@ -21,6 +21,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyResult;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
@@ -150,7 +151,8 @@ final class ReviewsController extends CpController
 
     private function answer(ReplyResult $result): RedirectResponse
     {
-        if (! $result->status->changed()) {
+        // Google takes a reply it then rejects, which is no success for the person who sent it
+        if (! $result->status->changed() || $result->status === ReplyStatus::Rejected) {
             return back()->withErrors(['reply' => $result->message]);
         }
 

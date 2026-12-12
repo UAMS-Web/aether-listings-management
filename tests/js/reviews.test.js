@@ -90,6 +90,35 @@ describe('the reviews page', () => {
         expect(text).toContain('Thanks');
     });
 
+    it('shows markup from a reviewer, an entry or Google as text and never as elements', async () => {
+        const hostile = '<img src=x onerror=alert(1)>';
+        const wrapper = page({
+            list: { rows: [row({ reviewer: hostile, comment: hostile, locationTitle: hostile, providerTitle: hostile, reply: { comment: hostile, state: 'REJECTED', violation: hostile } })], total: 1, page: 1, pages: 1 },
+            options: { locations: [{ value: 'west', label: hostile }], providers: [{ value: 'ann', label: hostile }] },
+            errors: { reply: hostile },
+        });
+
+        await button(wrapper, 'Edit reply').trigger('click');
+        await confirm(wrapper);
+        await wrapper.get('form[aria-label="Reply"]').trigger('submit');
+
+        expect(wrapper.findAll('img')).toHaveLength(0);
+        expect(wrapper.text()).toContain(`from ${hostile}`);
+        expect(wrapper.findAll('[role="alert"]').map((alert) => alert.text())).toContain(hostile);
+    });
+
+    it('moves focus to what a pressed button opens', async () => {
+        const wrapper = page({ list: { rows: [row({ reply: { comment: 'Old', state: 'APPROVED', violation: null } })], total: 1, page: 1, pages: 1 } });
+
+        await button(wrapper, 'Edit reply').trigger('click');
+        await wrapper.vm.$nextTick();
+        expect(document.activeElement).toBe(wrapper.get('textarea').element);
+
+        await button(wrapper, 'Delete reply').trigger('click');
+        await wrapper.vm.$nextTick();
+        expect(document.activeElement.textContent).toBe('Keep it');
+    });
+
     it('offers only the controls the user holds', () => {
         const wrapper = page({ can: { reply: false, acknowledge: false, flag: false } });
 
@@ -194,8 +223,8 @@ describe('the reviews page', () => {
     it('visits with the chosen filters, starting at the first page', async () => {
         const wrapper = page({ filters: filters({ rating: '5' }), list: { rows: [], total: 30, page: 2, pages: 2 } });
 
-        await wrapper.get('select[aria-label="Location"]').setValue('west');
-        await wrapper.get('select[aria-label="Rating"]').setValue('*');
+        await wrapper.get('select[name="location"]').setValue('west');
+        await wrapper.get('select[name="rating"]').setValue('*');
         await button(wrapper, 'Previous page').trigger('click');
 
         expect(visits.map((visit) => visit.query)).toEqual([{ rating: '5', location: 'west' }, {}, { rating: '5', page: 1 }]);

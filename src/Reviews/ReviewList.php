@@ -46,10 +46,17 @@ final class ReviewList
      */
     public function page(User $user, ReviewFilters $filters, int $page): array
     {
-        $found = $this->narrow($this->query->visibleTo($user), $filters)
+        $at = fn (int $number): LengthAwarePaginator => $this->narrow($this->query->visibleTo($user), $filters)
             ->orderByDesc('review_created_at')
             ->orderByDesc('id')
-            ->paginate(self::PER_PAGE, ['*'], 'page', max($page, 1));
+            ->paginate(self::PER_PAGE, ['*'], 'page', $number);
+
+        $found = $at(max($page, 1));
+
+        // An action can empty the last page, so a page past the end is the last one
+        if ($found->currentPage() > $found->lastPage()) {
+            $found = $at($found->lastPage());
+        }
 
         return [
             'rows' => $this->rows($found),

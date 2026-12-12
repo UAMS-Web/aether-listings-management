@@ -1,7 +1,10 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { Head, router } from '@statamic/cms/inertia'
-import { Alert, Button, Header, Panel, Select, Text } from '@statamic/cms/ui'
+import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
+
+// Some Control Panel components render their props as HTML, so anything a reviewer, Google or an entry
+// wrote is only ever put in a template here, which escapes it
 
 const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors'])
 
@@ -29,7 +32,7 @@ function visit(change) {
     const next = { ...props.filters, ...change }
     const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== '' && value !== null && value !== undefined))
 
-    router.get(props.url, query, { preserveScroll: true })
+    router.get(props.url, query, { preserveScroll: true, preserveState: true })
 }
 
 // A filter change starts again at the first page
@@ -46,10 +49,22 @@ const key = (row) => `${row.location}|${row.reviewId}`
 const bytes = (text) => new TextEncoder().encode(text ?? '').length
 const items = computed(() => Object.entries(props.guardrail.checklist))
 
+// The button that was pressed goes away, so focus moves to what replaced it
+const focus = (selector) => nextTick(() => document.querySelector(selector)?.focus())
+
 function start(row) {
     open.value = key(row)
     drafts[key(row)] = { comment: row.reply?.comment ?? '', checklist: [] }
+    focus('[data-reply-text]')
 }
+
+function askToDelete(row) {
+    confirming.value = key(row)
+    focus('[data-keep-reply]')
+}
+
+const names = (row) => `${row.rating} of 5 stars from ${row.reviewer ?? 'an anonymous reviewer'}`
+const where = (row) => [row.providerTitle, row.locationTitle, row.createdAt].filter(Boolean).join(' · ')
 
 const ready = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes && items.value.every(([item]) => draft.checklist.includes(item))
 
@@ -101,12 +116,42 @@ const state = (reply) => {
 
     <template v-if="list">
         <form class="mb-4 flex flex-wrap items-end gap-3" aria-label="Filters" @submit.prevent>
-            <Select :model-value="filters.location || EVERY" :options="every('Every location', options.locations)" class="w-56" aria-label="Location" @update:model-value="(value) => choose('location', value)" />
-            <Select :model-value="filters.provider || EVERY" :options="every('Every provider', options.providers)" class="w-56" aria-label="Provider" @update:model-value="(value) => choose('provider', value)" />
-            <Select :model-value="filters.rating || EVERY" :options="ratings" class="w-40" aria-label="Rating" @update:model-value="(value) => choose('rating', value)" />
-            <Select :model-value="filters.reply || EVERY" :options="replies" class="w-56" aria-label="Reply state" @update:model-value="(value) => choose('reply', value)" />
-            <Select :model-value="filters.acknowledged || EVERY" :options="acknowledgement" class="w-56" aria-label="Acknowledgement" @update:model-value="(value) => choose('acknowledged', value)" />
-            <Select :model-value="filters.needs_reply || EVERY" :options="need" class="w-56" aria-label="Needs a reply" @update:model-value="(value) => choose('needs_reply', value)" />
+            <label class="flex flex-col text-sm">
+                Location
+                <select class="rounded border px-2 py-1" name="location" :value="filters.location || EVERY" @change="choose('location', $event.target.value)">
+                    <option v-for="option in every('Every location', options.locations)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <label class="flex flex-col text-sm">
+                Provider
+                <select class="rounded border px-2 py-1" name="provider" :value="filters.provider || EVERY" @change="choose('provider', $event.target.value)">
+                    <option v-for="option in every('Every provider', options.providers)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <label class="flex flex-col text-sm">
+                Rating
+                <select class="rounded border px-2 py-1" name="rating" :value="filters.rating || EVERY" @change="choose('rating', $event.target.value)">
+                    <option v-for="option in ratings" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <label class="flex flex-col text-sm">
+                Reply state
+                <select class="rounded border px-2 py-1" name="reply" :value="filters.reply || EVERY" @change="choose('reply', $event.target.value)">
+                    <option v-for="option in replies" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <label class="flex flex-col text-sm">
+                Acknowledgement
+                <select class="rounded border px-2 py-1" name="acknowledged" :value="filters.acknowledged || EVERY" @change="choose('acknowledged', $event.target.value)">
+                    <option v-for="option in acknowledgement" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <label class="flex flex-col text-sm">
+                Needs a reply
+                <select class="rounded border px-2 py-1" name="needs_reply" :value="filters.needs_reply || EVERY" @change="choose('needs_reply', $event.target.value)">
+                    <option v-for="option in need" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
             <label class="flex flex-col text-sm">
                 Written from
                 <input type="date" class="rounded border px-2 py-1" :value="filters.from" :max="filters.to" @change="visit({ from: $event.target.value })" />
@@ -119,17 +164,19 @@ const state = (reply) => {
 
         <Text :text="list.total === 1 ? '1 review.' : `${list.total} reviews.`" class="mb-4" />
 
-        <Panel v-for="row in list.rows" :key="key(row)" :heading="`${row.rating} of 5 stars from ${row.reviewer ?? 'an anonymous reviewer'}`" :subheading="[row.providerTitle, row.locationTitle, row.createdAt].filter(Boolean).join(' · ')" class="mb-4">
-            <p class="whitespace-pre-line">{{ row.comment ?? 'A rating with no text.' }}</p>
+        <Card v-for="row in list.rows" :key="key(row)" class="mb-4">
+            <h2 class="text-base font-semibold">{{ names(row) }}</h2>
+            <p class="mb-2 text-sm">{{ where(row) }}</p>
+            <p style="white-space: pre-line">{{ row.comment ?? 'A rating with no text.' }}</p>
             <p class="mt-2 text-sm">{{ row.acknowledged ? 'Acknowledged.' : 'Not acknowledged.' }} {{ row.needsReply ? 'Needs a reply.' : 'Needs no reply.' }}</p>
 
-            <div v-if="row.reply" class="mt-2 border-s-4 ps-3">
+            <div v-if="row.reply" class="mt-2 rounded-lg border p-4">
                 <p class="text-sm font-semibold">Reply. {{ state(row.reply) }}</p>
-                <p class="whitespace-pre-line">{{ row.reply.comment }}</p>
+                <p style="white-space: pre-line">{{ row.reply.comment }}</p>
             </div>
 
             <template v-if="acted === key(row)">
-                <Alert v-for="problem in problems" :key="problem" variant="error" :text="problem" />
+                <Alert v-for="problem in problems" :key="problem" variant="error">{{ problem }}</Alert>
             </template>
 
             <div class="mt-3 flex flex-wrap gap-2">
@@ -137,7 +184,7 @@ const state = (reply) => {
                 <Button v-if="can.flag" :text="row.needsReply ? 'Mark as needing no reply' : 'Flag as needing a reply'" :disabled="busy" @click="post(row, flagUrl, { needs_reply: !row.needsReply })" />
                 <template v-if="can.reply && row.canReply">
                     <Button v-if="open !== key(row)" :text="row.reply ? 'Edit reply' : 'Write a reply'" :disabled="busy" @click="start(row)" />
-                    <Button v-if="row.reply && confirming !== key(row)" text="Delete reply" :disabled="busy" @click="confirming = key(row)" />
+                    <Button v-if="row.reply && confirming !== key(row)" text="Delete reply" :disabled="busy" @click="askToDelete(row)" />
                 </template>
             </div>
 
@@ -146,14 +193,14 @@ const state = (reply) => {
             <div v-if="confirming === key(row)" class="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Confirm deletion">
                 <span class="text-sm">Delete the public reply from Google?</span>
                 <Button text="Delete it" :disabled="busy" @click="remove(row)" />
-                <Button text="Keep it" :disabled="busy" @click="confirming = ''" />
+                <Button text="Keep it" data-keep-reply :disabled="busy" @click="confirming = ''" />
             </div>
 
             <form v-if="can.reply && row.canReply && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
-                <Alert variant="warning" :text="guardrail.warning" />
+                <Alert variant="warning">{{ guardrail.warning }}</Alert>
                 <label class="mt-2 flex flex-col text-sm">
                     Your reply
-                    <textarea v-model="drafts[key(row)].comment" rows="4" class="rounded border px-2 py-1"></textarea>
+                    <textarea v-model="drafts[key(row)].comment" data-reply-text rows="4" class="rounded border px-2 py-1"></textarea>
                 </label>
                 <p class="text-sm" :role="bytes(drafts[key(row)].comment) > maxBytes ? 'alert' : undefined">{{ bytes(drafts[key(row)].comment) }} of {{ maxBytes }} bytes used.</p>
                 <fieldset class="mt-2">
@@ -164,11 +211,11 @@ const state = (reply) => {
                     </label>
                 </fieldset>
                 <div class="mt-2 flex gap-2">
-                    <button type="submit" class="btn-primary" :disabled="busy || !ready(drafts[key(row)])">Send to Google</button>
+                    <Button type="submit" variant="primary" text="Send to Google" :disabled="busy || !ready(drafts[key(row)])" />
                     <Button text="Cancel" :disabled="busy" @click="open = ''" />
                 </div>
             </form>
-        </Panel>
+        </Card>
 
         <Text v-if="!list.rows.length" text="No reviews match." />
 

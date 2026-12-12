@@ -364,6 +364,19 @@ test('each filter narrows the list', function (string $query, array $expected): 
     'needs none' => ['needs_reply=no', ['plain', 'rejected']],
 ]);
 
+test('a page past the end is the last one', function (): void {
+    foreach (range(1, 26) as $number) {
+        onPage('p'.$number);
+    }
+
+    reviewer(PAGE_READER);
+    $list = Values::arr(reviewsProps('page=9')['list'] ?? null);
+
+    expect($list['page'])->toBe(2)
+        ->and($list['pages'])->toBe(2)
+        ->and($list['rows'])->toHaveCount(1);
+});
+
 test('the page holds the filters it was asked for', function (): void {
     reviewer(PAGE_READER);
 
@@ -430,6 +443,19 @@ test('a reply Google does not take says why', function (): void {
     reviewer(PAGE_REPLIER);
 
     act('reply', ['comment' => '  '] + CONFIRMED_REPLY)->assertSessionHasErrors(['reply' => 'The reply has no text.']);
+});
+
+test('a reply Google takes and then rejects is shown as a problem, not a success', function (): void {
+    onPage('r1');
+    googleAnswers(new HttpResponse(200, json_encode(['comment' => 'Thank you.', 'reviewReplyState' => 'REJECTED'], JSON_THROW_ON_ERROR)));
+    reviewer(PAGE_REPLIER);
+    $toast = Toast::spy();
+    $toast->shouldReceive('toArray')->andReturn([]);
+
+    act('reply', ['comment' => 'Thank you.', 'checklist' => ['no_patient', 'no_health_information']])
+        ->assertSessionHasErrors('reply');
+
+    $toast->shouldNotHaveReceived('success');
 });
 
 test('a reply to a listing with no known account is not sent', function (): void {

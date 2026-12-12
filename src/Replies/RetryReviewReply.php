@@ -6,8 +6,11 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\NullQueue;
+use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Statamic\Facades\User;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -42,6 +45,19 @@ final class RetryReviewReply implements ShouldQueue
         public readonly ?string $by = null,
         public readonly ?int $request = null,
     ) {}
+
+    /**
+     * Whether the configured connection holds a job to run later.
+     *
+     * A `sync` connection runs a job where it is queued, delay or not, and a `null` one drops it.
+     */
+    public static function canWait(): bool
+    {
+        $connection = config('aether-listings-management.reviews.queue.connection');
+        $driver = Queue::connection(is_string($connection) && $connection !== '' ? $connection : null);
+
+        return ! $driver instanceof SyncQueue && ! $driver instanceof NullQueue;
+    }
 
     /**
      * Queue a retry on the configured connection and queue.
