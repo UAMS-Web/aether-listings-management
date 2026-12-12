@@ -202,6 +202,8 @@ final readonly class ReviewReplies
         $token = null;
 
         try {
+            // Counting the other way never ends the loop, so the mutant times out and no test can say it died
+            // @pest-mutate-ignore: PostIncrementToPostDecrement
             for ($page = 0; $page < self::READ_BACK_PAGES; $page++) {
                 $reviews = $this->reviews->page($parts['account'], $parts['location'], $token, self::READ_BACK_PAGE_SIZE);
 
