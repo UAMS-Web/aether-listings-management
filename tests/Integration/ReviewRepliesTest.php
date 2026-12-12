@@ -2,16 +2,27 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Statamic\Auth\File\Role as FileRole;
+use Statamic\Auth\File\User as FileUser;
+use Statamic\Facades\Role;
+use Statamic\Facades\User;
+use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
+use UAMSWeb\Aether\People\ListingsManagement\Access\InMemoryEntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\WriteGate;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
@@ -22,17 +33,27 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
  *
  * @command  vendor/bin/pest tests/Integration/ReviewRepliesTest.php
  */
-covers(ReviewReplies::class, RetryReviewReply::class, ReplyStatus::class);
+covers(ReviewReplies::class, RetryReviewReply::class, ReplyStatus::class, ReplyRequests::class, WriteGate::class);
 
 const REPLY_REVIEW = 'accounts/1/locations/2/reviews/r1';
+
+/**
+ * Run a queued retry the way the queue does: with the policy and the store from the container.
+ */
+function retryReply(RetryReviewReply $job, ReviewReplies $replies): void
+{
+    app()->bindIf(ReviewStore::class, static fn (): ReviewStore => new InMemoryReviewStore(new FixedRetention(30)));
+    app()->call($job->handle(...), ['replies' => $replies]);
+}
 
 /**
  * Replies over a fake transport, with the review stored.
  *
  * @param  ?Closure(string, string, ?string): ?HttpResponse  $router
+ * @param  ?Silos  $silos  The silos the write gate reads; by default one live silo on the production host that owns the review's account.
  * @return array{ReviewReplies, FakeTransport, InMemoryReviewStore}
  */
-function replies(?Closure $router = null, bool $stored = true): array
+function replies(?Closure $router = null, bool $stored = true, ?Silos $silos = null): array
 {
     $transport = new FakeTransport($router);
     $gateways = new Gateways;
@@ -42,7 +63,15 @@ function replies(?Closure $router = null, bool $stored = true): array
         $store->save(new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01'), new DateTimeImmutable('2026-01-02'), 'Kind staff'), new DateTimeImmutable('2026-01-05'));
     }
 
-    return [new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store), $transport, $store];
+    return [new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate($silos ?? replySilos('live'))), $transport, $store];
+}
+
+/**
+ * One silo that owns the review's account, in a mode, on or off the production host.
+ */
+function replySilos(string $mode, bool $production = true): Silos
+{
+    return new Silos(['uams' => ['brand' => null, 'title_brand' => '', 'location_prefix' => null, 'accounts' => ['provider' => 'accounts/9', 'location' => 'accounts/1']]], ['uams' => $mode], $production);
 }
 
 /** A review list holding the reply, as Google reads it back. */
@@ -329,7 +358,7 @@ it('runs the queued retry, and queues the next one when Google still asks to wai
     Queue::fake();
     [$replies, $transport] = replies(refusingReply(429, 'Too many requests'));
 
-    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($replies);
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2), $replies);
 
     expect($transport->writes())->toHaveCount(1);
     Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === 3);
@@ -340,7 +369,7 @@ it('lets the queued retry finish a reply Google now takes, with nothing queued a
     Queue::fake();
     [$replies, $transport, $store] = replies(answeringReply(repliedList('PENDING')));
 
-    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($replies);
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2), $replies);
 
     expect($transport->writes())->toHaveCount(1)
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
@@ -352,7 +381,7 @@ it('gives a reply up after the last attempt, and logs it', function (): void {
     $log = Log::spy();
     [$replies] = replies(refusingReply(429, 'Too many requests'));
 
-    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS)->handle($replies);
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS), $replies);
 
     Queue::assertNothingPushed();
     $log->shouldHaveReceived('warning')->with('A review reply was given up after 6 rate-limited attempts: '.REPLY_REVIEW)->once();
@@ -362,7 +391,7 @@ it('retries a deletion as a deletion', function (): void {
     Queue::fake();
     [$replies, $transport] = replies(refusingReply(429, 'Too many requests'));
 
-    new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 1)->handle($replies);
+    retryReply(new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 1), $replies);
 
     expect($transport->writes()[0]['method'])->toBe('DELETE');
     Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === '' && $job->attempt === 2);
@@ -519,8 +548,275 @@ it('queues the last attempt and no later one', function (): void {
     Queue::fake();
     [$replies] = replies(refusingReply(429, 'Too many requests'));
 
-    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS - 1)->handle($replies);
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS - 1), $replies);
 
     Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === RetryReviewReply::MAX_ATTEMPTS);
     Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('sends nothing to Google unless the silo that owns the account is live on the production host', function (string $mode, bool $production, string $message): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('PENDING')), silos: replySilos($mode, $production));
+
+    $post = $replies->post(REPLY_REVIEW, 'Thank you');
+    $delete = $replies->delete(REPLY_REVIEW);
+
+    expect($post->status)->toBe(ReplyStatus::Blocked)
+        ->and($post->action)->toBe(ReplyAction::Post)
+        ->and($post->message)->toBe($message)
+        ->and($post->status->changed())->toBeFalse()
+        ->and($post->retryIn)->toBeNull()
+        ->and($delete->status)->toBe(ReplyStatus::Blocked)
+        ->and($delete->action)->toBe(ReplyAction::Delete)
+        ->and($delete->message)->toBe($message)
+        ->and($transport->requests)->toBe([])
+        ->and($transport->writes())->toBe([]);
+})->with([
+    'off' => ['off', true, 'The silo uams is off, so a reply is not sent to Google.'],
+    'a dry run on the production host' => ['dry-run', true, 'The silo uams is a dry run, so a reply is not sent to Google.'],
+    'a dry run off the production host' => ['dry-run', false, 'This is not the production host, so a reply is not sent to Google for the silo uams.'],
+    'live off the production host' => ['live', false, 'This is not the production host, so a reply is not sent to Google for the silo uams.'],
+    'no mode at all' => ['', true, 'The silo uams is off, so a reply is not sent to Google.'],
+]);
+
+it('sends nothing when no silo owns the review account, or two do', function (): void {
+    $orphan = new Silos([], [], true);
+    $twin = ['brand' => null, 'title_brand' => '', 'location_prefix' => null, 'accounts' => ['provider' => 'accounts/9', 'location' => 'accounts/1']];
+    $both = new Silos(['a' => $twin, 'b' => $twin], ['a' => 'live', 'b' => 'off'], true);
+    $bothOtherWay = new Silos(['b' => $twin, 'a' => $twin], ['a' => 'live', 'b' => 'off'], true);
+
+    [$unowned, $first] = replies(answeringReply(repliedList('PENDING')), silos: $orphan);
+    [$conflict, $second] = replies(answeringReply(repliedList('PENDING')), silos: $both);
+    [$reversed, $third] = replies(answeringReply(repliedList('PENDING')), silos: $bothOtherWay);
+
+    expect($unowned->post(REPLY_REVIEW, 'Thank you')->message)->toBe('No silo is set up for accounts/1, so a reply is not sent to Google.')
+        ->and($conflict->post(REPLY_REVIEW, 'Thank you')->message)->toBe('The silos a and b both claim accounts/1, so a reply is not sent to Google until one of them gives it up.')
+        ->and($reversed->delete(REPLY_REVIEW)->status)->toBe(ReplyStatus::Blocked)
+        ->and($first->requests)->toBe([])
+        ->and($second->requests)->toBe([])
+        ->and($third->requests)->toBe([]);
+});
+
+it('records what a blocked reply was, so the refusal is not silent', function (): void {
+    $log = Log::spy();
+    [$replies] = replies(silos: replySilos('off'));
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+    $replies->delete(REPLY_REVIEW);
+
+    $log->shouldHaveReceived('warning')->with('A reply post for '.REPLY_REVIEW.' was not sent: The silo uams is off, so a reply is not sent to Google.')->once();
+    $log->shouldHaveReceived('warning')->with('A reply delete for '.REPLY_REVIEW.' was not sent: The silo uams is off, so a reply is not sent to Google.')->once();
+});
+
+it('sends the reply for a live silo on the production host', function (): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')), silos: replySilos('live'));
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Sent)
+        ->and($transport->writes())->toHaveCount(1);
+});
+
+it('asks again before a queued retry writes, so a silo turned off while it waited receives nothing', function (): void {
+    $transport = new FakeTransport(answeringReply(repliedList('PENDING')));
+    $gateways = new Gateways;
+    $store = new InMemoryReviewStore(new FixedRetention(30));
+    $make = static fn (string $mode): ReviewReplies => new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate(replySilos($mode)));
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2), $make('off'));
+
+    expect($transport->requests)->toBe([]);
+
+    retryReply(new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 2), $make('dry-run'));
+
+    expect($transport->requests)->toBe([]);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2), $make('live'));
+
+    expect($transport->writes())->toHaveCount(1);
+});
+
+it('asks the gate on the container for a queued retry', function (): void {
+    app()->instance(Silos::class, replySilos('off'));
+    $transport = new FakeTransport(answeringReply(repliedList('PENDING')));
+    $gateways = new Gateways;
+    app()->instance(ReviewReplies::class, new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), new InMemoryReviewStore(new FixedRetention(30)), app(WriteGate::class)));
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2), app(ReviewReplies::class));
+
+    expect($transport->requests)->toBe([]);
+});
+
+it('is built by the container from the add-on silos, which a site that set none leaves blocked', function (): void {
+    expect(app(WriteGate::class)->forReply('accounts/1')->reason)->toBe('No silo is set up for accounts/1, so a reply is not sent to Google.');
+});
+
+/**
+ * A user who is no super user, found by id, holding these permissions and limited to no entries.
+ *
+ * @param  list<string>  $permissions
+ */
+function retrySender(string $id, array $permissions): void
+{
+    $role = new FileRole;
+    $user = User::make();
+
+    if (! $user instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its users in files.');
+    }
+
+    $role->handle($id.'-role');
+    $role->permissions(['access cp', ...$permissions]);
+    Role::shouldReceive('find')->andReturn($role);
+    $user->id($id);
+    $user->email($id.'@example.com');
+    $user->assignRole($id.'-role');
+    User::partialMock()->shouldReceive('find')->with($id)->andReturn($user);
+    app()->instance(EntryScope::class, new InMemoryEntryScope([$id => null]));
+}
+
+/** The review the retries are of, stored for the container. */
+function retryStore(): InMemoryReviewStore
+{
+    $store = new InMemoryReviewStore(new FixedRetention(30));
+    $store->save(new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01'), new DateTimeImmutable('2026-01-02'), 'Kind staff'), new DateTimeImmutable('2026-01-05'));
+
+    app()->instance(ReviewStore::class, $store);
+
+    return $store;
+}
+
+it('numbers each change to a review reply, and hands the number to its queued retry with the user who asked', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $replies->post(REPLY_REVIEW, 'First', by: 'sender');
+    $replies->delete(REPLY_REVIEW, by: 'sender');
+
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Post && $job->request === 1 && $job->by === 'sender');
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->request === 2 && $job->by === 'sender');
+});
+
+it('sends a queued retry that is still the latest change', function (): void {
+    Queue::fake();
+    [$replies, $transport] = replies(answeringReply(repliedList('PENDING')));
+    app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, null, 1), $replies);
+
+    expect($transport->writes())->toHaveCount(1)
+        ->and($transport->writes()[0]['body'])->toBe('{"comment":"Thank you"}');
+});
+
+it('drops a queued reply that a replacement posted first has superseded', function (): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')));
+
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+    $replies->post(REPLY_REVIEW, 'Replacement B');
+    $late = $replies->post(REPLY_REVIEW, 'Old reply A', 2, false, null, $request);
+
+    expect($late->status)->toBe(ReplyStatus::Superseded)
+        ->and($late->status->changed())->toBeFalse()
+        ->and($late->message)->toBe('A later change to this reply replaced the queued post, so it was not sent.')
+        ->and($transport->writes())->toHaveCount(1)
+        ->and($transport->writes()[0]['body'])->toBe('{"comment":"Replacement B"}');
+});
+
+it('does not bring a deleted reply back when an earlier retry runs late', function (): void {
+    $log = Log::spy();
+    [$replies, $transport] = replies(static fn (string $method): ?HttpResponse => $method === 'DELETE' ? FakeTransport::json([]) : null);
+
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+    $replies->delete(REPLY_REVIEW);
+    $writes = count($transport->writes());
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Old reply A', 3, null, $request), $replies);
+
+    expect($transport->writes())->toHaveCount($writes)
+        ->and(array_column($transport->writes(), 'method'))->not->toContain('PUT');
+    $log->shouldHaveReceived('warning')->with('A later change to this reply replaced the queued post, so it was not sent. '.REPLY_REVIEW)->once();
+});
+
+it('drops a queued reply for a review that is no longer stored, and says why', function (): void {
+    $log = Log::spy();
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')), false);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    $result = $replies->post(REPLY_REVIEW, 'Old reply', 2, false, null, $request);
+    retryReply(new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 2, null, $request), $replies);
+
+    expect($result->status)->toBe(ReplyStatus::Gone)
+        ->and($result->message)->toBe('The review is no longer stored, because it expired or Google removed it, so the queued post was not sent.')
+        ->and($transport->requests)->toBe([]);
+    $log->shouldHaveReceived('warning')->with('The review is no longer stored, because it expired or Google removed it, so the queued delete was not sent. '.REPLY_REVIEW)->once();
+});
+
+it('checks the user who asked again before a queued retry sends', function (array $permissions, int $writes, bool $logged): void {
+    $log = Log::spy();
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    retrySender('sender', array_values(array_filter($permissions, is_string(...))));
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, 'sender', $request), $replies);
+
+    expect($transport->writes())->toHaveCount($writes);
+
+    if ($logged) {
+        $log->shouldHaveReceived('warning')->with('A queued review reply post was not sent, because the user who asked is no longer allowed to reply to it: '.REPLY_REVIEW)->once();
+    } else {
+        $log->shouldNotHaveReceived('warning');
+    }
+})->with([
+    'still allowed' => [['view reviews', 'create review replies', 'send review replies'], 1, false],
+    'access revoked' => [['view reviews'], 0, true],
+    'no longer able to send' => [['view reviews', 'create review replies'], 0, true],
+]);
+
+it('drops a queued reply whose user no longer exists', function (): void {
+    Log::spy();
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    User::partialMock()->shouldReceive('find')->with('gone')->andReturn(null);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, 'gone', $request), $replies);
+
+    expect($transport->requests)->toBe([]);
+});
+
+it('does not run two changes to one review at once, and says so', function (): void {
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    $impatient = new ReviewReplies(new V4ReviewsGateway(new Gateways()->client($transport), new Gateways()->budget()), $store, new WriteGate(replySilos('live')), lockWait: 0);
+    $lock = Cache::lock(ReplyRequests::lockKey(REPLY_REVIEW), 120);
+    $lock->get();
+
+    $result = $impatient->post(REPLY_REVIEW, 'Thank you');
+    $lock->release();
+
+    expect($result->status)->toBe(ReplyStatus::Unavailable)
+        ->and($result->message)->toBe('Another change to this reply is being sent. Try again in a moment.')
+        ->and($transport->requests)->toBe([])
+        ->and($replies->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Sent);
+});
+
+it('sends a queued retry nobody asked for by name, whatever the permissions are', function (): void {
+    $log = Log::spy();
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, null, $request), $replies);
+
+    expect($transport->writes())->toHaveCount(1);
+    $log->shouldNotHaveReceived('warning');
+});
+
+it('names the missing review, not the permissions, when the user who asked is set and the review is gone', function (): void {
+    $log = Log::spy();
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')), false);
+    app()->instance(ReviewStore::class, new InMemoryReviewStore(new FixedRetention(30)));
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, 'sender', $request), $replies);
+
+    expect($transport->requests)->toBe([]);
+    $log->shouldHaveReceived('warning')->with('The review is no longer stored, because it expired or Google removed it, so the queued post was not sent. '.REPLY_REVIEW)->once();
+    $log->shouldNotHaveReceived('warning', ['A queued review reply post was not sent, because the user who asked is no longer allowed to reply to it: '.REPLY_REVIEW]);
 });

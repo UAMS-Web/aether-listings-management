@@ -30,6 +30,15 @@ enum ReplyStatus: string
     /** Google could not be reached or turned the sign-in down. Nothing was queued. */
     case Unavailable = 'unavailable';
 
+    /** The silo that owns the account is not live on the production host, so nothing was sent. */
+    case Blocked = 'blocked';
+
+    /** A later change to the same reply replaced this one before it was sent. */
+    case Superseded = 'superseded';
+
+    /** The review is no longer stored, because it expired or Google removed it, so nothing was sent. */
+    case Gone = 'gone';
+
     /** Google refused for another reason. */
     case Refused = 'refused';
 
@@ -40,7 +49,7 @@ enum ReplyStatus: string
     {
         return match ($this) {
             self::Sent, self::Deleted, self::Rejected => true,
-            self::Invalid, self::Unverified, self::Retry, self::Unavailable, self::Refused => false,
+            self::Invalid, self::Blocked, self::Superseded, self::Gone, self::Unverified, self::Retry, self::Unavailable, self::Refused => false,
         };
     }
 }

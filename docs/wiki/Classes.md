@@ -27,7 +27,7 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `StoreCodeComparison` | Lists the store codes the content and the existing listings do not share. See [Store codes](Store-codes.md). |
 | `Values` | Narrowing for values read from decoded JSON and entry data. Internal. |
 | `ReviewsGateway`, `V4ReviewsGateway` | Read a listing's reviews a page at a time, the reviews of up to 50 listings in one call or one review, and post or delete a reply. Returns `Review`, `Reviewer`, `ReviewReply` and `ReviewPage`. |
-| `Replies\ReviewReplies`, `Replies\RetryReviewReply` | Post, replace and delete a review's public reply. A reply over 4096 bytes, an empty one or a malformed review name is refused before any request. The reply's moderation state and policy violation are read back from the review list and stored on the review. Each refusal returns a `ReplyResult` a person can read, an unverified listing included, and a rate-limited attempt is queued again with a growing wait, six attempts at most, on the `reviews.queue` connection and queue. |
+| `Replies\ReviewReplies`, `Replies\RetryReviewReply` | Post, replace and delete a review's public reply. A reply over 4096 bytes, an empty one or a malformed review name is refused before any request. The reply's moderation state and policy violation are read back from the review list and stored on the review. Each refusal returns a `ReplyResult` a person can read, an unverified listing included, and a rate-limited attempt is queued again with a growing wait, six attempts at most, on the `reviews.queue` connection and queue. Every attempt, a queued retry's included, asks `WriteGate` first and ends as `blocked`, with nothing sent, unless exactly one silo owns the review's account group and that silo is live on the production host. Each change takes the next number from `ReplyRequests` and runs under a per-review lock, so changes to one review's reply are sent in order. A queued retry keeps its number and is dropped, with a logged reason, when a later change replaced it, when the review is no longer stored, or when the user who asked no longer passes `ReviewPolicy::replyDirectly()`, which is read again from the review as it is now. |
 | `NotificationsGateway` | Read and set an account's `NotificationSetting`: the Pub/Sub topic and the notification types. |
 | `PerformanceGateway` | A listing's daily metrics, one or several at a time, and the monthly search terms (`SearchKeywordPage`, `SearchKeyword`). Google leaves a zero out, so a day without a value is 0. |
 | `ReadBudget` | Keeps one API's reads under a number a minute and retries a refused read after a pause. It never counts against `CreateQuota`. A gateway makes its own; share one where several gateway objects read the same API. |
@@ -84,7 +84,7 @@ These are in `Storage\`. The provider binds the database stores only while the m
 | Class | What it is for |
 | --- | --- |
 | `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `save()` accepts reads in any order, through `ReviewMerge`; `deleteReply()` records a confirmed reply deletion; `conflicts()` and `resolveReply()` settle a doubted moderation state; `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
-| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day. |
+| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day, and the days Google answered every metric for, which is how a day with no figure is told from a day never read. Coverage expires with the figures, and a purged day is not covered again while there is a retention limit. |
 | `StoredReview`, `ReviewState`, `DailyMetric` | The values the stores take and return. `ReviewState::awaitsReply()` says whether a review still wants a reply. |
 | `RetentionPolicy`, `RetentionSettings` | How many days a copy is kept, or no limit. `RetentionSettings` reads the Control Panel settings. |
 | `ReviewMerge`, `CopyHash`, `Timestamps`, `Models\` | Internal: which observation of a review wins, the name a purged copy is recognized by, the column form of times and the table records. |
@@ -99,11 +99,15 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 | --- | --- |
 | `Notifications\ReviewListingLookup` | `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
 | `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
+| `Import\ReviewSweep` | `start()` begins a day's sweep, `read()` carries it on a number of pages, and `results()` gives each listing's covered time and counts. |
+| `Import\ReviewMapper` | Turns a Google review into the version the store keeps; the import and the sweep share it. |
 | `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
 | `Import\ImportReviews` | The queued job that carries the import on. |
 | `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
+| `BusinessProfile\WriteGate`, `BusinessProfile\WriteDecision` | Says whether a change to a Google account may be sent from this host: `forReply()` for a reply and `forNotificationSetting()` for the account's notification setting. It allows only an account group that exactly one silo claims, when that silo's effective mode is `live`. An account no silo claims, one two silos claim (whichever order they are configured in and whichever is live), a silo that is off or a dry run, and any host that is not the production host are blocked, with a reason a person can read. |
+| `Notifications\NotificationSetup`, `Notifications\SetupResult`, `Notifications\SetupStatus` | Point an account's review notifications at the configured topic without disturbing other subscribers. It reads the account's setting first, adds only the missing `NEW_REVIEW` and `UPDATED_REVIEW` types and keeps every other type, leaves an account that names another topic alone and reports the conflict, and writes nothing when the setting is already as wanted. A write asks `WriteGate::forNotificationSetting()` first, and the setting is read back and compared before the result says it was added. Turning intake off never calls it, so the account's setting stays for other subscribers. Pulling and acknowledging events, and provisioning the topic and subscription in Google Cloud, are not part of it. |
 
-`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+`Console\SweepListingReviews` is the `listings-management:sweep-reviews` command. `Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
 
 ## Performance metrics
 
@@ -115,6 +119,7 @@ See [Performance metrics](Configuration.md#performance-metrics).
 | `Performance\MetricPlan` | What a plan found. |
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
 | `Performance\PerformanceReport` | `build()` gives the dashboard's charts, comparison and roll-ups for a range, filters and user, and `rows()` the daily rows an export holds. |
+| `Performance\PerformanceExport` | Writes statistics rows as CSV a row at a time: `write()` the header and rows to a stream, `rollup()` the totals of each day and measure, and `safe()` a cell so a spreadsheet reads it as text. |
 | `Performance\PerformanceQuery` | The range and filters a person chose, read from a request. |
 | `Performance\ListingDirectory`, `Performance\EntryListingDirectory`, `Performance\ListingInfo` | The synced listings with their entries, names and service lines. The add-on reads them from the entries; a site can bind its own directory. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |

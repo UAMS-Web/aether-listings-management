@@ -198,3 +198,36 @@ test('planning records the account, the entries of both kinds and a clean state 
 
     expect([$row['account'], $row['status'], $row['reason'], $row['location_entry_id'], $row['provider_entry_id']])->toBe(['accounts/1', 'pending', null, 'entry-1', 'person-1']);
 });
+
+test('a day is covered where Google answered every metric for it, a zero day included', function (): void {
+    $this->google->values = ['locations/1 CALL_CLICKS 2026-03-08' => 5];
+    syncMetrics();
+
+    $covered = app(MetricStore::class)->covered(['locations/1'], '2021-03-09', '2026-03-09')['locations/1'] ?? [];
+
+    expect($covered)->toHaveKeys(['2021-03-09', '2026-03-07', '2026-03-08', '2026-03-09'])
+        ->and(figures())->toBe(['2026-03-08' => 5])
+        ->and(app(MetricStore::class)->covered(['locations/2'], '2021-03-09', '2026-03-09'))->toBe([]);
+});
+
+test('a day Google left out is not covered, and a metric left out covers no day', function (string $property, string $left, array $kept): void {
+    $this->google->{$property} = [$left];
+    syncMetrics();
+
+    $covered = array_keys(app(MetricStore::class)->covered(['locations/1'], '2026-03-01', '2026-03-09')['locations/1'] ?? []);
+
+    expect($covered)->toBe($kept);
+})->with([
+    'a day' => ['absentDays', '2026-03-08', ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-09']],
+    'a metric' => ['absentMetrics', 'CALL_CLICKS', []],
+]);
+
+test('the covered days are handed to the store as a list, whichever day Google left out', function (): void {
+    $counting = new CountingMetricStore(app(MetricStore::class));
+    app()->instance(MetricStore::class, $counting);
+    $this->google->absentDays = ['2026-03-01'];
+    syncMetrics();
+
+    expect($counting->covers)->not->toBe([])
+        ->and(array_filter($counting->covers, static fn (array $days): bool => ! array_is_list($days)))->toBe([]);
+});

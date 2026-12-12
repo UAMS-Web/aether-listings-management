@@ -55,10 +55,31 @@ interface MetricStore
     public function range(array $locations, string $from, string $to): array;
 
     /**
-     * Delete the rows stored longer than the retention limit allows. Does nothing with no limit.
+     * Record the days for which Google answered every metric for a listing, so a day with no figure is a zero.
+     *
+     * A day whose coverage was purged stays out while there is a retention limit, as a purged figure does.
+     *
+     * @param  string  $listing  The listing resource name.
+     * @param  list<string>  $days  The days answered, `YYYY-MM-DD`.
+     * @param  DateTimeImmutable  $now  When they were fetched.
+     */
+    public function cover(string $listing, array $days, DateTimeImmutable $now): void;
+
+    /**
+     * The days each listing is covered for, within a range.
+     *
+     * @param  list<string>  $listings  The listing resource names.
+     * @param  string  $from  The first day, `YYYY-MM-DD`.
+     * @param  string  $to  The last day, `YYYY-MM-DD`.
+     * @return array<string, array<string, true>> Listing => day => true; a listing with none is absent.
+     */
+    public function covered(array $listings, string $from, string $to): array;
+
+    /**
+     * Delete the rows stored longer than the retention limit allows, coverage included. Does nothing with no limit.
      *
      * @param  DateTimeImmutable  $now  When the purge runs.
-     * @return int How many rows were deleted.
+     * @return int How many figures were deleted.
      */
     public function purge(DateTimeImmutable $now): int;
 }
