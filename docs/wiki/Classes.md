@@ -76,6 +76,11 @@ These are in `Access\`. See [Review and statistics access](Configuration.md#revi
 | `ReviewPolicy` | The gate's answers for a `StoredReview`: `viewAny`, `view`, `draftReply`, `approveReply`, `sendReply`, `replyDirectly`, `acknowledge`, `flag` and `manageTemplates`. Registered while reviews are on. |
 | `ReviewQuery` | `visibleTo($user)`: the latest version of each review the user may see. Every review list, search, count and export starts from it. |
 | `Permissions` | Internal: registers the permissions. |
+| `Reviews\ReviewList`, `Reviews\ReviewFilters` | A page of the reviews a user may see, narrowed by the filters read from a request, and the location and provider choices. |
+| `Replies\ReplyGuardrail` | The warning and checklist shown before a reply is sent (worded in `lang/en/reviews.php`, owned by compliance), and the record that a person acknowledged them. The record keeps hashes, not text. |
+| `Replies\ListingAccounts` | The Google account of a stored listing, as the review sweep or import recorded it. |
+
+`Http\Controllers\ReviewsController` is the Listing reviews page.
 
 ## Storage
 

@@ -151,6 +151,15 @@ With performance switched on, a user holding `view performance metrics` sees **L
 - **Export.** A user holding `export performance metrics` also sees an export link that downloads the page's range and filters as a CSV file: one row for each listing, day and measure, with a header row. Adding `rollup=1` to the export address gives one row for each day and measure instead, summed over the listings the user may see, which matches the page's totals. The file holds only days Google has finalized and only listings the user may see. A text cell that starts with `=`, `+`, `-` or `@` is written with a quote in front of it so a spreadsheet shows it as text. The rows are written as they are read, so a long range does not load the whole file into memory.
 - **The entries of each listing** are recorded when the metrics run plans its listings, so a listing shows no clinic or provider until the next run. The page names listings not read yet.
 
+## Listing reviews
+
+With reviews switched on, a user holding `view reviews` sees **Listing reviews** under Tools in the Control Panel: the stored reviews in that user's scope, newest first, 25 to a page, with the reviewer's display name, rating, text and any reply.
+
+- **Filters.** Location, provider, rating, reply state (none, replied, waiting for Google, rejected), acknowledgement, whether a reply is needed and the dates the review was written.
+- **Acknowledging and flagging.** A user holding `acknowledge reviews` can mark a review acknowledged, and one holding `flag reviews as needing a reply` can set or clear that a reply is needed. With nothing set, a review with no reply needs one.
+- **Replying.** A user holding both `create review replies` and `send review replies` can write, edit and delete a reply, up to 4096 bytes. Before every send the page shows a warning and a checklist that must be confirmed, and each confirmation is recorded with the user, the time and a hash of the reply. The record holds no text and does not expire with the review. The wording is in the add-on's `lang/en/reviews.php` and is owned by compliance.
+- **What is needed to reply.** The review sweep or import has to have recorded which Google account the listing belongs to, and the write rules for the silo apply: a silo that is off or a dry run, or a site that is not the production host, sends nothing and the page says why.
+
 ## Data retention
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.

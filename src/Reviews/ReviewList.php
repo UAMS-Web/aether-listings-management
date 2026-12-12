@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Reviews;
+
+use DateTimeZone;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Statamic\Contracts\Auth\User;
+use Statamic\Contracts\Entries\Entry;
+use Statamic\Facades\Entry as Entries;
+use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewQuery;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
+
+/**
+ * The stored reviews a user may see, narrowed, newest first, as the Control Panel page shows them.
+ *
+ * Everything here, the rows, the total and the filter choices, starts from `ReviewQuery::visibleTo()`.
+ */
+final class ReviewList
+{
+    public const int PER_PAGE = 25;
+
+    /**
+     * @var array<string, string>
+     */
+    private array $titles = [];
+
+    public function __construct(
+        private readonly ReviewQuery $query,
+        private readonly ReviewStore $store,
+        private readonly ListingAccounts $accounts,
+    ) {}
+
+    /**
+     * One page of reviews.
+     *
+     * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int}
+     */
+    public function page(User $user, ReviewFilters $filters, int $page): array
+    {
+        $found = $this->narrow($this->query->visibleTo($user), $filters)
+            ->orderByDesc('review_created_at')
+            ->orderByDesc('id')
+            ->paginate(self::PER_PAGE, ['*'], 'page', max($page, 1));
+
+        return [
+            'rows' => $this->rows($found),
+            'total' => $found->total(),
+            'page' => $found->currentPage(),
+            'pages' => $found->lastPage(),
+        ];
+    }
+
+    /**
+     * The locations and providers that have a review the user may see, to filter by.
+     *
+     * @return array{locations: list<array{value: string, label: string}>, providers: list<array{value: string, label: string}>}
+     */
+    public function options(User $user): array
+    {
+        $options = [];
+
+        foreach (['locations' => 'location_entry_id', 'providers' => 'provider_entry_id'] as $name => $column) {
+            $choices = [];
+
+            foreach ($this->query->visibleTo($user)->whereNotNull($column)->distinct()->pluck($column) as $id) {
+                $choices[] = ['value' => Values::str($id), 'label' => $this->title(Values::str($id))];
+            }
+
+            usort($choices, static fn (array $first, array $second): int => [$first['label'], $first['value']] <=> [$second['label'], $second['value']]);
+            $options[$name] = $choices;
+        }
+
+        return $options;
+    }
+
+    private function narrow(Builder $reviews, ReviewFilters $filters): Builder
+    {
+        $reviews
+            ->when($filters->location !== null, static fn (Builder $query) => $query->where('location_entry_id', $filters->location))
+            ->when($filters->provider !== null, static fn (Builder $query) => $query->where('provider_entry_id', $filters->provider))
+            ->when($filters->rating !== null, static fn (Builder $query) => $query->where('rating', $filters->rating))
+            ->when($filters->from !== null, static fn (Builder $query) => $query->where('review_created_at', '>=', self::startOf($filters->from, '+0 days')))
+            ->when($filters->to !== null, static fn (Builder $query) => $query->where('review_created_at', '<', self::startOf($filters->to, '+1 day')));
+
+        match ($filters->reply) {
+            'none' => $reviews->whereNull('reply_comment'),
+            'replied' => $reviews->whereNotNull('reply_comment'),
+            'pending' => $reviews->where('reply_state', 'PENDING'),
+            'rejected' => $reviews->where('reply_state', 'REJECTED'),
+            default => null,
+        };
+
+        if ($filters->acknowledged !== null) {
+            $acknowledged = static fn (QueryBuilder $state) => self::state($state)->whereNotNull('listings_review_states.acknowledged_at');
+
+            $filters->acknowledged === 'yes' ? $reviews->whereExists($acknowledged) : $reviews->whereNotExists($acknowledged);
+        }
+
+        if ($filters->needsReply !== null) {
+            $wanted = $filters->needsReply === 'yes';
+
+            // What a person set wins; with nothing set, a review with no reply needs one
+            $reviews->where(static function (Builder $either) use ($wanted): void {
+                $either->whereExists(static fn (QueryBuilder $state) => self::state($state)->where('listings_review_states.needs_reply', $wanted))
+                    ->orWhere(static function (Builder $unset) use ($wanted): void {
+                        $wanted ? $unset->whereNull('reply_comment') : $unset->whereNotNull('reply_comment');
+                        $unset->whereNotExists(static fn (QueryBuilder $state) => self::state($state)->whereNotNull('listings_review_states.needs_reply'));
+                    });
+            });
+        }
+
+        return $reviews;
+    }
+
+    private static function state(QueryBuilder $state): QueryBuilder
+    {
+        return $state->selectRaw('1')
+            ->from('listings_review_states')
+            ->whereColumn('listings_review_states.location', 'listings_review_versions.location')
+            ->whereColumn('listings_review_states.review_id', 'listings_review_versions.review_id');
+    }
+
+    private static function startOf(?string $day, string $offset): string
+    {
+        return Timestamps::text(Timestamps::parse($day)->setTimezone(new DateTimeZone('UTC'))->modify($offset));
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function rows(LengthAwarePaginator $found): array
+    {
+        $rows = [];
+
+        foreach ($found->items() as $record) {
+            $location = Values::str($record->getAttribute('location'));
+            $id = Values::str($record->getAttribute('review_id'));
+            $review = $this->store->find($location, $id);
+
+            // Purged or deleted since the page was read
+            if ($review === null) {
+                continue;
+            }
+
+            $state = $this->store->state($location, $id);
+
+            $rows[] = [
+                'location' => $location,
+                'reviewId' => $id,
+                'rating' => $review->rating,
+                'comment' => $review->comment,
+                'reviewer' => $review->reviewerAnonymous ? null : $review->reviewerName,
+                'createdAt' => $review->createdAt->format('Y-m-d'),
+                'locationTitle' => $review->locationEntryId === null ? null : $this->title($review->locationEntryId),
+                'providerTitle' => $review->providerEntryId === null ? null : $this->title($review->providerEntryId),
+                'reply' => $review->replyComment === null ? null : [
+                    'comment' => $review->replyComment,
+                    'state' => $review->replyState,
+                    'violation' => $review->replyPolicyViolation,
+                ],
+                'acknowledged' => $state->acknowledgedAt !== null,
+                'needsReply' => $state->awaitsReply($review),
+                'replyable' => $this->accounts->of($location) !== null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * An entry's title, or its id when the entry is gone.
+     */
+    private function title(string $id): string
+    {
+        if (! isset($this->titles[$id])) {
+            $entry = Entries::find($id);
+            $title = $entry instanceof Entry ? Values::str($entry->get('title')) : '';
+            $this->titles[$id] = $title === '' ? $id : $title;
+        }
+
+        return $this->titles[$id];
+    }
+}
