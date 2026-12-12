@@ -17,7 +17,13 @@ use Illuminate\Support\Facades\Cache;
  */
 final class ReplyRequests
 {
-    /** The seconds a review's counter is kept, longer than the last retry can wait. */
+    /**
+     * The seconds a review's counter is kept, longer than the last retry can wait.
+     *
+     * A cache store decides whether a key still lives at the very second it lapses, so one second more
+     * cannot be told apart from the value.
+     */
+    // @pest-mutate-ignore: IncrementInteger
     private const int KEEP_SECONDS = 2592000;
 
     /**
@@ -34,6 +40,8 @@ final class ReplyRequests
 
         $number = Cache::increment($key);
 
+        // Every store that increments returns the new count; 0 only keeps the type honest and ends the retry as stale
+        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
         return is_int($number) ? $number : 0;
     }
 
