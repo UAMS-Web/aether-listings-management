@@ -46,6 +46,8 @@ final class ListingIndex
 
     /**
      * Add one listing. A listing with no store code cannot be matched and is left out.
+     * The same location delivered again in the same account group is one listing, so
+     * a repeated page or an overlapping read never turns one location into a duplicate code.
      *
      * @param  string  $account  The account group it is in.
      * @param  array<array-key, mixed>  $listing  The listing as the API returns it.
@@ -54,9 +56,19 @@ final class ListingIndex
     {
         $code = Values::str($listing['storeCode'] ?? null);
 
-        if ($code !== '') {
-            $this->byStoreCode[$code][] = ['account' => $account, 'listing' => $listing];
+        if ($code === '') {
+            return;
         }
+
+        $name = Values::str($listing['name'] ?? null);
+
+        foreach ($this->byStoreCode[$code] ?? [] as $held) {
+            if ($name !== '' && $held['account'] === $account && ($held['listing']['name'] ?? null) === $name) {
+                return;
+            }
+        }
+
+        $this->byStoreCode[$code][] = ['account' => $account, 'listing' => $listing];
     }
 
     /**
