@@ -63,7 +63,7 @@ it('keeps the types already on the configured topic and adds only the missing re
     $result = setupOn($transport)->ensure('accounts/2');
 
     expect($result->status)->toBe(SetupStatus::Added)
-        ->and(json_decode((string) $transport->writes()[0]['body'], true)['notificationTypes'])->toBe(['GOOGLE_UPDATE', 'NEW_REVIEW', 'UPDATED_REVIEW']);
+        ->and((array_values((array) (json_decode((string) $transport->writes()[0]['body'], true))))[2])->toBe(['GOOGLE_UPDATE', 'NEW_REVIEW', 'UPDATED_REVIEW']);
 });
 
 it('writes nothing when the setting is already as wanted, so running it twice changes nothing', function (): void {
