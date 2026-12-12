@@ -7,6 +7,7 @@ This wiki holds the guides, the reference and troubleshooting. The [README](http
 ## Getting started
 
 - [Installation (README)](https://github.com/UAMS-Web/aether-listings-management#installation): add the package to a Statamic install.
+- [Host setup checklist](Host-setup-checklist.md): everything a host site does to run the add-on, in order, and how to confirm each step.
 - [Your first dry run](Your-first-dry-run.md): configure one silo and see what a run would write, without writing anything.
 
 ## Guides
