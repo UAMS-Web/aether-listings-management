@@ -72,7 +72,9 @@ return [
     | locations, providers and brand organizations, the field on a provider that
     | names its locations, the site a provider's listing links to, and that
     | site's address in production. A live provider listing is not written while
-    | the site has any other address.
+    | the site has any other address. `service_line_field` is the field on a
+    | location and on a provider that names its service lines, which the
+    | statistics dashboard groups by.
     */
     'content' => [
         'locations' => 'clinical_locations',
@@ -81,6 +83,7 @@ return [
         'provider_locations' => 'clinical_locations',
         'public_site' => 'health',
         'production_root' => 'https://uamshealth.com',
+        'service_line_field' => 'service_line',
     ],
 
     /*

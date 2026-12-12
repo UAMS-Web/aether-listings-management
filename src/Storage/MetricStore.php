@@ -45,6 +45,16 @@ interface MetricStore
     public function between(string $location, string $metric, string $from, string $to): array;
 
     /**
+     * The figures of several locations over a range of days.
+     *
+     * @param  list<string>  $locations  The location resource names.
+     * @param  string  $from  The first day, `YYYY-MM-DD`.
+     * @param  string  $to  The last day, `YYYY-MM-DD`.
+     * @return array<string, array<string, array<string, int>>> Location => metric => day => value; a day with no figure is absent.
+     */
+    public function range(array $locations, string $from, string $to): array;
+
+    /**
      * Delete the rows stored longer than the retention limit allows. Does nothing with no limit.
      *
      * @param  DateTimeImmutable  $now  When the purge runs.

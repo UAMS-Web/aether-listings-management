@@ -171,3 +171,15 @@ test('a figure that comes back keeps its first retention date', function (): voi
 
     expect(figures())->toBe([]);
 });
+
+test('planning records the entries each listing belongs to and keeps them across a run', function (): void {
+    metricSync()->plan();
+
+    expect(MetricSyncRecord::query()->value('location_entry_id'))->toBe('entry-1')
+        ->and(MetricSyncRecord::query()->value('provider_entry_id'))->toBeNull();
+
+    MetricSyncRecord::query()->update(['location_entry_id' => 'old']);
+    metricSync()->plan();
+
+    expect(MetricSyncRecord::query()->value('location_entry_id'))->toBe('entry-1');
+});

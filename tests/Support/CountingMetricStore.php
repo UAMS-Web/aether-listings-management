@@ -37,6 +37,11 @@ final class CountingMetricStore implements MetricStore
         return $this->store->between($location, $metric, $from, $to);
     }
 
+    public function range(array $locations, string $from, string $to): array
+    {
+        return $this->store->range($locations, $from, $to);
+    }
+
     public function purge(DateTimeImmutable $now): int
     {
         return $this->store->purge($now);

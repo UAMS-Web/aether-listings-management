@@ -36,6 +36,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
@@ -57,6 +58,8 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncBackoff;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Performance\EntryListingDirectory;
+use UAMSWeb\Aether\People\ListingsManagement\Performance\ListingDirectory;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
@@ -172,6 +175,7 @@ class ServiceProvider extends AddonServiceProvider
             $this->bindMetricSync();
             $this->commands([SyncPerformanceMetrics::class]);
             $this->scheduleMetricSync();
+            $this->bootPerformancePages();
         }
 
         Permissions::register($reviews, $performance);
@@ -203,6 +207,29 @@ class ServiceProvider extends AddonServiceProvider
                 $item->icon('sync');
                 $item->can(Permissions::MANAGE_SYNC);
             }
+        });
+    }
+
+    /**
+     * Add the statistics dashboard to the Control Panel, behind its permission.
+     */
+    private function bootPerformancePages(): void
+    {
+        $this->app->bindIf(ListingDirectory::class, static fn (Application $app): ListingDirectory => new EntryListingDirectory(ContentSettings::fromConfig(config('aether-listings-management.content'))));
+
+        $this->registerCpRoutes(static function (): void {
+            Route::middleware('can:view performance metrics')->prefix('listings-management')->name('listings-management.')->group(static function (): void {
+                Route::get('performance', [PerformanceController::class, 'index'])->name('performance');
+            });
+        });
+
+        Nav::extend(static function (Navigation $nav): void {
+            $item = $nav->create('Listing statistics');
+
+            $item->section('Tools');
+            $item->route('listings-management.performance');
+            $item->icon('charts');
+            $item->can('view performance metrics');
         });
     }
 

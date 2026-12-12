@@ -61,6 +61,19 @@ final class InMemoryMetricStore implements MetricStore
         return array_values($found);
     }
 
+    public function range(array $locations, string $from, string $to): array
+    {
+        $found = [];
+
+        foreach ($this->rows as ['metric' => $row, 'zero' => $zero]) {
+            if (! $zero && in_array($row->location, $locations, true) && $row->date >= $from && $row->date <= $to) {
+                $found[$row->location][$row->metric][$row->date] = $row->value;
+            }
+        }
+
+        return $found;
+    }
+
     public function purge(DateTimeImmutable $now): int
     {
         $days = $this->retention->days();
