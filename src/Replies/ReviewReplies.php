@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
 
+use Closure;
 use DateTimeImmutable;
 use Exception;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
@@ -35,6 +38,9 @@ final readonly class ReviewReplies
     /** The seconds before the retry of an attempt refused for a per-day quota. */
     public const int DAILY_BACKOFF_SECONDS = 3600;
 
+    /** The seconds a change waits for another change to the same review's reply to finish. */
+    public const int LOCK_WAIT_SECONDS = 15;
+
     /** The reviews read per page when the reply is read back. */
     private const int READ_BACK_PAGE_SIZE = 40;
 
@@ -45,8 +51,19 @@ final readonly class ReviewReplies
      * @param  ReviewsGateway  $reviews  Sends the reply and reads it back.
      * @param  ReviewStore  $store  The stored reviews.
      * @param  WriteGate  $gate  Says whether the account may be written to from this host, asked before every send.
+     * @param  ReplyRequests  $requests  Orders the changes asked of one review's reply.
+     * @param  int  $lockWait  The seconds a change waits for another change to the same review's reply to finish.
      */
-    public function __construct(private ReviewsGateway $reviews, private ReviewStore $store, private WriteGate $gate) {}
+    public function __construct(
+        private ReviewsGateway $reviews,
+        private ReviewStore $store,
+        private WriteGate $gate,
+        private ReplyRequests $requests = new ReplyRequests,
+        // Coverage records no hit on a parameter default's own line, so these mutants read as uncovered although
+        // every test that omits the argument reads the default.
+        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
+        private int $lockWait = self::LOCK_WAIT_SECONDS,
+    ) {}
 
     /**
      * Post a reply to a review, replacing any there is.
@@ -55,11 +72,13 @@ final readonly class ReviewReplies
      * @param  string  $comment  The reply text.
      * @param  int  $attempt  Which try this is.
      * @param  bool  $queue  Whether a rate-limited attempt is queued again here; a queued retry passes false and queues itself.
+     * @param  ?string  $by  The user who asked, carried to a queued retry so it can check them again.
+     * @param  ?int  $request  The number a queued retry was asked with; null for a new change, which is numbered here.
      */
     // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
     // tests that omit the argument read the default.
     // @pest-mutate-ignore: TrueToFalse
-    public function post(string $review, string $comment, int $attempt = 1, bool $queue = true): ReplyResult
+    public function post(string $review, string $comment, int $attempt = 1, bool $queue = true, ?string $by = null, ?int $request = null): ReplyResult
     {
         $parts = self::parts($review);
 
@@ -76,30 +95,32 @@ final readonly class ReviewReplies
             return self::invalid(ReplyAction::Post, sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), self::MAX_BYTES));
         }
 
-        $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
+        return $this->ordered(ReplyAction::Post, $parts, $review, $request, function (int $number) use ($parts, $review, $comment, $attempt, $queue, $by): ReplyResult {
+            $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
 
-        if ($blocked instanceof ReplyResult) {
-            return $blocked;
-        }
+            if ($blocked instanceof ReplyResult) {
+                return $blocked;
+            }
 
-        try {
-            $sent = $this->reviews->updateReply($review, $comment);
-        } catch (ApiException $apiException) {
-            return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue);
-        }
+            try {
+                $sent = $this->reviews->updateReply($review, $comment);
+            } catch (ApiException $apiException) {
+                return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
+            }
 
-        $reply = $this->readBack($parts, $sent);
-        $stored = $this->keep($parts, $reply);
+            $reply = $this->readBack($parts, $sent);
+            $stored = $this->keep($parts, $reply);
 
-        if ($reply->state === 'REJECTED') {
-            $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
+            if ($reply->state === 'REJECTED') {
+                $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
 
-            return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
-        }
+                return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
+            }
 
-        $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
+            $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
 
-        return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+            return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+        });
     }
 
     /**
@@ -108,11 +129,13 @@ final readonly class ReviewReplies
      * @param  string  $review  The review's resource name, `accounts/1/locations/2/reviews/3`.
      * @param  int  $attempt  Which try this is.
      * @param  bool  $queue  Whether a rate-limited attempt is queued again here.
+     * @param  ?string  $by  The user who asked, carried to a queued retry so it can check them again.
+     * @param  ?int  $request  The number a queued retry was asked with; null for a new change, which is numbered here.
      */
     // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
     // tests that omit the argument read the default.
     // @pest-mutate-ignore: TrueToFalse
-    public function delete(string $review, int $attempt = 1, bool $queue = true): ReplyResult
+    public function delete(string $review, int $attempt = 1, bool $queue = true, ?string $by = null, ?int $request = null): ReplyResult
     {
         $parts = self::parts($review);
 
@@ -120,21 +143,23 @@ final readonly class ReviewReplies
             return self::invalid(ReplyAction::Delete, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
         }
 
-        $blocked = $this->blocked(ReplyAction::Delete, $parts['account'], $review);
+        return $this->ordered(ReplyAction::Delete, $parts, $review, $request, function (int $number) use ($parts, $review, $attempt, $queue, $by): ReplyResult {
+            $blocked = $this->blocked(ReplyAction::Delete, $parts['account'], $review);
 
-        if ($blocked instanceof ReplyResult) {
-            return $blocked;
-        }
+            if ($blocked instanceof ReplyResult) {
+                return $blocked;
+            }
 
-        try {
-            $this->reviews->deleteReply($review);
-        } catch (ApiException $apiException) {
-            return $this->failed(ReplyAction::Delete, $apiException, $parts, $review, '', $attempt, $queue);
-        }
+            try {
+                $this->reviews->deleteReply($review);
+            } catch (ApiException $apiException) {
+                return $this->failed(ReplyAction::Delete, $apiException, $parts, $review, '', $attempt, $queue, $by, $number);
+            }
 
-        $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
+            $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
 
-        return new ReplyResult(ReplyAction::Delete, ReplyStatus::Deleted, 'Google deleted the reply.', null, true);
+            return new ReplyResult(ReplyAction::Delete, ReplyStatus::Deleted, 'Google deleted the reply.', null, true);
+        });
     }
 
     /**
@@ -160,13 +185,48 @@ final readonly class ReviewReplies
      *
      * @return ?array{account: string, location: string, id: string}
      */
-    private static function parts(string $review): ?array
+    public static function parts(string $review): ?array
     {
         if (preg_match('~\A(accounts/[0-9]+)/(locations/[0-9]+)/reviews/([^/\s]+)\z~', $review, $match) !== 1) {
             return null;
         }
 
         return ['account' => $match[1], 'location' => $match[2], 'id' => $match[3]];
+    }
+
+    /**
+     * Run one attempt as the latest change to the review's reply, one attempt at a time.
+     *
+     * A new change takes the next number. A queued retry keeps its own, and is not sent where the review
+     * is no longer stored or a later change has taken a higher number, so old wording is never put over
+     * a newer reply and a deleted reply is not brought back. Attempts on one review take turns, so the
+     * number is read and the send follows with no other attempt between them.
+     *
+     * @param  array{account: string, location: string, id: string}  $parts
+     * @param  Closure(int): ReplyResult  $attempt  Sends the change, given its number.
+     */
+    private function ordered(ReplyAction $action, array $parts, string $review, ?int $request, Closure $attempt): ReplyResult
+    {
+        try {
+            /** @var ReplyResult $result */
+            $result = Cache::lock(ReplyRequests::lockKey($review), 120)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
+                $number = $request ?? $this->requests->begin($review);
+
+                if ($request !== null && ! $this->requests->isCurrent($review, $request)) {
+                    return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
+                }
+
+                if ($request !== null && ! $this->store->find($parts['location'], $parts['id']) instanceof StoredReview) {
+                    return new ReplyResult($action, ReplyStatus::Gone, 'The review is no longer stored, because it expired or Google removed it, so the queued '.$action->value.' was not sent.');
+                }
+
+                return $attempt($number);
+            });
+
+            return $result;
+        } catch (LockTimeoutException) {
+            return new ReplyResult($action, ReplyStatus::Unavailable, 'Another change to this reply is being sent. Try again in a moment.');
+        }
     }
 
     /**
@@ -197,13 +257,13 @@ final readonly class ReviewReplies
      *
      * @param  array{account: string, location: string, id: string}  $parts
      */
-    private function failed(ReplyAction $action, ApiException $failure, array $parts, string $review, string $comment, int $attempt, bool $queue): ReplyResult
+    private function failed(ReplyAction $action, ApiException $failure, array $parts, string $review, string $comment, int $attempt, bool $queue, ?string $by, int $number): ReplyResult
     {
         if ($failure instanceof RateLimitedException) {
             $wait = self::backoff($attempt, $failure->daily);
 
             if ($queue) {
-                RetryReviewReply::again($action, $review, $comment, $attempt + 1, $wait);
+                RetryReviewReply::again($action, $review, $comment, $attempt + 1, $wait, $by, $number);
             }
 
             return new ReplyResult($action, ReplyStatus::Retry, 'Google asked to slow down, so the attempt will be retried in '.$wait.' seconds.', retryIn: $wait);
