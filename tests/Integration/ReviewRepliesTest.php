@@ -1,0 +1,526 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FixedRetention;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
+
+/**
+ * Posting, replacing and deleting a review's reply, and what becomes of each refusal.
+ *
+ * @command  vendor/bin/pest tests/Integration/ReviewRepliesTest.php
+ */
+covers(ReviewReplies::class, RetryReviewReply::class, ReplyStatus::class);
+
+const REPLY_REVIEW = 'accounts/1/locations/2/reviews/r1';
+
+/**
+ * Replies over a fake transport, with the review stored.
+ *
+ * @param  ?Closure(string, string, ?string): ?HttpResponse  $router
+ * @return array{ReviewReplies, FakeTransport, InMemoryReviewStore}
+ */
+function replies(?Closure $router = null, bool $stored = true): array
+{
+    $transport = new FakeTransport($router);
+    $gateways = new Gateways;
+    $store = new InMemoryReviewStore(new FixedRetention(30));
+
+    if ($stored) {
+        $store->save(new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01'), new DateTimeImmutable('2026-01-02'), 'Kind staff'), new DateTimeImmutable('2026-01-05'));
+    }
+
+    return [new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store), $transport, $store];
+}
+
+/** A review list holding the reply, as Google reads it back. */
+function repliedList(string $state, ?string $violation = null): HttpResponse
+{
+    return FakeTransport::json(['reviews' => [[
+        'name' => REPLY_REVIEW,
+        'reviewId' => 'r1',
+        'reviewer' => ['displayName' => 'A Patient'],
+        'starRating' => 'FOUR',
+        'createTime' => '2026-01-01T10:00:00Z',
+        'updateTime' => '2026-01-02T10:00:00Z',
+        'reviewReply' => ['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00.123456789Z', 'reviewReplyState' => $state] + ($violation === null ? [] : ['policyViolation' => $violation]),
+    ]]]);
+}
+
+/** A router answering a PUT with the reply and a list read with the given response. */
+function answeringReply(HttpResponse $list): Closure
+{
+    return static fn (string $method, string $url): ?HttpResponse => match (true) {
+        $method === 'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        $method === 'GET' && str_contains($url, '/reviews') => $list,
+        default => null,
+    };
+}
+
+/** A router refusing a write with an error. */
+function refusingReply(int $status, string $message, string $reason = ''): Closure
+{
+    $error = ['message' => $message] + ($reason === '' ? [] : ['details' => [['reason' => $reason]]]);
+
+    return static fn (string $method, string $url): ?HttpResponse => in_array($method, ['PUT', 'DELETE'], true) ? FakeTransport::json(['error' => $error], $status) : null;
+}
+
+it('posts a reply, reads its state back and stores it on the review', function (): void {
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('PENDING')));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Sent)
+        ->and($result->action)->toBe(ReplyAction::Post)
+        ->and($result->stored)->toBeTrue()
+        ->and($result->message)->toBe('Google took the reply. It is waiting for Google to review it.')
+        ->and($result->status->changed())->toBeTrue()
+        ->and($transport->writes())->toHaveCount(1)
+        ->and($transport->writes()[0]['method'])->toBe('PUT')
+        ->and($transport->writes()[0]['url'])->toBe('https://mybusiness.googleapis.com/v4/'.REPLY_REVIEW.'/reply')
+        ->and($transport->writes()[0]['body'])->toBe('{"comment":"Thank you"}');
+
+    $held = $store->find('locations/2', 'r1');
+    expect($held?->replyComment)->toBe('Thank you')
+        ->and($held?->replyState)->toBe('PENDING')
+        ->and($held?->replyUpdatedNanos)->toBe(789)
+        ->and($held?->replyUpdatedAt?->format('Y-m-d H:i:s'))->toBe('2026-01-06 10:00:00');
+});
+
+it('names no wait for a reply Google already approved', function (): void {
+    [$replies] = replies(answeringReply(repliedList('APPROVED')));
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->message)->toBe('Google took the reply.');
+});
+
+it('stores the policy violation of a rejected reply and says it', function (): void {
+    [$replies, , $store] = replies(answeringReply(repliedList('REJECTED', 'HARASSMENT')));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Rejected)
+        ->and($result->message)->toBe('Google took the reply, then rejected it: the policy violation is HARASSMENT.')
+        ->and($result->status->changed())->toBeTrue()
+        ->and($store->find('locations/2', 'r1')?->replyPolicyViolation)->toBe('HARASSMENT');
+});
+
+it('says so when Google names no policy for a rejected reply', function (): void {
+    [$replies] = replies(answeringReply(repliedList('REJECTED')));
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->message)->toBe('Google took the reply, then rejected it: no policy was named.');
+});
+
+it('edits a reply by posting again', function (): void {
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+
+    $replies->post(REPLY_REVIEW, 'First');
+    $replies->post(REPLY_REVIEW, 'Second');
+
+    expect($transport->writes())->toHaveCount(2)
+        ->and($transport->writes()[1]['body'])->toBe('{"comment":"Second"}')
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+});
+
+it("takes the reply from Google's answer when the review is not on the pages read back", function (): void {
+    $router = static fn (string $method, string $url): ?HttpResponse => match (true) {
+        $method === 'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        $method === 'GET' => FakeTransport::json(['reviews' => [['name' => 'accounts/1/locations/2/reviews/other', 'reviewId' => 'other', 'starRating' => 'FIVE', 'createTime' => '2026-01-01T10:00:00Z']], 'nextPageToken' => 'more']),
+        default => null,
+    };
+    [$replies, $transport, $store] = replies($router);
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    $reads = array_values(array_filter($transport->apiRequests(), static fn (array $request): bool => $request['method'] === 'GET'));
+
+    // Three pages are read, each after the token of the one before, then the answer to the write stands
+    expect($reads)->toHaveCount(3)
+        ->and($reads[0]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/1/locations/2/reviews?pageSize=40&orderBy=updateTime+desc')
+        ->and($reads[1]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/1/locations/2/reviews?pageSize=40&orderBy=updateTime+desc&pageToken=more')
+        ->and($reads[2]['url'])->toBe($reads[1]['url'])
+        ->and($result->status)->toBe(ReplyStatus::Sent)
+        ->and($result->reply?->state)->toBeNull()
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+});
+
+it('stops reading back at the last page', function (): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you']),
+        'GET' => FakeTransport::json(['reviews' => []]),
+        default => null,
+    };
+    [$replies, $transport] = replies($router);
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect(array_values(array_filter($transport->apiRequests(), static fn (array $request): bool => $request['method'] === 'GET')))->toHaveCount(1);
+});
+
+it('keeps the reply Google took when the read back fails, and logs it', function (): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        'GET' => FakeTransport::json(['error' => ['message' => 'Backend error']], 403),
+        default => null,
+    };
+    [$replies, , $store] = replies($router);
+    $log = Log::spy();
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Sent)
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+    $log->shouldHaveReceived('warning')->with('The reply to locations/2/reviews/r1 was sent, but its state could not be read back: Google API GET failed (403): Backend error')->once();
+});
+
+it('reports a reply for a review that is not stored as sent but not stored', function (): void {
+    [$replies, , $store] = replies(answeringReply(repliedList('APPROVED')), stored: false);
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Sent)
+        ->and($result->stored)->toBeFalse()
+        ->and($store->find('locations/2', 'r1'))->toBeNull();
+});
+
+it('refuses a reply over 4096 bytes before sending anything, naming the limit', function (): void {
+    [$replies, $transport] = replies();
+
+    $result = $replies->post(REPLY_REVIEW, str_repeat('a', 4097));
+
+    expect($result->status)->toBe(ReplyStatus::Invalid)
+        ->and($result->message)->toBe('The reply is 4097 bytes, over the 4096-byte limit Google sets.')
+        ->and($result->status->changed())->toBeFalse()
+        ->and($transport->requests)->toBe([]);
+});
+
+it("counts a reply's bytes rather than its characters", function (): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')));
+
+    // 2048 two-byte letters are exactly 4096 bytes, and one more is over
+    expect($replies->post(REPLY_REVIEW, str_repeat('é', 2048))->status)->toBe(ReplyStatus::Sent)
+        ->and($replies->post(REPLY_REVIEW, str_repeat('é', 2049))->status)->toBe(ReplyStatus::Invalid)
+        ->and($transport->writes())->toHaveCount(1);
+});
+
+it('sends a reply of exactly 4096 bytes', function (): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')));
+
+    expect($replies->post(REPLY_REVIEW, str_repeat('a', 4096))->status)->toBe(ReplyStatus::Sent)
+        ->and($transport->writes())->toHaveCount(1);
+});
+
+it('refuses an empty reply, a blank one and a name that is no review', function (string $review, string $comment, string $message): void {
+    [$replies, $transport] = replies();
+
+    $result = $replies->post($review, $comment);
+
+    expect($result->status)->toBe(ReplyStatus::Invalid)
+        ->and($result->message)->toBe($message)
+        ->and($transport->requests)->toBe([]);
+})->with([
+    'empty' => [REPLY_REVIEW, '', 'The reply has no text.'],
+    'blank' => [REPLY_REVIEW, " \n\t ", 'The reply has no text.'],
+    'no review' => ['locations/2/reviews/r1', 'Thank you', 'The review "locations/2/reviews/r1" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+    'text before' => ['x'.REPLY_REVIEW, 'Thank you', 'The review "x'.REPLY_REVIEW.'" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+    'text after' => [REPLY_REVIEW.'/reply', 'Thank you', 'The review "'.REPLY_REVIEW.'/reply" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+    'account with letters' => ['accounts/x/locations/2/reviews/r1', 'Thank you', 'The review "accounts/x/locations/2/reviews/r1" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+    'location with letters' => ['accounts/1/locations/y/reviews/r1', 'Thank you', 'The review "accounts/1/locations/y/reviews/r1" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+    'no review id' => ['accounts/1/locations/2/reviews/', 'Thank you', 'The review "accounts/1/locations/2/reviews/" is not a Google review name like accounts/1/locations/2/reviews/3.'],
+]);
+
+it('names the listing that is not verified, and does not retry it', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(403, 'The caller does not have permission', 'LOCATION_VERIFICATION_REQUIRED'));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Unverified)
+        ->and($result->message)->toBe('This Business Profile is not verified (locations/2), so Google does not take replies for it. Verify the profile, then send the reply again.')
+        ->and($result->retryIn)->toBeNull();
+    Queue::assertNothingPushed();
+});
+
+it("reports any other refusal with Google's own words and queues nothing", function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(400, 'Request contains an invalid argument'));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Refused)
+        ->and($result->message)->toBe('Google refused the post: Google API PUT failed (400): Request contains an invalid argument');
+    Queue::assertNothingPushed();
+});
+
+it('says Google could not be reached, and queues nothing', function (): void {
+    Queue::fake();
+    [$replies] = replies(static fn (string $method): ?HttpResponse => $method === 'PUT' ? new HttpResponse(0, 'Could not resolve host') : null);
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Unavailable)
+        ->and($result->message)->toBe('Google could not be reached or turned the sign-in down: Google API PUT failed (0): Could not resolve host');
+    Queue::assertNothingPushed();
+});
+
+it('queues a rate-limited reply again after the first backoff', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Retry)
+        ->and($result->retryIn)->toBe(60)
+        ->and($result->message)->toBe('Google asked to slow down, so the attempt will be retried in 60 seconds.')
+        ->and($result->status->changed())->toBeFalse();
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Post && $job->review === REPLY_REVIEW && $job->comment === 'Thank you' && $job->attempt === 2 && $job->delay instanceof DateTimeInterface);
+});
+
+it('waits an hour after a per-day quota and longer after each later attempt', function (): void {
+    expect(ReviewReplies::backoff(1))->toBe(60)
+        ->and(ReviewReplies::backoff(2))->toBe(120)
+        ->and(ReviewReplies::backoff(3))->toBe(300)
+        ->and(ReviewReplies::backoff(4))->toBe(600)
+        ->and(ReviewReplies::backoff(5))->toBe(900)
+        ->and(ReviewReplies::backoff(9))->toBe(900)
+        ->and(ReviewReplies::backoff(0))->toBe(60)
+        ->and(ReviewReplies::backoff(1, true))->toBe(3600);
+
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Quota exceeded for quota metric per day'));
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->retryIn)->toBe(3600);
+});
+
+it('queues the retry on the configured connection and queue, to run after its wait', function (): void {
+    Queue::fake();
+    config()->set('aether-listings-management.reviews.queue', ['connection' => 'sync', 'name' => 'replies']);
+    Date::setTestNow('2026-01-06 10:00:00');
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->connection === 'sync' && $job->queue === 'replies' && $job->delay instanceof DateTimeInterface && $job->delay->getTimestamp() === Date::now()->addSeconds(60)->getTimestamp());
+    Date::setTestNow();
+});
+
+it('does not queue the same attempt again when the caller is the queued retry', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you', 3, false);
+
+    expect($result->retryIn)->toBe(300);
+    Queue::assertNothingPushed();
+});
+
+it('runs the queued retry, and queues the next one when Google still asks to wait', function (): void {
+    Queue::fake();
+    [$replies, $transport] = replies(refusingReply(429, 'Too many requests'));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($replies);
+
+    expect($transport->writes())->toHaveCount(1);
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === 3);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('lets the queued retry finish a reply Google now takes, with nothing queued after it', function (): void {
+    Queue::fake();
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('PENDING')));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($replies);
+
+    expect($transport->writes())->toHaveCount(1)
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+    Queue::assertNothingPushed();
+});
+
+it('gives a reply up after the last attempt, and logs it', function (): void {
+    Queue::fake();
+    $log = Log::spy();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS)->handle($replies);
+
+    Queue::assertNothingPushed();
+    $log->shouldHaveReceived('warning')->with('A review reply was given up after 6 rate-limited attempts: '.REPLY_REVIEW)->once();
+});
+
+it('retries a deletion as a deletion', function (): void {
+    Queue::fake();
+    [$replies, $transport] = replies(refusingReply(429, 'Too many requests'));
+
+    new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 1)->handle($replies);
+
+    expect($transport->writes()[0]['method'])->toBe('DELETE');
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === '' && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('deletes a reply and clears it from the stored review', function (): void {
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    $result = $replies->delete(REPLY_REVIEW);
+
+    expect($result->status)->toBe(ReplyStatus::Deleted)
+        ->and($result->action)->toBe(ReplyAction::Delete)
+        ->and($result->stored)->toBeTrue()
+        ->and($result->message)->toBe('Google deleted the reply.')
+        ->and($result->status->changed())->toBeTrue()
+        ->and($transport->writes()[1]['method'])->toBe('DELETE')
+        ->and($transport->writes()[1]['url'])->toBe('https://mybusiness.googleapis.com/v4/'.REPLY_REVIEW.'/reply')
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBeNull();
+});
+
+it('names a refused deletion and queues a rate-limited one', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(403, 'The caller does not have permission', 'LOCATION_VERIFICATION_REQUIRED'));
+    [$limited] = replies(refusingReply(429, 'Too many requests'));
+
+    $unverified = $replies->delete(REPLY_REVIEW);
+    $retry = $limited->delete(REPLY_REVIEW);
+
+    expect($unverified->status)->toBe(ReplyStatus::Unverified)
+        ->and($unverified->action)->toBe(ReplyAction::Delete)
+        ->and($retry->status)->toBe(ReplyStatus::Retry)
+        ->and($retry->action)->toBe(ReplyAction::Delete);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('refuses to delete the reply of a name that is no review', function (): void {
+    [$replies, $transport] = replies();
+
+    $result = $replies->delete('not a review');
+
+    expect($result->status)->toBe(ReplyStatus::Invalid)
+        ->and($result->action)->toBe(ReplyAction::Delete)
+        ->and($transport->requests)->toBe([]);
+});
+
+it('reads a status as changing the reply only where Google changed it', function (ReplyStatus $status, bool $changed): void {
+    expect($status->changed())->toBe($changed);
+})->with([
+    [ReplyStatus::Sent, true],
+    [ReplyStatus::Deleted, true],
+    [ReplyStatus::Rejected, true],
+    [ReplyStatus::Invalid, false],
+    [ReplyStatus::Unverified, false],
+    [ReplyStatus::Retry, false],
+    [ReplyStatus::Unavailable, false],
+    [ReplyStatus::Refused, false],
+]);
+
+it('refuses a review name with a line break after it', function (): void {
+    [$replies, $transport] = replies();
+
+    expect($replies->post(REPLY_REVIEW."\n", 'Thank you')->status)->toBe(ReplyStatus::Invalid)
+        ->and($transport->requests)->toBe([]);
+});
+
+it("keeps Google's answer when the review is listed without a reply, and when another review holds one", function (): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        'GET' => FakeTransport::json(['reviews' => [
+            ['name' => REPLY_REVIEW, 'reviewId' => 'r1', 'starRating' => 'FOUR', 'createTime' => '2026-01-01T10:00:00Z'],
+            ['name' => 'accounts/1/locations/2/reviews/other', 'reviewId' => 'other', 'starRating' => 'FOUR', 'createTime' => '2026-01-01T10:00:00Z', 'reviewReply' => ['comment' => 'Not ours', 'reviewReplyState' => 'REJECTED']],
+        ]]),
+        default => null,
+    };
+    [$replies, , $store] = replies($router);
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Sent)
+        ->and($result->reply?->comment)->toBe('Thank you')
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+});
+
+it('stores the nanoseconds of a reply time only where Google sends more than microseconds', function (string $time, int $nanos): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => $time]),
+        'GET' => FakeTransport::json(['reviews' => []]),
+        default => null,
+    };
+    [$replies, , $store] = replies($router);
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($store->find('locations/2', 'r1')?->replyUpdatedNanos)->toBe($nanos);
+})->with([
+    'whole seconds' => ['2026-01-06T10:00:00Z', 0],
+    'microseconds' => ['2026-01-06T10:00:00.123456Z', 0],
+    'one more digit' => ['2026-01-06T10:00:00.1234567Z', 700],
+    'two more digits' => ['2026-01-06T10:00:00.12345678Z', 780],
+    'three more digits' => ['2026-01-06T10:00:00.123456789Z', 789],
+]);
+
+it('stores a reply whose time cannot be read without a time', function (): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => 'not a time']),
+        'GET' => FakeTransport::json(['reviews' => []]),
+        default => null,
+    };
+    [$replies, , $store] = replies($router);
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you')
+        ->and($store->find('locations/2', 'r1')?->replyUpdatedAt)->toBeNull();
+});
+
+it('queues a retry on the default connection and queue where none is configured', function (mixed $connection, mixed $name, ?string $onConnection, ?string $onQueue): void {
+    Queue::fake();
+    config()->set('aether-listings-management.reviews.queue', ['connection' => $connection, 'name' => $name]);
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->connection === $onConnection && $job->queue === $onQueue);
+})->with([
+    'both null' => [null, null, null, null],
+    'both empty' => ['', '', null, null],
+    'a connection alone' => ['sync', '', 'sync', null],
+    'a queue alone' => ['', 'replies', null, 'replies'],
+    'neither a text' => [['sync'], ['replies'], null, null],
+]);
+
+it('queues a rate-limited deletion again once, on the second attempt', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $result = $replies->delete(REPLY_REVIEW);
+
+    expect($result->status)->toBe(ReplyStatus::Retry)
+        ->and($result->retryIn)->toBe(60);
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === '' && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('refuses to delete the reply of a name that is no review, naming it', function (): void {
+    [$replies] = replies();
+
+    expect($replies->delete('not a review')->message)->toBe('The review "not a review" is not a Google review name like accounts/1/locations/2/reviews/3.');
+});
+
+it('queues the last attempt and no later one', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS - 1)->handle($replies);
+
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === RetryReviewReply::MAX_ATTEMPTS);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
