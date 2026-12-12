@@ -117,6 +117,7 @@ See [Performance metrics](Configuration.md#performance-metrics).
 | `Performance\MetricPlan` | What a plan found. |
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
 | `Performance\PerformanceReport` | `build()` gives the dashboard's charts, comparison and roll-ups for a range, filters and user, and `rows()` the daily rows an export holds. |
+| `Performance\PerformanceExport` | Writes statistics rows as CSV a row at a time: `write()` the header and rows to a stream, `rollup()` the totals of each day and measure, and `safe()` a cell so a spreadsheet reads it as text. |
 | `Performance\PerformanceQuery` | The range and filters a person chose, read from a request. |
 | `Performance\ListingDirectory`, `Performance\EntryListingDirectory`, `Performance\ListingInfo` | The synced listings with their entries, names and service lines. The add-on reads them from the entries; a site can bind its own directory. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
