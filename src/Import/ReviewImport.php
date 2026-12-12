@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\Import;
 
 use DateTimeImmutable;
-use Exception;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
@@ -41,11 +40,13 @@ final readonly class ReviewImport
      * @param  SyncedListings  $listings  Which listings the site syncs.
      * @param  ReviewsGateway  $reviews  Reads the reviews.
      * @param  ReviewStore  $store  Where the reviews are kept.
+     * @param  ReviewMapper  $mapper  Turns a review into the version stored.
      */
     public function __construct(
         private SyncedListings $listings,
         private ReviewsGateway $reviews,
         private ReviewStore $store,
+        private ReviewMapper $mapper = new ReviewMapper,
     ) {}
 
     /**
@@ -185,7 +186,7 @@ final readonly class ReviewImport
         }
 
         foreach ($page->reviews as $review) {
-            $fresh = isset($open[$review->reviewId]) ? $this->stored($review, $listing, $row) : null;
+            $fresh = isset($open[$review->reviewId]) ? $this->mapper->stored($review, $listing, $row) : null;
 
             if (! $fresh instanceof StoredReview) {
                 continue;
@@ -320,58 +321,13 @@ final readonly class ReviewImport
      */
     private function keep(Review $review, string $listing, array $row, DateTimeImmutable $now): string
     {
-        $fetched = $this->stored($review, $listing, $row);
+        $fetched = $this->mapper->stored($review, $listing, $row);
 
         if (! $fetched instanceof StoredReview) {
             return self::UNUSABLE;
         }
 
         return $this->store->save($fetched, $now) ? self::RETAINED : self::SKIPPED;
-    }
-
-    /**
-     * A review as it is stored, or null where it lacks what a stored review needs.
-     *
-     * @param  array<array-key, mixed>  $row  The listing's import row.
-     */
-    private function stored(Review $review, string $listing, array $row): ?StoredReview
-    {
-        $edited = $this->time($review->updateTime) instanceof DateTimeImmutable ? $review->updateTime : $review->createTime;
-        $updated = $this->time($edited);
-
-        if ($review->rating === null || $review->reviewId === '' || ! $updated instanceof DateTimeImmutable) {
-            return null;
-        }
-
-        $provider = $row['provider_entry_id'] ?? null;
-
-        return new StoredReview(
-            $listing,
-            $review->reviewId,
-            $review->rating,
-            $this->time($review->createTime) ?? $updated,
-            $updated,
-            $review->comment === '' ? null : $review->comment,
-            $review->reviewer->displayName,
-            $review->reviewer->photoUrl,
-            $review->reply?->comment,
-            $this->time($review->reply?->updateTime),
-            $review->reply?->state,
-            $review->reply?->policyViolation,
-            Values::str($row['location_entry_id'] ?? null),
-            $provider === null ? null : Values::str($provider),
-            $review->reviewer->anonymous,
-            $this->nanos($edited),
-            $this->nanos($review->reply?->updateTime),
-        );
-    }
-
-    /**
-     * The nanoseconds Google's text gives past the microsecond, which a time does not hold.
-     */
-    private function nanos(?string $text): int
-    {
-        return preg_match('/\.\d{6}(\d{1,3})/', (string) $text, $match) === 1 ? (int) str_pad($match[1], 3, '0') : 0;
     }
 
     /**
@@ -397,21 +353,5 @@ final readonly class ReviewImport
         $unusable = $count(self::UNUSABLE);
 
         return ['seen' => $retained + $skipped + $unusable, 'retained' => $retained, 'skipped' => $skipped, 'unusable' => $unusable];
-    }
-
-    /**
-     * Google's RFC 3339 text as a time, or null when there is none or it cannot be read.
-     */
-    private function time(?string $text): ?DateTimeImmutable
-    {
-        if (! $text) {
-            return null;
-        }
-
-        try {
-            return new DateTimeImmutable($text);
-        } catch (Exception) {
-            return null;
-        }
     }
 }

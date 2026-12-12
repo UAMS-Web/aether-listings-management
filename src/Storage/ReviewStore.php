@@ -35,6 +35,14 @@ interface ReviewStore
     public function find(string $location, string $reviewId): ?StoredReview;
 
     /**
+     * The ids of the reviews stored for a location.
+     *
+     * @param  string  $location  The location resource name.
+     * @return list<string> Each id once, in order.
+     */
+    public function ids(string $location): array;
+
+    /**
      * Every stored version of a review, oldest first.
      *
      * @param  string  $location  The location resource name.

@@ -32,6 +32,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\OrphanListingsCommand;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
+use UAMSWeb\Aether\People\ListingsManagement\Console\SweepListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
@@ -161,7 +162,8 @@ class ServiceProvider extends AddonServiceProvider
             $this->loadMigrationsFrom(__DIR__.'/../database/migrations/reviews');
             $this->app->bindIf(ReviewStore::class, DatabaseReviewStore::class);
             $this->bindReviewImport();
-            $this->commands([ImportListingReviews::class]);
+            $this->commands([ImportListingReviews::class, SweepListingReviews::class]);
+            $this->scheduleReviewSweep();
             Gate::policy(StoredReview::class, ReviewPolicy::class);
 
             // A permission name asked about a review would be answered from the role alone,
@@ -353,6 +355,24 @@ class ServiceProvider extends AddonServiceProvider
             $schedule->command(OrphanListingsCommand::class)->dailyAt('05:00')->withoutOverlapping()
                 // With a credential missing, a run could only fail
                 ->when(fn (): bool => $this->app->make(Credentials::class)->isComplete());
+        });
+    }
+
+    /**
+     * Sweep the reviews every hour, on a site that supplies what the run needs.
+     *
+     * The first run of a day starts the sweep and each later one carries on where the last
+     * stopped, so a day's rate limit or page cap is made up the same day. A run with nothing
+     * left to sweep reads no page.
+     */
+    private function scheduleReviewSweep(): void
+    {
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            $schedule->command(SweepListingReviews::class)->hourly()
+                // With a credential missing, a run could only fail
+                ->when(fn (): bool => $this->app->make(Credentials::class)->isComplete() && $this->app->bound(ReviewListingLookup::class))
+                // The lock a killed run leaves behind lapses before the next one
+                ->withoutOverlapping(55);
         });
     }
 

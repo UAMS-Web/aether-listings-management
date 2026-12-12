@@ -272,3 +272,19 @@ it('refuses a copy the purge blocked while it was being saved', function (): voi
     expect(new DatabaseReviewStore(new FixedRetention)->save(review(), at('2026-01-05')))->toBeFalse()
         ->and(ReviewVersionRecord::query()->count())->toBe(0);
 });
+
+it('lists each stored review of a location once, in order, and no other location', function (string $class): void {
+    $store = reviewStore($class, new FixedRetention(0));
+    $store->save(review('b'), at('2026-01-05'));
+    $store->save(review('a'), at('2026-01-05'));
+    $store->save(review('a', '2026-01-02 10:00:00.250000'), at('2026-01-05'));
+    $store->save(review('z', location: 'locations/2'), at('2026-01-05'));
+
+    expect($store->ids('locations/1'))->toBe(['a', 'b'])
+        ->and($store->ids('locations/2'))->toBe(['z'])
+        ->and($store->ids('locations/3'))->toBe([]);
+
+    $store->delete('locations/1', 'a');
+
+    expect($store->ids('locations/1'))->toBe(['b']);
+})->with('review stores');
