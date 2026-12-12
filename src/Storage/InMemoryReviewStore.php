@@ -161,6 +161,23 @@ final class InMemoryReviewStore implements ReviewStore
         return true;
     }
 
+    public function ids(string $location): array
+    {
+        $ids = [];
+
+        foreach ($this->reviews as $versions) {
+            foreach ($versions as $row) {
+                if ($row['review']->location === $location) {
+                    $ids[$row['review']->reviewId] = $row['review']->reviewId;
+                }
+            }
+        }
+
+        sort($ids);
+
+        return $ids;
+    }
+
     public function delete(string $location, string $reviewId): void
     {
         $key = $this->key($location, $reviewId);

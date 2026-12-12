@@ -169,7 +169,7 @@ final class Client
             throw new UnavailableException($failure);
         }
 
-        throw new ApiException($failure);
+        throw new ApiException($failure, $response->status);
     }
 
     /**

@@ -120,6 +120,14 @@ A review edited since it was stored keeps its earlier text as a version of its o
 
 Reads can finish in any order. The latest edit stays current, and the reply keeps its own latest version, so an older read changes neither. A read with no reply leaves the stored one: only a confirmed deletion (`ReviewStore::deleteReply()`) clears it, and no screen or sweep calls that yet. A confirmed deletion is remembered for the storage limit, so a late read cannot bring the reply back. Where two list reads give one reply different moderation states, the import reads that listing's list again once its own pages are done and applies the state it finds.
 
+## Keeping reviews in step
+
+With reviews switched on, `php artisan listings-management:sweep-reviews` runs hourly and catches what a missed notification left behind. The first run of a UTC day starts that day's sweep and each later run carries on where the last stopped, so a rate limit or a page cap is made up the same day. `--pages=` sets the most pages read per run (200 by default) and `--report` shows where each listing stands without reading anything.
+
+- **Recent updates.** Each listing is read newest first, back to the time the last finished sweep covered, including every review tied at that time on any page. New reviews are stored, and an edit or a reply is stored as a new version. The covered time moves forward only once the whole interval is stored. A rate limit, a page cap or a failed write leaves it where it was, and the next run resumes from the page it reached.
+- **Removals.** The complete list is read, and each stored review it lacks is asked for by name. Only an answer that the review does not exist deletes it, with its versions and reviewer fields. A refusal of another kind, an incomplete list or a loss of access deletes nothing, and the review is counted as inconclusive in `--report`.
+- A listing Google keeps failing on is given up for the day after five refusals, with the reason in `--report`, and tried again the next day.
+
 ## Performance metrics
 
 With performance switched on, `listings-management:sync-metrics` runs once a day at 06:00 (the host's scheduler and a queue worker have to be running) and stores each synced listing's daily impressions, direction requests, call, website and message clicks, bookings and menu clicks. It uses the same `Transport` and `Notifications\ReviewListingLookup` as the review import, both bound by the add-on. The scheduled run is skipped while a credential is missing from the `Credentials` binding, so a site that binds its own `Client` with credentials from somewhere else binds `Credentials` too.
