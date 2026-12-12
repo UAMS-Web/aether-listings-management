@@ -22,11 +22,13 @@ No credential or account group identifier belongs in the file shipped with the a
 | `content.provider_locations` | field handle | `clinical_locations` | The field on a provider that names its locations. |
 | `content.public_site` | site handle | `health` | The site a provider's listing links to. |
 | `content.production_root` | URL | `https://uamshealth.com` | That site's address in production. A live provider listing is not written while the site has any other address. |
+| `content.service_line_field` | field handle | `service_line` | The field on a location and on a provider that names its service lines, which the statistics page groups by. |
 | `sync.enabled` | boolean | `BUSINESS_PROFILE_SYNC_ENABLED`, else `false` | Enables queueing on entry events, the sync pages, and the dashboard widget display. |
 | `sync.queue.connection`, `sync.queue.name` | connection and queue names | `BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION` and `BUSINESS_PROFILE_SYNC_QUEUE`, else the application's defaults | The queue the add-on uses for listing sync jobs. |
 | `sync.per_minute` | positive whole number | `4` | The maximum number of jobs the queue-all action schedules per minute. |
 | `state_path` | directory | `storage/statamic/listings-management` | Persistent storage for saved modes and the activity log. |
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
+| `reviews.queue.connection`, `reviews.queue.name` | connection and queue names | `BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION` and `BUSINESS_PROFILE_REVIEWS_QUEUE`, else the application's defaults | Where a rate-limited review reply waits to be sent again. |
 | `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
 
 | `access.unscoped` | boolean | `BUSINESS_PROFILE_ACCESS_UNSCOPED`, else `false` | Shows every listing to everyone holding the permission. See [Review and statistics access](#review-and-statistics-access). |
