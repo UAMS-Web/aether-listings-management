@@ -10,9 +10,12 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 use Statamic\Facades\User;
 use Statamic\Http\Controllers\CP\CpController;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Access;
+use UAMSWeb\Aether\People\ListingsManagement\Performance\PerformanceExport;
 use UAMSWeb\Aether\People\ListingsManagement\Performance\PerformanceQuery;
 use UAMSWeb\Aether\People\ListingsManagement\Performance\PerformanceReport;
 
@@ -46,5 +49,30 @@ final class PerformanceController extends CpController
                 : null,
             'lagDays' => PerformanceReport::LAG_DAYS,
         ]);
+    }
+
+    /**
+     * The daily figures of the chosen range and filters as a CSV file, for the listings the user may see.
+     */
+    public function export(Request $request, PerformanceReport $report): StreamedResponse
+    {
+        $user = User::current();
+
+        // The route's permission lets a person in; with no user to scope the rows to, nothing is sent
+        abort_if($user === null, 403);
+
+        $now = DateTimeImmutable::createFromInterface(Date::now());
+        $query = PerformanceQuery::fromRequest($request, $now);
+        $rollup = $request->boolean('rollup');
+        $rows = $report->rows($user, $query, $now);
+        $name = sprintf('listing-statistics-%s-to-%s%s.csv', $query->from, $query->to, $rollup ? '-totals' : '');
+
+        return response()->streamDownload(static function () use ($rollup, $rows): void {
+            $stream = fopen('php://output', 'wb') ?: throw new RuntimeException('The response cannot be written.');
+
+            $rollup
+                ? PerformanceExport::write($stream, PerformanceExport::ROLLUP_HEADER, PerformanceExport::rollup($rows))
+                : PerformanceExport::write($stream, PerformanceExport::DAILY_HEADER, $rows);
+        }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

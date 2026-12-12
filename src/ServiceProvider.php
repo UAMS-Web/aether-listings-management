@@ -223,6 +223,10 @@ class ServiceProvider extends AddonServiceProvider
             Route::middleware('can:view performance metrics')->prefix('listings-management')->name('listings-management.')->group(static function (): void {
                 Route::get('performance', [PerformanceController::class, 'index'])->name('performance');
             });
+
+            Route::middleware('can:export performance metrics')->prefix('listings-management')->name('listings-management.')->group(static function (): void {
+                Route::get('performance/export', [PerformanceController::class, 'export'])->name('performance.export');
+            });
         });
 
         Nav::extend(static function (Navigation $nav): void {
