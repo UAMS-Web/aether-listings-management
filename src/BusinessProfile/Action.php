@@ -29,4 +29,7 @@ enum Action: string
 
     /** A create waits: Google refused one for the day, or the daily budget is spent. The outcome says when it may go. */
     case Deferred = 'deferred';
+
+    /** A listing whose entry has been unpublished or gone for 14 days is (or in a dry run, would be) marked permanently closed. */
+    case Close = 'close';
 }

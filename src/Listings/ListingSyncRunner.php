@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Listings;
 
+use Exception;
 use Generator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -36,6 +37,7 @@ final readonly class ListingSyncRunner
         private Silos $silos,
         private CreateQuotaStore $quotaStore,
         private ActivityLog $log,
+        private OrphanRecords $records,
     ) {}
 
     /**
@@ -109,8 +111,12 @@ final readonly class ListingSyncRunner
     private function pending(array $entries, Silos $silos, ?string $only, bool $settles): array
     {
         $pending = [];
+        $sources = [];
 
         foreach ($entries as $entry) {
+            // Kept apart from the listings, so a listing can be traced to its entries once they are unpublished or gone
+            $sources += $this->entries->rows($entry);
+
             foreach ($this->entries->items($entry) as $item) {
                 // A silo-less item reads as an empty name, whose mode is off
                 $silo = Values::str($item->silo);
@@ -130,7 +136,23 @@ final readonly class ListingSyncRunner
             }
         }
 
+        $this->remember($sources);
+
         return $pending;
+    }
+
+    /**
+     * Keep where listings come from. A failure to keep them is logged, never thrown into a run.
+     *
+     * @param  array<string, array{kind: string, silo: ?string, location: string, provider: ?string, slugs: list<string>}>  $sources
+     */
+    private function remember(array $sources): void
+    {
+        try {
+            $this->records->remember($sources);
+        } catch (Exception $exception) {
+            Log::error('Listing sources could not be kept.', ['error' => $exception->getMessage()]);
+        }
     }
 
     /**

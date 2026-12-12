@@ -342,6 +342,41 @@ final class Client
     }
 
     /**
+     * The names of a listing's attributes that hold a URL, by name without the `attributes/` prefix.
+     *
+     * @param  string  $listing  The listing's resource name, `locations/123`.
+     * @return list<string>
+     */
+    public function urlAttributes(string $listing): array
+    {
+        $data = $this->request('GET', self::INFO_URL.'/'.$listing.'/attributes');
+        $names = [];
+
+        foreach (Values::arrays($data['attributes'] ?? null) as $attribute) {
+            if (($attribute['valueType'] ?? null) === 'URL') {
+                $name = Values::str($attribute['name'] ?? null);
+                $names[] = str_starts_with($name, 'attributes/') ? substr($name, 11) : $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Clear attributes of a listing, so each holds no value.
+     *
+     * @param  string  $listing  The listing's resource name, `locations/123`.
+     * @param  list<string>  $names  Attribute names without `attributes/`.
+     * @return array<array-key, mixed>
+     */
+    public function clearAttributes(string $listing, array $names): array
+    {
+        $body = ['name' => $listing.'/attributes', 'attributes' => array_map(static fn (string $name): array => ['name' => 'attributes/'.$name, 'values' => []], $names)];
+
+        return $this->request('PATCH', self::INFO_URL.'/'.$listing.'/attributes', ['attributeMask' => implode(',', array_map(static fn (string $name): string => 'attributes/'.$name, $names))], $body);
+    }
+
+    /**
      * The true or false attributes Google accepts for a listing, by name without the `attributes/` prefix.
      *
      * Which attributes exist depends on the listing's primary category and country,

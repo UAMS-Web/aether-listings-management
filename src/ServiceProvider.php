@@ -30,6 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Console\ImportListingReviews;
+use UAMSWeb\Aether\People\ListingsManagement\Console\OrphanListingsCommand;
 use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
@@ -39,6 +40,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileOrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
@@ -49,6 +51,8 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncBackoff;
@@ -111,7 +115,7 @@ class ServiceProvider extends AddonServiceProvider
         // Bound whatever the switches say: nothing is read until a silo has a mode
         $this->bindListingSync();
         // By hand, whatever the switches say: only a silo with a mode is written
-        $this->commands([SyncListings::class]);
+        $this->commands([SyncListings::class, OrphanListingsCommand::class]);
         // A dashboard that lists a widget nothing registered fails to load, and a
         // site's environments share its config: the widget hides itself instead
         ListingSyncWidget::register();
@@ -120,6 +124,7 @@ class ServiceProvider extends AddonServiceProvider
             $this->bootControlPanel();
             Event::listen([EntrySaved::class, EntryScheduleReached::class], DispatchListingSync::class);
             Event::listen(JobExceptionOccurred::class, SyncBackoff::class);
+            $this->scheduleOrphanClosing();
         }
 
         $reviews = $this->switchedOn('reviews');
@@ -282,6 +287,13 @@ class ServiceProvider extends AddonServiceProvider
             );
         });
 
+        $this->app->bindIf(OrphanRecords::class, static fn (): OrphanRecords => new FileOrphanRecords(self::stateFile('orphans.json')));
+        $this->app->bindIf(OrphanListings::class, static fn (Application $app): OrphanListings => new OrphanListings(
+            $app->make(OrphanRecords::class),
+            $app->make(ListingSyncEntries::class),
+            ContentSettings::fromConfig(config('aether-listings-management.content')),
+        ));
+
         $this->app->bindIf(ReviewListingLookup::class, EntryReviewListingLookup::class);
     }
 
@@ -303,6 +315,18 @@ class ServiceProvider extends AddonServiceProvider
     {
         // Kept for the life of the process, so a queue worker keeps the pace of reads
         $this->app->bindIf(PerformanceGateway::class, static fn (Application $app): PerformanceGateway => new PerformanceGateway($app->make(Client::class)), true);
+    }
+
+    /**
+     * Close the listings that have gone 14 days without a published entry, once a day.
+     */
+    private function scheduleOrphanClosing(): void
+    {
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            $schedule->command(OrphanListingsCommand::class)->dailyAt('05:00')->withoutOverlapping()
+                // With a credential missing, a run could only fail
+                ->when(fn (): bool => $this->app->make(Credentials::class)->isComplete());
+        });
     }
 
     /**

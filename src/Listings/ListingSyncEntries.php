@@ -88,7 +88,7 @@ final readonly class ListingSyncEntries
         foreach (array_unique(array_filter(Values::arr($entry->get($this->content->providerLocations)), is_string(...))) as $id) {
             $location = Entries::find($id);
             if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations && $location->status() === 'published') {
-                $item = $this->providerItem($entry, $location);
+                $item = $this->providerItem($entry, $location, true);
                 if ($item instanceof SyncItem && $this->matches($item, $location, $entry)) {
                     $items[] = $item;
                 }
@@ -96,6 +96,91 @@ final readonly class ListingSyncEntries
         }
 
         return $items;
+    }
+
+    /**
+     * Where each listing of an entry comes from, kept so a listing can still be traced to its entries once they are
+     * unpublished, changed or deleted. Unlike items(), it asks nothing of the entry's status or of the matcher.
+     *
+     * @return array<string, array{kind: string, silo: ?string, location: string, provider: ?string, slugs: list<string>}> Store code => its source.
+     */
+    public function rows(Entry $entry): array
+    {
+        $rows = [];
+
+        if ($entry->collectionHandle() === $this->content->locations) {
+            // Children of a location that is not published are published or not on their own
+            foreach ([$entry, ...($entry->status() === 'published' ? $this->childLocations($entry) : [])] as $location) {
+                $item = $this->mapper->locationItem($this->data($location, Kind::Location), $this->silos);
+                $rows[$item->storeCode] = $this->row($item, $location, null);
+
+                foreach ($this->providersAt(Values::str($location->id())) as $provider) {
+                    $item = $this->providerItem($provider, $location, false);
+                    if ($item instanceof SyncItem) {
+                        $rows[$item->storeCode] = $this->row($item, $location, $provider);
+                    }
+                }
+            }
+        } elseif ($entry->collectionHandle() === $this->content->providers) {
+            foreach (Values::arr($entry->get($this->content->providerLocations)) as $id) {
+                $location = is_string($id) ? Entries::find($id) : null;
+                if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations) {
+                    $item = $this->providerItem($entry, $location, false);
+                    if ($item instanceof SyncItem) {
+                        $rows[$item->storeCode] = $this->row($item, $location, $entry);
+                    }
+                }
+            }
+        }
+
+        return $rows;
+    }
+
+    /** @return list<Entry> Every location and provider that is not published. */
+    public function unpublished(): array
+    {
+        $entries = [];
+        foreach ([$this->content->locations, $this->content->providers] as $collection) {
+            /** @var EntryQueryBuilder $query */
+            $query = Entries::query();
+            $query->where('collection', $collection);
+            $rows = $query->get();
+
+            foreach (is_iterable($rows) ? $rows : [] as $entry) {
+                // Narrows the query's untyped rows for static analysis; the query returns only entries
+                // @pest-mutate-ignore: InstanceOfToTrue
+                if ($entry instanceof Entry && $entry->status() !== 'published') {
+                    $entries[] = $entry;
+                }
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * The slugs a listing's store code is made from.
+     *
+     * @return list<string> The location's, its parent's and the provider's, each empty where there is none.
+     */
+    public function slugs(Entry $location, ?Entry $provider): array
+    {
+        $parent = $location->parent();
+        $parentEntry = $parent instanceof Page ? $parent->entry() : null;
+
+        return [Values::str($location->slug()), $parentEntry instanceof Entry ? Values::str($parentEntry->slug()) : '', $provider instanceof Entry ? Values::str($provider->slug()) : ''];
+    }
+
+    /** @return array{kind: string, silo: ?string, location: string, provider: ?string, slugs: list<string>} */
+    private function row(SyncItem $item, Entry $location, ?Entry $provider): array
+    {
+        return [
+            'kind' => $item->kind->value,
+            'silo' => $item->silo,
+            'location' => Values::str($location->id()),
+            'provider' => $provider instanceof Entry ? Values::str($provider->id()) : null,
+            'slugs' => $this->slugs($location, $provider),
+        ];
     }
 
     /**
@@ -107,7 +192,7 @@ final readonly class ListingSyncEntries
     {
         $items = [$this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos)];
         foreach ($this->providersAt(Values::str($entry->id())) as $provider) {
-            $item = $this->providerItem($provider, $entry);
+            $item = $this->providerItem($provider, $entry, true);
             if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
                 $items[] = $item;
             }
@@ -194,7 +279,7 @@ final readonly class ListingSyncEntries
         return $entries;
     }
 
-    private function providerItem(Entry $person, Entry $location): ?SyncItem
+    private function providerItem(Entry $person, Entry $location, bool $warn): ?SyncItem
     {
         $site = Site::get($this->content->publicSite);
         $base = $site instanceof StatamicSite ? Values::str($site->absoluteUrl()) : '';
@@ -206,7 +291,9 @@ final readonly class ListingSyncEntries
         $locationData = $this->data($location, Kind::Location);
         $silo = $this->mapper->silo($locationData, $this->silos);
         if ($silo !== null && $this->silos->mode($silo) === Mode::Live && rtrim($base, '/') !== rtrim($this->content->productionRoot, '/')) {
-            Log::warning('Provider listing sync needs the public site at its production address.', ['entry' => $person->id()]);
+            if ($warn) {
+                Log::warning('Provider listing sync needs the public site at its production address.', ['entry' => $person->id()]);
+            }
 
             return null;
         }

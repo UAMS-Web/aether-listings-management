@@ -15,7 +15,7 @@ The sync looks at an item in this order and stops at the first that applies:
    - It is on one listing in another account group than the silo keeps that kind in: `review`. The reason says whether the group is the silo's other group, another silo's group, or a group no silo owns (`parked`).
    - It is on one listing in the right group: the item is an update.
 
-The sync writes only into the account group its silo keeps that kind in. It never deletes anything, never creates a listing whose store code exists anywhere, and never replaces or removes a photo.
+The sync writes only into the account group its silo keeps that kind in. It never deletes anything (a listing no published entry stands behind is closed after 14 days, see [Orphaned listings](#orphaned-listings)), never creates a listing whose store code exists anywhere, and never replaces or removes a photo.
 
 ## Actions
 
@@ -28,8 +28,17 @@ The sync writes only into the account group its silo keeps that kind in. It neve
 | `review` | A person has to look: the store code is too long, is on two listings, or is on a listing in a group this item may not write. | No |
 | `error` | A call to Google failed. | No |
 | `deferred` | A create waits because Google refused one for the day or the daily budget is spent. Since v0.4.0. | No |
+| `close` | An orphaned listing is closed on Google after 14 days with no published entry behind it, or in a dry run would be. | Once written |
 
 An outcome is settled when it is final for the content it was decided from. A review depends on Google's state, an error may clear, a dry run wrote nothing, and a deferred create goes again once its resume time comes, so the next save of the entry runs it again.
+
+## Orphaned listings
+
+A listing is an orphan when no published entry stands behind it: the entry is unpublished or deleted, or a provider is no longer placed at that location. The Listing sync log page lists every orphan with its cause, when it was first found, and the days left. `php please statamic:listings-management:orphans` does the same on the command line, and `--report` stops there; without it, a listing whose entry stayed unpublished for 14 continuous days is closed on Google. The command is scheduled daily when the sync is on.
+
+- **A closure** sets the listing to permanently closed and clears its website, description, phone numbers, labels, additional categories and URL attributes. It is logged with the action `close`. A silo in dry run logs the planned closure and writes nothing.
+- **An entry published again** before the 14 days leaves nothing to close and clears the record. A listing already closed stays closed and in the report, for a person to reopen in Google.
+- **A slug change** (the entry or its parent was renamed, so the listing's store code no longer matches) is reported and never closed.
 
 ## Updates
 
