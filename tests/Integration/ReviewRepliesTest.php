@@ -505,7 +505,7 @@ it('queues a rate-limited deletion again once, on the second attempt', function 
 
     expect($result->status)->toBe(ReplyStatus::Retry)
         ->and($result->retryIn)->toBe(60);
-    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === '' && $job->attempt === 2);
     Queue::assertPushed(RetryReviewReply::class, 1);
 });
 
