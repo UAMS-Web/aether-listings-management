@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
@@ -13,9 +14,11 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\Console\SweepListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewMapper;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewSweep;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepSeenRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -23,7 +26,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
 
-covers(ReviewSweep::class, ReviewMapper::class);
+covers(ReviewSweep::class, ReviewMapper::class, SweepListingReviews::class, ServiceProvider::class, ApiException::class);
 
 /**
  * Google as the sweep sees it: the listings of an account group, each listing's pages of
@@ -43,6 +46,12 @@ final class SweepGoogle
     /** @var list<string> The single reviews asked for, in order. */
     public array $asked = [];
 
+    /** The answer to the token exchange, or null for a good token. */
+    public ?HttpResponse $token = null;
+
+    /** The answer to listing an account group's listings, or null for the one listing. */
+    public ?HttpResponse $accounts = null;
+
     public FakeTransport $transport;
 
     public Gateways $gateways;
@@ -52,7 +61,7 @@ final class SweepGoogle
         $this->gateways = new Gateways;
         $this->transport = new FakeTransport(function (string $method, string $url): ?HttpResponse {
             if (str_contains($url, 'oauth2')) {
-                return null;
+                return $this->token;
             }
 
             if (preg_match('#locations/\d+/reviews/([^/?]+)$#', $url, $match) === 1) {
@@ -68,7 +77,7 @@ final class SweepGoogle
                 return $this->pages[$match[1].'?'.$token] ?? FakeTransport::json([]);
             }
 
-            return FakeTransport::json(['locations' => [['name' => 'locations/1']]]);
+            return $this->accounts ?? FakeTransport::json(['locations' => [['name' => 'locations/1']]]);
         });
     }
 
@@ -139,6 +148,11 @@ function sweepStore(string $id): void
     }
 
     throw new RuntimeException('Review '.$id.' is not on the page.');
+}
+
+function sweepRecord(): ReviewSweepRecord
+{
+    return ReviewSweepRecord::query()->firstOrFail();
 }
 
 /** @return list<array<array-key, mixed>> */
@@ -375,7 +389,7 @@ test('a listing the site no longer syncs is dropped from the sweep', function ()
 test('the command sweeps, reports, and names what the site has not bound', function (): void {
     $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
 
-    expect(Artisan::call('listings-management:sweep-reviews', ['--pages' => 20]))->toBe(0)
+    expect(Artisan::call('listings-management:sweep-reviews', ['--pages' => '20']))->toBe(0)
         ->and(Artisan::output())->toContain('Listings to sweep: 1')->toContain('The sweep is finished for today.')
         ->and(Artisan::call('listings-management:sweep-reviews', ['--report' => true]))->toBe(0)
         ->and(Artisan::output())->toMatch('#locations/1 +\| done#');
@@ -401,5 +415,335 @@ test('the sweep is scheduled hourly on a site that supplies what it needs', func
 
     app()->instance(Credentials::class, new Credentials('id', 'secret', 'refresh'));
 
-    expect($event->filtersPass(app()))->toBeTrue();
+    expect($event->filtersPass(app()))->toBeTrue()
+        ->and($event->withoutOverlapping)->toBeTrue()
+        ->and($event->expiresAt)->toBe(55);
+
+    app()->offsetUnset(ReviewListingLookup::class);
+
+    expect($event->filtersPass(app()))->toBeFalse();
+});
+
+test('a new day resets what the last cycle left on a listing and keeps the time it covered', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+    $record = sweepRecord();
+    $covered = $record->getAttribute('checkpoint');
+    $record->forceFill([
+        'account' => 'accounts/9', 'location_entry_id' => 'old-entry', 'provider_entry_id' => 'old-person', 'status' => 'failed', 'reason' => 'Old reason', 'attempts' => 3,
+        'recent_done' => true, 'recent_token' => 'old', 'recent_newest' => 'old', 'recent_pages' => 4, 'removal_done' => true, 'removal_listed' => true, 'removal_token' => 'old',
+        'removal_pages' => 5, 'recovered' => 6, 'removed' => 7, 'inconclusive' => 8,
+    ])->save();
+    ReviewSweepSeenRecord::query()->create(['sweep_id' => $record->getKey(), 'review_id' => 'z']);
+
+    reviewSweep()->start(new DateTimeImmutable('2026-03-02 12:00:00'));
+    $row = sweepRecord()->getAttributes();
+
+    expect($row['account'])->toBe('accounts/1')
+        ->and($row['location_entry_id'])->toBe('entry-1')
+        ->and($row['provider_entry_id'])->toBe('person-1')
+        ->and($row['cycle'])->toBe('2026-03-02')
+        ->and($row['status'])->toBe('pending')
+        ->and($row['reason'])->toBeNull()
+        ->and($row['checkpoint'])->toBe($covered)
+        ->and($row['recent_token'])->toBeNull()
+        ->and($row['recent_newest'])->toBeNull()
+        ->and($row['removal_token'])->toBeNull()
+        ->and([$row['attempts'], $row['recent_done'], $row['recent_pages'], $row['removal_done'], $row['removal_listed'], $row['removal_pages'], $row['recovered'], $row['removed'], $row['inconclusive']])->each->toEqual(0)
+        ->and(ReviewSweepSeenRecord::query()->count())->toBe(0);
+});
+
+test('a listing dropped from the sweep takes what it noted with it', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+    $gone = ReviewSweepRecord::query()->create(['account' => 'accounts/1', 'listing' => 'locations/9', 'location_entry_id' => 'x', 'cycle' => '2026-02-28']);
+    ReviewSweepSeenRecord::query()->create(['sweep_id' => $gone->getKey(), 'review_id' => 'z']);
+
+    reviewSweep()->start(new DateTimeImmutable('2026-03-02 12:00:00'));
+
+    expect(ReviewSweepSeenRecord::query()->count())->toBe(0)
+        ->and(ReviewSweepRecord::query()->count())->toBe(1);
+});
+
+test('a read reports the sweep finished on the step that finishes it', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+
+    expect(reviewSweep()->read(1, $now))->toBeTrue()
+        ->and(reviewSweep()->read(1, $now))->toBeFalse()
+        ->and(reviewSweep()->read(5, $now))->toBeFalse();
+});
+
+test('the results give each listing its covered time, counts and reason', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+
+    expect(sweepResults())->toBe([['listing' => 'locations/1', 'status' => 'done', 'covered_to' => '2026-01-02 09:00:00.000000', 'recovered' => 1, 'removed' => 0, 'inconclusive' => 0, 'reason' => '']]);
+});
+
+test('a read takes only the listings still pending today', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    ReviewSweepRecord::query()->create(['account' => 'accounts/1', 'listing' => 'locations/2', 'location_entry_id' => 'x', 'cycle' => '2026-02-28']);
+    ReviewSweepRecord::query()->create(['account' => 'accounts/1', 'listing' => 'locations/3', 'location_entry_id' => 'x', 'cycle' => '2026-03-01', 'status' => 'failed']);
+
+    reviewSweep()->read(10, $now);
+
+    expect(ReviewSweepRecord::query()->where('listing', '!=', 'locations/1')->pluck('recent_done')->all())->each->toEqual(0)
+        ->and(count($this->google->tokens))->toBe(2);
+});
+
+test('a refusal to slow down counts against the listing unless it is the daily quota', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    $this->google->pages['locations/1?'] = FakeTransport::json(['error' => ['message' => 'Quota exceeded for requests per day']], 429);
+
+    expect(fn (): bool => reviewSweep()->read(1, $now))->toThrow(RateLimitedException::class)
+        ->and(sweepRecord()->getAttribute('attempts'))->toEqual(0);
+
+    $this->google->pages['locations/1?'] = FakeTransport::json(['error' => ['message' => 'Too many requests']], 429);
+
+    foreach ([1, 2, 3, 4] as $attempts) {
+        expect(fn (): bool => reviewSweep()->read(1, $now))->toThrow(RateLimitedException::class)
+            ->and(sweepRecord()->getAttribute('attempts'))->toEqual($attempts)
+            ->and(sweepRecord()->getAttribute('status'))->toBe('pending');
+    }
+
+    expect(reviewSweep()->read(1, $now))->toBeFalse()
+        ->and(sweepRecord()->getAttribute('attempts'))->toEqual(ReviewSweep::MOST_REFUSALS)
+        ->and(sweepResults()[0])->toMatchArray(['status' => 'failed'])
+        ->and(sweepResults()[0]['reason'])->toContain('Too many requests');
+});
+
+test('the recent pass stops at the first review older than the covered time and reads nothing after it', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+    $this->google->tokens = [];
+
+    // The page is out of order on purpose: a review after the older one is never reached
+    $this->google->page([sweepReview('n', '2026-01-06T09:00:00Z'), sweepReview('old', '2026-01-01T09:00:00Z'), sweepReview('late', '2026-01-09T09:00:00Z')], next: 'p2');
+    $this->google->page([sweepReview('x', '2026-01-05T09:00:00Z')], token: 'p2');
+    sweepDay('2026-03-02 12:00:00');
+    $store = app(ReviewStore::class);
+
+    expect(array_slice($this->google->tokens, 0, 2))->toBe(['', ''])
+        ->and($store->find('locations/1', 'n'))->toBeInstanceOf(StoredReview::class)
+        ->and($store->find('locations/1', 'old'))->toBeNull()
+        ->and($store->find('locations/1', 'late'))->toBeNull()
+        ->and($store->find('locations/1', 'x'))->toBeNull();
+});
+
+test('a review Google gives without a rating or a time is skipped, never stored or counted', function (): void {
+    $name = 'accounts/1/locations/1/reviews/';
+    $this->google->page([
+        sweepReview('a', '2026-01-02T09:00:00Z'),
+        ['reviewId' => 'unrated', 'name' => $name.'unrated', 'updateTime' => '2026-01-01T00:00:00Z'],
+        ['reviewId' => 'timeless', 'name' => $name.'timeless', 'starRating' => 'FOUR'],
+        ['reviewId' => 'bare', 'name' => $name.'bare'],
+    ]);
+    sweepDay('2026-03-01 12:00:00');
+
+    expect(app(ReviewStore::class)->ids('locations/1'))->toBe(['a'])
+        ->and(sweepResults()[0])->toMatchArray(['status' => 'done', 'recovered' => 1]);
+});
+
+test('a page of the recent pass leaves its place on the listing and the last page clears it', function (): void {
+    $this->google->page([sweepReview('n', '2026-01-06T09:00:00Z')], next: 'p2');
+    $this->google->page([sweepReview('m', '2026-01-05T09:00:00Z')], token: 'p2');
+
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    reviewSweep()->read(1, $now);
+
+    $row = sweepRecord()->getAttributes();
+
+    expect($row['recent_token'])->toBe('p2')
+        ->and($row['recent_newest'])->toBe('2026-01-06 09:00:00.000000')
+        ->and($row['recent_pages'])->toEqual(1)
+        ->and($row['recovered'])->toEqual(1)
+        ->and($row['recent_done'])->toEqual(0)
+        ->and($row['checkpoint'])->toBeNull();
+
+    reviewSweep()->read(1, $now);
+    $row = sweepRecord()->getAttributes();
+
+    expect($row['recent_done'])->toEqual(1)
+        ->and($row['recent_token'])->toBeNull()
+        ->and($row['recent_newest'])->toBeNull()
+        ->and($row['recent_pages'])->toEqual(0)
+        ->and($row['recovered'])->toEqual(2)
+        ->and($row['checkpoint'])->toBe('2026-01-06 09:00:00.000000');
+});
+
+test('a page without a time on it leaves no newest time', function (): void {
+    $this->google->page([['reviewId' => 'bare', 'name' => 'accounts/1/locations/1/reviews/bare']], next: 'p2');
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    reviewSweep()->read(1, $now);
+
+    expect(sweepRecord()->getAttribute('recent_newest'))->toBeNull()
+        ->and(sweepRecord()->getAttribute('recent_token'))->toBe('p2');
+});
+
+test('a listing with no reviews gets no covered time', function (): void {
+    sweepDay('2026-03-01 12:00:00');
+
+    expect(sweepRecord()->getAttribute('checkpoint'))->toBeNull()
+        ->and(sweepResults()[0]['covered_to'])->toBe('');
+});
+
+test('the recent pass gives up at the page cap and not before', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')], next: 'p2');
+    $this->google->page([sweepReview('b', '2026-01-02T08:00:00Z')], next: 'p3', token: 'p2');
+
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    sweepRecord()->forceFill(['recent_pages' => 998])->save();
+    reviewSweep()->read(1, $now);
+
+    expect(sweepRecord()->getAttribute('status'))->toBe('pending')
+        ->and(sweepRecord()->getAttribute('recent_pages'))->toEqual(999);
+
+    reviewSweep()->read(1, $now);
+
+    expect(sweepResults()[0])->toMatchArray(['status' => 'failed'])
+        ->and(sweepResults()[0]['reason'])->toBe('The recent reviews did not end within 1000 pages, so the covered time stays where it was');
+});
+
+test('the removal list gives up at the page cap and clears what it noted', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')], next: 'p2');
+    $this->google->page([sweepReview('b', '2026-01-02T08:00:00Z')], next: 'p3', token: 'p2');
+
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    sweepRecord()->forceFill(['recent_done' => true, 'removal_pages' => 998])->save();
+    reviewSweep()->read(1, $now);
+
+    expect(sweepRecord()->getAttribute('status'))->toBe('pending')
+        ->and(sweepRecord()->getAttribute('removal_pages'))->toEqual(999)
+        ->and(ReviewSweepSeenRecord::query()->count())->toBe(1);
+
+    reviewSweep()->read(1, $now);
+
+    expect(sweepResults()[0])->toMatchArray(['status' => 'failed'])
+        ->and(sweepResults()[0]['reason'])->toBe('The list of reviews did not end within 1000 pages, so no review was checked for removal')
+        ->and(ReviewSweepSeenRecord::query()->count())->toBe(0);
+});
+
+test('the removal list notes each review once and keeps its place between pages', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z'), ['reviewId' => '', 'name' => 'accounts/1/locations/1/reviews/', 'starRating' => 'FOUR']], next: 'p2');
+    $this->google->page([sweepReview('b', '2026-01-02T08:00:00Z')], token: 'p2');
+
+    $now = new DateTimeImmutable('2026-03-01 12:00:00');
+    reviewSweep()->start($now);
+    sweepRecord()->forceFill(['recent_done' => true])->save();
+    reviewSweep()->read(1, $now);
+    $row = sweepRecord()->getAttributes();
+
+    expect(ReviewSweepSeenRecord::query()->pluck('review_id')->all())->toBe(['a'])
+        ->and($row['removal_token'])->toBe('p2')
+        ->and($row['removal_pages'])->toEqual(1)
+        ->and($row['removal_listed'])->toEqual(0);
+
+    reviewSweep()->read(1, $now);
+    $row = sweepRecord()->getAttributes();
+
+    expect($row['removal_listed'])->toEqual(1)
+        ->and($row['removal_done'])->toEqual(1)
+        ->and($row['removal_token'])->toBeNull()
+        ->and($row['removal_pages'])->toEqual(0);
+});
+
+test('a removal check deletes what Google says is gone, leaves what it will not say, and counts each', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z'), sweepReview('b', '2026-01-02T08:00:00Z'), sweepReview('c', '2026-01-02T07:00:00Z'), sweepReview('u', '2026-01-02T06:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+
+    $this->google->page([sweepReview('d', '2026-01-10T09:00:00Z')]);
+    unset($this->google->singles['a']);
+    $this->google->singles['b'] = FakeTransport::json(['error' => ['message' => 'Denied']], 403);
+    $this->google->singles['c'] = FakeTransport::json(sweepReview('c', '2026-01-03T00:00:00Z', ['comment' => 'Edited']));
+    $this->google->singles['u'] = FakeTransport::json(['reviewId' => 'u', 'name' => 'accounts/1/locations/1/reviews/u']);
+    sweepDay('2026-03-02 12:00:00');
+    $urls = array_column($this->google->transport->apiRequests(), 'url');
+
+    expect(app(ReviewStore::class)->ids('locations/1'))->toBe(['b', 'c', 'd', 'u'])
+        ->and(sweepResults()[0])->toMatchArray(['status' => 'done', 'recovered' => 2, 'removed' => 1, 'inconclusive' => 1])
+        ->and(count(array_filter($urls, static fn (string $url): bool => str_ends_with($url, '/accounts/1/locations/1/reviews/a'))))->toBe(1)
+        ->and(app(ReviewStore::class)->find('locations/1', 'c')?->comment)->toBe('Edited');
+});
+
+test('a rate limit in the middle of the removal check keeps what it settled', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z'), sweepReview('b', '2026-01-02T08:00:00Z'), sweepReview('c', '2026-01-02T07:00:00Z')]);
+    sweepDay('2026-03-01 12:00:00');
+
+    $this->google->page([sweepReview('d', '2026-01-10T09:00:00Z')]);
+    $this->google->singles['a'] = FakeTransport::json(sweepReview('a', '2026-01-03T00:00:00Z', ['comment' => 'Edited']));
+    unset($this->google->singles['b']);
+    $this->google->singles['c'] = FakeTransport::json(['error' => ['message' => 'Too many requests']], 429);
+    $now = new DateTimeImmutable('2026-03-02 12:00:00');
+    reviewSweep()->start($now);
+
+    expect(fn (): bool => reviewSweep()->read(10, $now))->toThrow(RateLimitedException::class);
+
+    $row = sweepRecord()->getAttributes();
+
+    expect($row['recovered'])->toEqual(2)
+        ->and($row['removed'])->toEqual(1)
+        ->and($row['removal_done'])->toEqual(0);
+
+    $this->google->singles['c'] = FakeTransport::json(sweepReview('c', '2026-01-02T07:00:00Z'));
+    reviewSweep()->read(10, $now);
+
+    expect(sweepResults()[0])->toMatchArray(['status' => 'done', 'removed' => 1]);
+});
+
+test('the command reads at least a page, says whether the sweep is finished, and reports by listing', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z')], next: 'p2');
+    $this->google->page([sweepReview('b', '2026-01-02T08:00:00Z')], token: 'p2');
+
+    expect(Artisan::call('listings-management:sweep-reviews', ['--pages' => '0']))->toBe(0)
+        ->and(Artisan::output())->toContain('Listings to sweep: 1. Left out as not synced: 1.')->toContain('The sweep is not finished; the next run carries on.')
+        ->and(sweepRecord()->getAttribute('recent_token'))->toBe('p2')
+        ->and(sweepRecord()->getAttribute('recent_done'))->toEqual(0);
+
+    expect(Artisan::call('listings-management:sweep-reviews', ['--pages' => '50']))->toBe(0)
+        ->and(Artisan::output())->not->toContain('Listings to sweep')->toContain('The sweep is finished for today.')
+        ->and(Artisan::call('listings-management:sweep-reviews', ['--report' => true]))->toBe(0);
+
+    $output = Artisan::output();
+
+    foreach (['Listing', 'Status', 'Covered to', 'Recovered', 'Removed', 'Inconclusive', 'Note'] as $heading) {
+        expect($output)->toContain($heading);
+    }
+});
+
+test('the command names an account group it could not read and fails', function (): void {
+    $this->google->accounts = FakeTransport::json(['error' => ['message' => 'No access']], 403);
+
+    expect(Artisan::call('listings-management:sweep-reviews'))->toBe(1)
+        ->and(Artisan::output())->toContain('The listings of accounts/1 could not be read: Google API GET failed (403): No access')->toContain('The sweep is finished for today.');
+});
+
+test('the command fails with the message when Google will not sign in', function (): void {
+    $this->google->token = FakeTransport::json(['error' => 'invalid_grant'], 400);
+
+    expect(Artisan::call('listings-management:sweep-reviews'))->toBe(1)
+        ->and(Artisan::output())->toContain('Google token exchange failed');
+});
+
+test('the command names each contract the site has not bound', function (string $contract): void {
+    app()->offsetUnset($contract);
+
+    expect(Artisan::call('listings-management:sweep-reviews'))->toBe(1)
+        ->and(Artisan::output())->toContain('The site has not bound '.$contract.', so nothing can be swept.');
+})->with([Transport::class, ReviewListingLookup::class]);
+
+test('an exception made without arguments has no message and no status', function (): void {
+    $exception = new ApiException;
+
+    expect($exception->getMessage())->toBe('')
+        ->and($exception->status)->toBe(0);
 });

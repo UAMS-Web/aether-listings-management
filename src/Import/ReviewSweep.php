@@ -235,7 +235,7 @@ final readonly class ReviewSweep
         $recovered = self::count($record, 'recovered');
         $row = $record->getAttributes();
 
-        $page = $this->reviews->page(self::text($record, 'account'), $listing, $token === '' ? null : $token);
+        $page = $this->reviews->page(self::text($record, 'account'), $listing, $token);
         $covered = false;
 
         foreach ($page->reviews as $review) {
@@ -322,7 +322,7 @@ final readonly class ReviewSweep
     private function listed(ReviewSweepRecord $record): void
     {
         $token = self::text($record, 'removal_token');
-        $page = $this->reviews->page(self::text($record, 'account'), self::text($record, 'listing'), $token === '' ? null : $token);
+        $page = $this->reviews->page(self::text($record, 'account'), self::text($record, 'listing'), $token);
 
         foreach ($page->reviews as $review) {
             if ($review->reviewId !== '') {
