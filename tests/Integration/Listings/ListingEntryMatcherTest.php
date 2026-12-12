@@ -141,6 +141,16 @@ it('refuses a duplicate store code in an account outside the configured brands',
     expect(entriesFor('accounts/101/locations/1'))->toBeNull();
 });
 
+it('resolves a location Google delivers twice, and refuses two locations that share a code', function (): void {
+    ListingContent::entry('clinical_locations', 'west');
+    ListingContent::entry('clinical_locations', 'east');
+    inventory([['accounts/101', 'locations/1', 'west'], ['accounts/101', 'locations/1', 'west'], ['accounts/101', 'locations/2', 'east'], ['accounts/101', 'locations/3', 'east']]);
+
+    expect(entriesFor('accounts/101/locations/1'))->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => null])
+        ->and(entriesFor('accounts/101/locations/2'))->toBeNull()
+        ->and(entriesFor('accounts/101/locations/3'))->toBeNull();
+});
+
 it('uses the parent-prefixed clinic code, inherits exclusion and resolves the brand entry', function (): void {
     ListingContent::entry('organizations', 'partner');
     ListingContent::entry('clinical_locations', 'campus', ['google_business_profile_exclude_query' => true]);
