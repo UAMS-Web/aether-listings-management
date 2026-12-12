@@ -13,7 +13,10 @@
     },
     "devDependencies": {
         "@statamic/cms": "file:vendor/statamic/cms/resources/dist-package",
+        "@vue/test-utils": "^2.6.0",
+        "axe-core": "^4.14.1",
         "cspell": "^10.5.2",
+        "jsdom": "^31.0.1",
         "laravel-vite-plugin": "^3.2.0",
         "vite": "^8.3.5",
         "vitest": "^5.0.3",
