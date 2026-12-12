@@ -42,8 +42,11 @@ it('cannot tell nameless listings apart, so it keeps each one', function (): voi
     $index = new ListingIndex;
     $index->add('accounts/1', ['storeCode' => 'west']);
     $index->add('accounts/1', ['storeCode' => 'west']);
+    $index->add('accounts/1', ['name' => '', 'storeCode' => 'east']);
+    $index->add('accounts/1', ['name' => '', 'storeCode' => 'east']);
 
-    expect($index->find('west'))->toHaveCount(2);
+    expect($index->find('west'))->toHaveCount(2)
+        ->and($index->find('east'))->toHaveCount(2);
 });
 
 it('leaves out a listing with no store code, and finds nothing for an unknown one', function (): void {
