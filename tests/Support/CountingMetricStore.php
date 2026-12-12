@@ -17,6 +17,9 @@ final class CountingMetricStore implements MetricStore
 
     public int $zeros = 0;
 
+    /** @var list<array<array-key, string>> The days each cover call was given, as it was given. */
+    public array $covers = [];
+
     /** @var list<int> How many locations each range read asked for. */
     public array $ranges = [];
 
@@ -49,6 +52,7 @@ final class CountingMetricStore implements MetricStore
 
     public function cover(string $listing, array $days, DateTimeImmutable $now): void
     {
+        $this->covers[] = $days;
         $this->store->cover($listing, $days, $now);
     }
 

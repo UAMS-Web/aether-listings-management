@@ -234,3 +234,31 @@ it('purges covered days with the figures and refuses them afterwards, as it refu
 
     expect(coveredDays($store))->toBe(['2026-01-01', '2026-01-02', '2026-01-03']);
 })->with('metric stores');
+
+it('includes both ends of the range of covered days', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+    $store->cover('locations/1', ['2026-01-01', '2026-01-09'], day('2026-01-10'));
+
+    expect($store->covered(['locations/1'], '2026-01-01', '2026-01-01'))->toBe(['locations/1' => ['2026-01-01' => true]])
+        ->and($store->covered(['locations/1'], '2026-01-09', '2026-01-09'))->toBe(['locations/1' => ['2026-01-09' => true]]);
+})->with('metric stores');
+
+it('keeps the time a day was first covered, so covering it again does not delay its purge', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+    $store->cover('locations/1', ['2026-01-01'], day('2026-01-01 00:00:00'));
+    $store->cover('locations/1', ['2026-01-01'], day('2026-02-01 00:00:00'));
+
+    $store->purge(day('2026-01-31 00:00:00'));
+
+    expect(coveredDays($store))->toBe([]);
+})->with('metric stores');
+
+it('reads the covered days of many listings in queries of 500 listings each', function (int $count, int $queries): void {
+    $store = metricStore(DatabaseMetricStore::class, new FixedRetention(30));
+    $listings = array_map(static fn (int $number): string => 'locations/'.$number, range(1, $count));
+    DB::connection()->enableQueryLog();
+    $store->covered($listings, '2026-01-01', '2026-01-03');
+    $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains((string) $query['query'], 'listings_metric_coverage'));
+
+    expect(count($reads))->toBe($queries);
+})->with([[1000, 2], [1002, 3], [1, 1]]);

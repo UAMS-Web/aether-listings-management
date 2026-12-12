@@ -885,3 +885,27 @@ test('a coverage sentence is written as text, so a spreadsheet does not run it',
 
     expect(stream_get_contents($stream))->toBe("\nCoverage\n'=1+1\n");
 });
+
+it('lists the missing days in date order, whichever listing misses them', function (): void {
+    $listings = array_slice(statsListings(), 0, 2);
+    $days = PerformanceReport::days('2026-03-01', '2026-03-05');
+    $cover = ['locations/1' => array_values(array_diff($days, ['2026-03-04'])), 'locations/2' => array_values(array_diff($days, ['2026-03-02']))];
+
+    $period = statsReport($listings, [], $cover)->build(statsSuper(), statsQuery('2026-03-01', '2026-03-05', false), $this->now)['coverage']['current'];
+
+    expect($period['gapDays'])->toBe(['2026-03-02', '2026-03-04']);
+});
+
+it('names the missing days in full up to five, and counts the rest after that', function (int $missing, string $tail): void {
+    $listings = array_slice(statsListings(), 0, 1);
+    $days = PerformanceReport::days('2026-03-01', '2026-03-09');
+    $cover = ['locations/1' => array_slice($days, $missing)];
+
+    $summary = statsReport($listings, [], $cover)->build(statsSuper(), statsQuery('2026-03-01', '2026-03-09', false), $this->now)['coverage']['summary'][0];
+
+    expect($summary)->toBe('This period (2026-03-01 to 2026-03-09): only 0 of 1 listings have every settled day. Figures are missing, not zero, for '.$tail.'.');
+})->with([
+    'two' => [2, '2026-03-01, 2026-03-02'],
+    'five' => [5, '2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05'],
+    'six' => [6, '2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05 and 1 more days'],
+]);

@@ -210,8 +210,8 @@ final readonly class PerformanceReport
     private function coverage(array $listings, array $days, array $previousDays, string $finalThrough): array
     {
         $names = array_map(static fn (ListingInfo $listing): string => $listing->listing, $listings);
-        $first = $previousDays === [] ? ($days[0] ?? '') : $previousDays[0];
-        $covered = $names === [] || $first === '' ? [] : $this->store->covered($names, $first, $days[count($days) - 1]);
+        $first = $previousDays === [] ? $days[0] : $previousDays[0];
+        $covered = $this->store->covered($names, $first, $days[count($days) - 1]);
 
         $period = static function (array $range) use ($names, $covered, $finalThrough): array {
             $settled = self::where($range, static fn (string $day): bool => $day <= $finalThrough);
