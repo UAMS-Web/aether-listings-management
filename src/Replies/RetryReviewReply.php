@@ -25,13 +25,13 @@ final class RetryReviewReply implements ShouldQueue
     /**
      * @param  ReplyAction  $action  What to do.
      * @param  string  $review  The review's resource name.
-     * @param  ?string  $comment  The reply text, for a post.
+     * @param  string  $comment  The reply text, for a post; empty for a deletion.
      * @param  int  $attempt  Which try this is.
      */
     public function __construct(
         public readonly ReplyAction $action,
         public readonly string $review,
-        public readonly ?string $comment,
+        public readonly string $comment,
         public readonly int $attempt,
     ) {}
 
@@ -41,7 +41,7 @@ final class RetryReviewReply implements ShouldQueue
      * @param  int  $attempt  The try the job will make.
      * @param  int  $wait  The seconds before it runs.
      */
-    public static function again(ReplyAction $action, string $review, ?string $comment, int $attempt, int $wait): void
+    public static function again(ReplyAction $action, string $review, string $comment, int $attempt, int $wait): void
     {
         if ($attempt > self::MAX_ATTEMPTS) {
             Log::warning('A review reply was given up after '.self::MAX_ATTEMPTS.' rate-limited attempts: '.$review);
@@ -61,7 +61,7 @@ final class RetryReviewReply implements ShouldQueue
     public function handle(ReviewReplies $replies): void
     {
         $result = $this->action === ReplyAction::Post
-            ? $replies->post($this->review, (string) $this->comment, $this->attempt, false)
+            ? $replies->post($this->review, $this->comment, $this->attempt, false)
             : $replies->delete($this->review, $this->attempt, false);
 
         // Only a rate-limited attempt names a wait

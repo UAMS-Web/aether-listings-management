@@ -147,9 +147,9 @@ it("takes the reply from Google's answer when the review is not on the pages rea
 
     // Three pages are read, each after the token of the one before, then the answer to the write stands
     expect($reads)->toHaveCount(3)
-        ->and($reads[0]['url'])->toContain('pageSize=50')->not->toContain('pageToken')
-        ->and($reads[1]['url'])->toContain('pageSize=50')->toContain('pageToken=more')
-        ->and($reads[2]['url'])->toContain('pageToken=more')
+        ->and($reads[0]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/1/locations/2/reviews?pageSize=40&orderBy=updateTime+desc')
+        ->and($reads[1]['url'])->toBe('https://mybusiness.googleapis.com/v4/accounts/1/locations/2/reviews?pageSize=40&orderBy=updateTime+desc&pageToken=more')
+        ->and($reads[2]['url'])->toBe($reads[1]['url'])
         ->and($result->status)->toBe(ReplyStatus::Sent)
         ->and($result->reply?->state)->toBeNull()
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
@@ -181,7 +181,7 @@ it('keeps the reply Google took when the read back fails, and logs it', function
 
     expect($result->status)->toBe(ReplyStatus::Sent)
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
-    $log->shouldHaveReceived('warning')->withArgs(fn (string $message): bool => str_starts_with($message, 'The reply to locations/2/reviews/r1 was sent, but its state could not be read back'))->once();
+    $log->shouldHaveReceived('warning')->with('The reply to locations/2/reviews/r1 was sent, but its state could not be read back: Google API GET failed (403): Backend error')->once();
 });
 
 it('reports a reply for a review that is not stored as sent but not stored', function (): void {
@@ -362,10 +362,11 @@ it('retries a deletion as a deletion', function (): void {
     Queue::fake();
     [$replies, $transport] = replies(refusingReply(429, 'Too many requests'));
 
-    new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, null, 1)->handle($replies);
+    new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 1)->handle($replies);
 
     expect($transport->writes()[0]['method'])->toBe('DELETE');
-    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === null && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->comment === '' && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, 1);
 });
 
 it('deletes a reply and clears it from the stored review', function (): void {
@@ -495,3 +496,31 @@ it('queues a retry on the default connection and queue where none is configured'
     'a queue alone' => ['', 'replies', null, 'replies'],
     'neither a text' => [['sync'], ['replies'], null, null],
 ]);
+
+it('queues a rate-limited deletion again once, on the second attempt', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    $result = $replies->delete(REPLY_REVIEW);
+
+    expect($result->status)->toBe(ReplyStatus::Retry)
+        ->and($result->retryIn)->toBe(60);
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->attempt === 2);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('refuses to delete the reply of a name that is no review, naming it', function (): void {
+    [$replies] = replies();
+
+    expect($replies->delete('not a review')->message)->toBe('The review "not a review" is not a Google review name like accounts/1/locations/2/reviews/3.');
+});
+
+it('queues the last attempt and no later one', function (): void {
+    Queue::fake();
+    [$replies] = replies(refusingReply(429, 'Too many requests'));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS - 1)->handle($replies);
+
+    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === RetryReviewReply::MAX_ATTEMPTS);
+    Queue::assertPushed(RetryReviewReply::class, 1);
+});

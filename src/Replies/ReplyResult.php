@@ -24,6 +24,9 @@ final readonly class ReplyResult
         public ReplyStatus $status,
         public string $message,
         public ?ReviewReply $reply = null,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: FalseToTrue
         public bool $stored = false,
         public ?int $retryIn = null,
     ) {}
