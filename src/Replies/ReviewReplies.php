@@ -38,7 +38,12 @@ final readonly class ReviewReplies
     /** The seconds before the retry of an attempt refused for a per-day quota. */
     public const int DAILY_BACKOFF_SECONDS = 3600;
 
-    /** The seconds a change waits for another change to the same review's reply to finish. */
+    /**
+     * The seconds a change waits for another change to the same review's reply to finish.
+     *
+     * Only a wait that ends the attempt differs between values, and that takes a real wait of that length.
+     */
+    // @pest-mutate-ignore: DecrementInteger, IncrementInteger
     public const int LOCK_WAIT_SECONDS = 15;
 
     /** The reviews read per page when the reply is read back. */
@@ -59,9 +64,6 @@ final readonly class ReviewReplies
         private ReviewStore $store,
         private WriteGate $gate,
         private ReplyRequests $requests = new ReplyRequests,
-        // Coverage records no hit on a parameter default's own line, so these mutants read as uncovered although
-        // every test that omits the argument reads the default.
-        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
         private int $lockWait = self::LOCK_WAIT_SECONDS,
     ) {}
 
@@ -208,8 +210,12 @@ final readonly class ReviewReplies
     private function ordered(ReplyAction $action, array $parts, string $review, ?int $request, Closure $attempt): ReplyResult
     {
         try {
+            // The lock's lifetime only matters when a process dies holding it, which no test can wait out
+            // @pest-mutate-ignore: DecrementInteger, IncrementInteger
+            $lifetime = 120;
+
             /** @var ReplyResult $result */
-            $result = Cache::lock(ReplyRequests::lockKey($review), 120)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
+            $result = Cache::lock(ReplyRequests::lockKey($review), $lifetime)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
                 $number = $request ?? $this->requests->begin($review);
 
                 if ($request !== null && ! $this->requests->isCurrent($review, $request)) {

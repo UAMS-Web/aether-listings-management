@@ -795,3 +795,28 @@ it('does not run two changes to one review at once, and says so', function (): v
         ->and($transport->requests)->toBe([])
         ->and($replies->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Sent);
 });
+
+it('sends a queued retry nobody asked for by name, whatever the permissions are', function (): void {
+    $log = Log::spy();
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, null, $request), $replies);
+
+    expect($transport->writes())->toHaveCount(1);
+    $log->shouldNotHaveReceived('warning');
+});
+
+it('names the missing review, not the permissions, when the user who asked is set and the review is gone', function (): void {
+    $log = Log::spy();
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')), false);
+    app()->instance(ReviewStore::class, new InMemoryReviewStore(new FixedRetention(30)));
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, 'sender', $request), $replies);
+
+    expect($transport->requests)->toBe([]);
+    $log->shouldHaveReceived('warning')->with('The review is no longer stored, because it expired or Google removed it, so the queued post was not sent. '.REPLY_REVIEW)->once();
+    $log->shouldNotHaveReceived('warning', ['A queued review reply post was not sent, because the user who asked is no longer allowed to reply to it: '.REPLY_REVIEW]);
+});
