@@ -156,6 +156,17 @@ final class DatabaseReviewStore implements ReviewStore
         return $versions === [] ? null : $versions[count($versions) - 1];
     }
 
+    public function ids(string $location): array
+    {
+        $ids = [];
+
+        foreach (ReviewVersionRecord::query()->where('location', $location)->distinct()->orderBy('review_id')->pluck('review_id') as $id) {
+            $ids[] = Values::str($id);
+        }
+
+        return $ids;
+    }
+
     public function versions(string $location, string $reviewId): array
     {
         $rows = $this->rows($location, $reviewId)

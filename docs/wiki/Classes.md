@@ -98,11 +98,13 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 | --- | --- |
 | `Notifications\ReviewListingLookup` | `entriesFor($location)` returns the entries of a synced Google location, or null for one that is excluded, unowned, unmatched or ambiguous. |
 | `Import\ReviewImport` | `plan()` finds the synced listings, `read()` reads and stores a number of pages, and `results()` gives each listing's counts. |
+| `Import\ReviewSweep` | `start()` begins a day's sweep, `read()` carries it on a number of pages, and `results()` gives each listing's covered time and counts. |
+| `Import\ReviewMapper` | Turns a Google review into the version the store keeps; the import and the sweep share it. |
 | `Import\Plan`, `Import\ListingResult` | What a plan found, and where one listing stands. |
 | `Import\ImportReviews` | The queued job that carries the import on. |
 | `BusinessProfile\UnavailableException` | An `ApiException` for a call that got no answer about what it asked: nothing was sent, or the sign-in failed. |
 
-`Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
+`Console\SweepListingReviews` is the `listings-management:sweep-reviews` command. `Console\ImportListingReviews` is the `listings-management:import-reviews` command. With reviews on, the provider also binds `ReviewsGateway` and `ReviewImport`, each only where the site has not.
 
 ## Performance metrics
 
