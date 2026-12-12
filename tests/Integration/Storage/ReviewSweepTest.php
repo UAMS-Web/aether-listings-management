@@ -491,7 +491,7 @@ test('a read takes only the listings still pending today', function (): void {
     ReviewSweepRecord::query()->create(['account' => 'accounts/1', 'listing' => 'locations/2', 'location_entry_id' => 'x', 'cycle' => '2026-02-28']);
     ReviewSweepRecord::query()->create(['account' => 'accounts/1', 'listing' => 'locations/3', 'location_entry_id' => 'x', 'cycle' => '2026-03-01', 'status' => 'failed']);
 
-    reviewSweep()->read(10, $now);
+    reviewSweep()->read(50, $now);
 
     expect(ReviewSweepRecord::query()->where('listing', '!=', 'locations/1')->pluck('recent_done')->all())->each->toEqual(0)
         ->and(count($this->google->tokens))->toBe(2);
