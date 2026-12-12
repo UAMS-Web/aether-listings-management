@@ -681,3 +681,39 @@ it('leaves a provider without a row, and without a warning, where the site is no
         ->and(app(ListingSyncEntries::class)->rows(orphanWest()))->toHaveKey('west');
     $log->shouldNotHaveReceived('warning');
 });
+
+it('skips a recorded orphan whose listing source is unknown and still reports the rest', function (): void {
+    orphanRegister(orphanJane());
+    app(OrphanRecords::class)->record([
+        'unknown' => ['cause' => 'deleted', 'since' => 1, 'closed' => null],
+        'jane_west' => ['cause' => 'unpublished', 'since' => 2, 'closed' => null],
+    ]);
+
+    expect(array_column(app(OrphanListings::class)->report(1000), 'store_code'))->toBe(['jane_west']);
+});
+
+it('marks a listing already closed on Google as a step that waits for nothing', function (): void {
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    $index = orphanShown(['jane_west' => 'CLOSED_PERMANENTLY']);
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, $index);
+
+    $step = orphanCloseDue(1000 + 14 * DAY, $orphans->check(1000 + 14 * DAY, $index), $index)[0];
+
+    expect([$step->waiting, $step->held, $step->outcome?->written, $step->outcome?->listingName])->toBe([false, null, false, 'locations/3']);
+});
+
+it('reads the provider locations field from the configured content settings', function (): void {
+    config()->set('aether-listings-management.content.provider_locations', 'sites');
+    $jane = orphanJane();
+    $jane->set('sites', ['clinical_locations-west', 'clinical_locations-east']);
+    $jane->saveQuietly();
+    orphanRegister(orphanJane());
+    orphanPlace(orphanJane(), ['clinical_locations-west']);
+    $jane = orphanJane();
+    $jane->set('sites', ['clinical_locations-west']);
+    $jane->saveQuietly();
+
+    expect(array_column(app(OrphanListings::class)->check(1000, orphanShown()), 'cause', 'store_code'))->toBe(['jane_east' => 'association removed']);
+});

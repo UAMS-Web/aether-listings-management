@@ -88,7 +88,7 @@ final readonly class ListingSyncEntries
         foreach (array_unique(array_filter(Values::arr($entry->get($this->content->providerLocations)), is_string(...))) as $id) {
             $location = Entries::find($id);
             if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations && $location->status() === 'published') {
-                $item = $this->providerItem($entry, $location);
+                $item = $this->providerItem($entry, $location, true);
                 if ($item instanceof SyncItem && $this->matches($item, $location, $entry)) {
                     $items[] = $item;
                 }
@@ -122,8 +122,8 @@ final readonly class ListingSyncEntries
                 }
             }
         } elseif ($entry->collectionHandle() === $this->content->providers) {
-            foreach (array_filter(Values::arr($entry->get($this->content->providerLocations)), is_string(...)) as $id) {
-                $location = Entries::find($id);
+            foreach (Values::arr($entry->get($this->content->providerLocations)) as $id) {
+                $location = is_string($id) ? Entries::find($id) : null;
                 if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations) {
                     $item = $this->providerItem($entry, $location, false);
                     if ($item instanceof SyncItem) {
@@ -192,7 +192,7 @@ final readonly class ListingSyncEntries
     {
         $items = [$this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos)];
         foreach ($this->providersAt(Values::str($entry->id())) as $provider) {
-            $item = $this->providerItem($provider, $entry);
+            $item = $this->providerItem($provider, $entry, true);
             if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
                 $items[] = $item;
             }
@@ -279,7 +279,7 @@ final readonly class ListingSyncEntries
         return $entries;
     }
 
-    private function providerItem(Entry $person, Entry $location, bool $warn = true): ?SyncItem
+    private function providerItem(Entry $person, Entry $location, bool $warn): ?SyncItem
     {
         $site = Site::get($this->content->publicSite);
         $base = $site instanceof StatamicSite ? Values::str($site->absoluteUrl()) : '';
