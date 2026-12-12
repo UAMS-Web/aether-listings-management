@@ -22,6 +22,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
@@ -30,7 +31,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Listings/OrphanListingsTest.php
  */
-covers(OrphanListings::class, ListingCloser::class, ListingSyncEntries::class, ListingSyncRunner::class);
+covers(OrphanListings::class, ListingCloser::class, ListingSyncEntries::class, ListingSyncRunner::class, ServiceProvider::class);
 
 const DAY = 86400;
 
@@ -710,7 +711,6 @@ it('reads the provider locations field from the configured content settings', fu
     $jane->set('sites', ['clinical_locations-west', 'clinical_locations-east']);
     $jane->saveQuietly();
     orphanRegister(orphanJane());
-    orphanPlace(orphanJane(), ['clinical_locations-west']);
     $jane = orphanJane();
     $jane->set('sites', ['clinical_locations-west']);
     $jane->saveQuietly();
