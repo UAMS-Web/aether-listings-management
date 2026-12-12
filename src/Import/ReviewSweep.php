@@ -179,7 +179,7 @@ final readonly class ReviewSweep
      */
     private function next(string $today): ?ReviewSweepRecord
     {
-        return ReviewSweepRecord::query()->where(['cycle' => $today, 'status' => ListingResult::PENDING])->orderBy('attempts')->orderBy('id')->first();
+        return ReviewSweepRecord::query()->where('cycle', $today)->where('status', ListingResult::PENDING)->orderBy('attempts')->orderBy('id')->first();
     }
 
     /**
