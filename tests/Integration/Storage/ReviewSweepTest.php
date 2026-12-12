@@ -19,6 +19,8 @@ use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewMapper;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewSweep;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepSeenRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -746,4 +748,23 @@ test('an exception made without arguments has no message and no status', functio
 
     expect($exception->getMessage())->toBe('')
         ->and($exception->status)->toBe(0);
+});
+
+test('a review whose copy was purged is neither stored nor counted as recovered', function (): void {
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z'), sweepReview('p', '2026-01-02T08:00:00Z')]);
+    $purged = app(ReviewsGateway::class)->page('accounts/1', 'locations/1')->reviews[1];
+    $copy = (new ReviewMapper)->stored($purged, 'locations/1', ['location_entry_id' => 'entry-1', 'provider_entry_id' => 'person-1']) ?? throw new RuntimeException('Unusable review.');
+    PurgedCopyRecord::query()->insertOrIgnore(['hash' => CopyHash::review($copy), 'purged_at' => '2026-01-01 00:00:00']);
+
+    sweepDay('2026-03-01 12:00:00');
+
+    expect(app(ReviewStore::class)->ids('locations/1'))->toBe(['a'])
+        ->and(sweepResults()[0])->toMatchArray(['status' => 'done', 'recovered' => 1]);
+});
+
+test('the report option reads nothing and starts no sweep', function (): void {
+    expect(Artisan::call('listings-management:sweep-reviews', ['--report' => true]))->toBe(0)
+        ->and(Artisan::output())->not->toContain('Listings to sweep')
+        ->and(ReviewSweepRecord::query()->count())->toBe(0)
+        ->and($this->google->transport->requests)->toBe([]);
 });

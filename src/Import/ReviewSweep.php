@@ -245,8 +245,9 @@ final readonly class ReviewSweep
                 $time = Timestamps::text($edited);
                 $newest = max($newest, $time);
 
-                // The newest first, so the first one older than the checkpoint ends the interval; a tie is read
-                if ($checkpoint !== '' && $time < $checkpoint) {
+                // The newest first, so the first one older than the checkpoint ends the interval; a tie is read, and with no checkpoint
+                // (an empty text sorts before every time) nothing is older
+                if ($time < $checkpoint) {
                     $covered = true;
 
                     break;
