@@ -116,9 +116,12 @@ See [Performance metrics](Configuration.md#performance-metrics).
 | `Performance\MetricSync` | `plan()` marks every synced listing to be read, `read()` reads and stores a number of them, and `results()` says where each stands. |
 | `Performance\MetricPlan` | What a plan found. |
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
+| `Performance\PerformanceReport` | `build()` gives the dashboard's charts, comparison and roll-ups for a range, filters and user, and `rows()` the daily rows an export holds. |
+| `Performance\PerformanceQuery` | The range and filters a person chose, read from a request. |
+| `Performance\ListingDirectory`, `Performance\EntryListingDirectory`, `Performance\ListingInfo` | The synced listings with their entries, names and service lines. The add-on reads them from the entries; a site can bind its own directory. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
 
-`Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `PerformanceGateway` and `MetricSync`, each only where the site has not.
+`Http\Controllers\PerformanceController` is the Listing statistics page. `Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `PerformanceGateway` and `MetricSync`, each only where the site has not.
 
 ## What the site supplies
 

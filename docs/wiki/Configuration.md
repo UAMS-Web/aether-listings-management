@@ -140,6 +140,16 @@ With performance switched on, `listings-management:sync-metrics` runs once a day
 - `--backfill` asks again for every day, and `--report` shows where each listing stands.
 - The job allows itself 300 seconds, so set the queue connection's `retry_after` higher than that.
 
+## Listing statistics
+
+With performance switched on, a user holding `view performance metrics` sees **Listing statistics** under Tools in the Control Panel. The page charts listing impressions, website clicks, calls, direction requests and bookings for a date range, compares each with the period of the same length before it, and rolls the figures up by clinic, by service line and by listing. Each chart has a table of its days, and the page names what it counts.
+
+- **Filters.** Clinic, provider, service line and listing type (location or provider listings) narrow every chart and rollup. The choices list only what the user may see: the same entry scope as reviews applies, so a user sees a listing when either of its entries is in their scope.
+- **What a number is.** A listing's figure is Google's value for that listing. A clinic is its location listing plus its providers' listings there. A provider is the sum of their listings, and the system total is every listing in scope. A person who sees two listings counts twice, so impressions are listing impressions and not people.
+- **Service lines.** A provider's listing takes the service lines named in the provider's `content.service_line_field` field and a location's listing those of the location. A value naming an entry takes that entry's title, and any other value is written out as words. A listing is counted in each of its service lines, so the groups overlap and do not add up to the total, and a listing with no value shows under "No service line". A line titled "None." is a group of its own.
+- **Days that are not final.** Google settles a day's figures over about a week. A day newer than seven days, or newer than a listing's last read, is marked, left out of the totals and not drawn as zero.
+- **The entries of each listing** are recorded when the metrics run plans its listings, so a listing shows no clinic or provider until the next run. The page names listings not read yet.
+
 ## Data retention
 
 Switching on reviews or performance loads that feature's database tables (run `php artisan migrate`), adds two settings to the add-on's settings page in the Control Panel, and schedules `listings-management:purge` hourly. The host's scheduler has to be running for the purge to happen. Switching a feature off, one or both, does not stop expiry: its table stays, and the purge keeps applying the last saved limit to it. With both off, the settings page is hidden, so switch a feature on to change the limit. A site that never switched either on gets no tables, and the scheduled purge is skipped. Where the database cannot be reached, the scheduled run is skipped too, and the log records that once a day.

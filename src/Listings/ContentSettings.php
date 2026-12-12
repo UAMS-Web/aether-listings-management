@@ -19,6 +19,7 @@ final readonly class ContentSettings
      * @param  string  $providerLocations  The field on a provider naming its locations.
      * @param  string  $publicSite  The site whose address a provider's listing links to.
      * @param  string  $productionRoot  The address that site has in production.
+     * @param  string  $serviceLineField  The field on a location and on a provider that names its service lines.
      */
     public function __construct(
         public string $locations = 'clinical_locations',
@@ -27,6 +28,7 @@ final readonly class ContentSettings
         public string $providerLocations = 'clinical_locations',
         public string $publicSite = 'health',
         public string $productionRoot = 'https://uamshealth.com',
+        public string $serviceLineField = 'service_line',
     ) {}
 
     /**
@@ -47,6 +49,7 @@ final readonly class ContentSettings
             $read('provider_locations', $defaults->providerLocations),
             $read('public_site', $defaults->publicSite),
             $read('production_root', $defaults->productionRoot),
+            $read('service_line_field', $defaults->serviceLineField),
         );
     }
 }

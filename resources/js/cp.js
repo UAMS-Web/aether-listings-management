@@ -2,10 +2,12 @@
 // booting callback so they run once Statamic has initialized.
 import ListingSyncWidget from './components/ListingSyncWidget.vue'
 import Activity from './pages/Activity.vue'
+import Performance from './pages/Performance.vue'
 import Settings from './pages/Settings.vue'
 
 Statamic.booting(() => {
     Statamic.$components.register('listings-management-sync-widget', ListingSyncWidget)
     Statamic.$inertia.register('listings-management::Settings', Settings)
     Statamic.$inertia.register('listings-management::Activity', Activity)
+    Statamic.$inertia.register('listings-management::Performance', Performance)
 })
