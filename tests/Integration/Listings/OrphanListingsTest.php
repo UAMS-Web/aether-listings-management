@@ -18,6 +18,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
@@ -29,7 +30,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Listings/OrphanListingsTest.php
  */
-covers(OrphanListings::class, ListingCloser::class, ListingSyncEntries::class);
+covers(OrphanListings::class, ListingCloser::class, ListingSyncEntries::class, ListingSyncRunner::class);
 
 const DAY = 86400;
 
@@ -64,7 +65,7 @@ function orphanPublish(EntryItem $entry, bool $published): void
     $entry->saveQuietly();
 }
 
-/** @param  list<string>  $locations */
+/** @param  list<mixed>  $locations */
 function orphanPlace(EntryItem $entry, array $locations): void
 {
     $entry->set('clinical_locations', $locations);
@@ -555,4 +556,128 @@ it('does not fail a sync run over listing sources it cannot keep', function (): 
 
     expect($status)->toBe(0);
     $log->shouldHaveReceived('error')->with('Listing sources could not be kept.', ['error' => 'disk full'])->once();
+});
+
+it('counts a day only once it has fully passed, and sorts the oldest first', function (): void {
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, orphanShown());
+
+    expect(orphansByCode($orphans->check(1000 + DAY - 1, orphanShown()))['jane_west']['days_left'])->toBe(14)
+        ->and(orphansByCode($orphans->check(1000 + DAY, orphanShown()))['jane_west']['days_left'])->toBe(13)
+        ->and(orphansByCode($orphans->check(1000 + 14 * DAY - 1, orphanShown()))['jane_west']['days_left'])->toBe(1)
+        ->and(orphansByCode($orphans->check(1000 + 40 * DAY, orphanShown()))['jane_west']['days_left'])->toBe(0);
+
+    // The older orphan comes first whatever order they were recorded in
+    app(OrphanRecords::class)->record([
+        'jane_east' => ['cause' => 'unpublished', 'since' => 500, 'closed' => null],
+        'jane_west' => ['cause' => 'unpublished', 'since' => 100, 'closed' => null],
+    ]);
+
+    expect(array_column($orphans->report(1000), 'store_code'))->toBe(['jane_west', 'jane_east']);
+});
+
+it('skips a listing already closed, left alone or off, and still reaches the one that is due', function (): void {
+    config()->set('aether-listings-management.modes.partner', 'off');
+    orphanRegister(orphanJane());
+    app(OrphanRecords::class)->remember(['far' => ['kind' => 'location', 'silo' => 'partner', 'location' => 'clinical_locations-west', 'provider' => null, 'slugs' => ['far', '', '']]]);
+    $google = orphanGoogle();
+    app(OrphanRecords::class)->record(['jane_east' => ['cause' => 'unpublished', 'since' => 0, 'closed' => null]]);
+    $row = static fn (string $code, ?string $silo, string $cause, ?int $closed, int $left = 0): array => ['store_code' => $code, 'silo' => $silo, 'kind' => 'provider', 'cause' => $cause, 'since' => 0, 'days_left' => $left, 'closed' => $closed];
+    $report = [
+        $row('jane_west', 'uams', 'unpublished', 5),
+        $row('jane_west', 'uams', 'slug changed', null),
+        $row('jane_west', 'uams', 'republished', null),
+        $row('jane_west', 'uams', 'unpublished', null, 1),
+        $row('far', 'partner', 'unpublished', null),
+        $row('jane_east', 'uams', 'unpublished', null),
+    ];
+
+    $steps = orphanCloseDue(20 * DAY, $report, orphanShown());
+
+    expect(orphanActions($steps))->toBe(['jane_east close'])
+        ->and(ListingContent::sent($google, 'PATCH', '/v1/locations/4'))->toHaveCount(1)
+        ->and(ListingContent::sent($google, 'PATCH', '/v1/locations/3'))->toBe([]);
+});
+
+it('records what a closure was, and that nothing waits or is held', function (): void {
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    orphanGoogle();
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, orphanShown());
+
+    $step = orphanCloseDue(1000 + 14 * DAY, $orphans->check(1000 + 14 * DAY, orphanShown()), orphanShown())[0];
+
+    expect($step->waiting)->toBeFalse()
+        ->and($step->held)->toBeNull()
+        ->and($step->outcome?->written)->toBeTrue()
+        ->and($step->outcome?->retryable)->toBeFalse()
+        ->and($step->outcome?->attributes)->toBe(['url_appointment'])
+        ->and($step->outcome?->listingName)->toBe('locations/3');
+});
+
+it('records a dry run, a review and a failure as steps that wait for nothing', function (): void {
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, orphanShown());
+
+    $report = $orphans->check(1000 + 14 * DAY, orphanShown());
+
+    config()->set('aether-listings-management.modes.uams', 'dry-run');
+    $dry = orphanCloseDue(1000 + 14 * DAY, $report, orphanShown())[0];
+
+    config()->set('aether-listings-management.modes.uams', 'live');
+    $unnamed = new ListingIndex([['account' => 'accounts/102', 'listing' => ['storeCode' => 'jane_west']]]);
+    $review = orphanCloseDue(1000 + 14 * DAY, $report, $unnamed)[0];
+
+    orphanGoogle(403);
+    $error = orphanCloseDue(1000 + 14 * DAY, $report, orphanShown())[0];
+
+    expect([$dry->waiting, $dry->held, $dry->outcome?->written, $dry->outcome?->listingName])->toBe([false, null, false, 'locations/3'])
+        ->and([$review->waiting, $review->held, $review->outcome])->toBe([false, 'Closing needs review: 1 listings carry this store code', null])
+        ->and(orphanReasons([$review]))->toBe(['Closing needs review: 1 listings carry this store code'])
+        ->and([$error->waiting, $error->held, $error->outcome?->retryable, $error->outcome?->written, $error->outcome?->listingName])->toBe([false, null, false, false, 'locations/3']);
+});
+
+it('stops a run on a rate limit as a refusal, after logging the step', function (): void {
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, orphanShown());
+
+    $report = $orphans->check(1000 + 14 * DAY, orphanShown());
+    orphanGoogle(429);
+
+    try {
+        orphanCloseDue(1000 + 14 * DAY, $report, orphanShown());
+        $thrown = null;
+    } catch (RateLimitedException $rateLimitedException) {
+        $thrown = $rateLimitedException;
+    }
+
+    expect($thrown?->refused)->toBeTrue()
+        ->and(app(ActivityLog::class)->recent())->toHaveCount(1)
+        ->and(app(ActivityLog::class)->recent()[0])->toMatchArray(['action' => 'error']);
+});
+
+it('keeps a provider whose locations repeat or include something that is no id', function (): void {
+    orphanPlace(orphanJane(), ['clinical_locations-west', 'clinical_locations-west']);
+
+    expect(array_keys(app(ListingSyncEntries::class)->rows(orphanJane())))->toBe(['jane_west']);
+
+    orphanPlace(orphanJane(), [5, 'clinical_locations-east']);
+
+    expect(array_keys(app(ListingSyncEntries::class)->rows(orphanJane())))->toBe(['jane_east']);
+});
+
+it('leaves a provider without a row, and without a warning, where the site is not at its production address', function (): void {
+    config()->set('aether-listings-management.content.production_root', 'https://elsewhere.example.test');
+    $log = Log::spy();
+
+    expect(app(ListingSyncEntries::class)->rows(orphanJane()))->toBe([])
+        ->and(app(ListingSyncEntries::class)->rows(orphanWest()))->toHaveKey('west');
+    $log->shouldNotHaveReceived('warning');
 });

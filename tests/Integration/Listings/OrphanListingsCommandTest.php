@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -15,6 +17,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileOrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
 
@@ -23,7 +26,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Listings/OrphanListingsCommandTest.php
  */
-covers(OrphanListingsCommand::class, FileOrphanRecords::class);
+covers(OrphanListingsCommand::class, FileOrphanRecords::class, ServiceProvider::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -76,6 +79,14 @@ it('reports each orphan with the days left, and writes nothing for a report', fu
     expect($status)->toBe(0)
         ->and($output)->toBe("jane_west  uams  unpublished  since 2026-12-01  4 days left\n1 orphaned listing\n")
         ->and($google->writes())->toBe([]);
+
+    // Due, a report still closes nothing
+    unpublishedJane(15);
+    [$status, $output] = orphansByHand(['--report' => true]);
+
+    expect($status)->toBe(0)
+        ->and($output)->toBe("jane_west  uams  unpublished  since 2026-11-26  0 days left\n1 orphaned listing\n")
+        ->and(app(OrphanRecords::class)->orphans()['jane_west']['closed'])->toBeNull();
 });
 
 it('says so when nothing is orphaned', function (): void {
@@ -121,7 +132,7 @@ it('stops when Google refuses the request, and releases the lock', function (): 
     [$status, $output] = orphansByHand();
 
     expect($status)->toBe(1)
-        ->and($output)->toStartWith('Stopped: ')
+        ->and($output)->toStartWith('Stopped: ')->toContain('Denied')
         ->and(Cache::lock(ListingSyncRunner::LOCK, 1)->get())->toBeTrue();
 });
 
@@ -143,14 +154,41 @@ it('keeps listings and orphans apart, merges rows, and forgets one code from bot
 
     $records->remember(['a' => $row('a')]);
     $records->remember(['b' => $row('b')]);
-    $records->record(['a' => ['cause' => 'deleted', 'since' => 5, 'closed' => null]]);
+    $records->record(['a' => ['cause' => 'deleted', 'since' => 5, 'closed' => null], 'b' => ['cause' => 'unpublished', 'since' => 6, 'closed' => null]]);
     $records->remember(['c' => $row('c')]);
 
     expect(array_keys($records->listings()))->toBe(['a', 'b', 'c'])
-        ->and($records->orphans())->toBe(['a' => ['cause' => 'deleted', 'since' => 5, 'closed' => null]]);
+        ->and(array_keys($records->orphans()))->toBe(['a', 'b']);
 
     $records->forget('a');
 
     expect(array_keys($records->listings()))->toBe(['b', 'c'])
-        ->and($records->orphans())->toBe([]);
+        ->and($records->orphans())->toBe(['b' => ['cause' => 'unpublished', 'since' => 6, 'closed' => null]]);
+});
+
+it('prints a closed listing with its date, and each date', function (): void {
+    unpublishedJane(20);
+    app(OrphanRecords::class)->record(['jane_west' => ['cause' => 'unpublished', 'since' => Date::now()->getTimestamp() - 20 * 86400, 'closed' => Date::now()->getTimestamp() - 5 * 86400]]);
+
+    expect(orphansByHand(['--report' => true]))->toBe([0, "jane_west  uams  unpublished  since 2026-11-21  closed 2026-12-06\n1 orphaned listing\n"]);
+});
+
+it('schedules the closing daily at five, without overlap, once the credentials are complete', function (): void {
+    config()->set('aether-listings-management.sync.enabled', true);
+    $provider = app()->getProvider(ServiceProvider::class);
+    if (! $provider instanceof ServiceProvider) {
+        throw new RuntimeException('The add-on is not registered.');
+    }
+
+    $provider->bootAddon();
+    $events = array_values(array_filter(app(Schedule::class)->events(), static fn (Event $event): bool => str_contains((string) $event->command, 'listings-management:orphans')));
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->expression)->toBe('0 5 * * *')
+        ->and($events[0]->withoutOverlapping)->toBeTrue()
+        ->and($events[0]->filtersPass(app()))->toBeTrue();
+
+    config()->set('aether-listings-management.credentials', ['client_id' => '', 'client_secret' => '', 'refresh_token' => '']);
+
+    expect($events[0]->filtersPass(app()))->toBeFalse();
 });

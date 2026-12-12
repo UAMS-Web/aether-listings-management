@@ -40,6 +40,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Laravel\StateFile;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncListingEntry;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
@@ -52,7 +53,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Sync/ControlPanelTest.php
  */
-covers(SettingsController::class, ActivityController::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class, ListingSyncRunner::class, Permissions::class, Client::class);
+covers(SettingsController::class, ActivityController::class, OrphanListings::class, FileActivityLog::class, FileModeStore::class, StateFile::class, SyncStep::class, ServiceProvider::class, ListingSyncRunner::class, Permissions::class, Client::class);
 
 beforeEach(function (): void {
     ListingContent::site();
@@ -562,6 +563,8 @@ it('lists the orphaned listings on the activity page, filtered by silo, with the
         ->and(Values::arr(Values::arr($all['orphans'])[1] ?? null))->toMatchArray(['silo' => 'uams', 'cause' => 'unpublished', 'days_left' => 9, 'closed' => null])
         ->and(Values::arr(Values::arr($all['orphans'])[0] ?? null))->toMatchArray(['days_left' => 0, 'closed' => '2030-01-15'])
         ->and(array_column(Values::arr($ours['orphans']), 'store_code'))->toBe(['west'])
+        ->and(array_keys(Values::arr($ours['orphans'])))->toBe([0])
+        ->and(Values::arr(Values::arr($all['orphans'])[1] ?? null)['since'] ?? null)->toBe('2030-01-15')
         ->and($all['orphansUnreadable'])->toBeFalse();
 
     File::put(statePath('orphans.json'), 'not json');

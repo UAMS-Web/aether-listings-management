@@ -219,9 +219,12 @@ final readonly class OrphanListings
      */
     private function cause(array $row): ?string
     {
+        // `find()` answers with the contract, narrowed to the class the status is read from
         $found = Entries::find($row['location']);
+        // @pest-mutate-ignore: InstanceOfToTrue
         $location = $found instanceof Entry ? $found : null;
         $found = $row['provider'] === null ? null : Entries::find($row['provider']);
+        // @pest-mutate-ignore: InstanceOfToTrue
         $provider = $found instanceof Entry ? $found : null;
 
         foreach ([$location, $provider] as $entry) {

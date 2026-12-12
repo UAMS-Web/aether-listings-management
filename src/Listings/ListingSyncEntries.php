@@ -122,7 +122,7 @@ final readonly class ListingSyncEntries
                 }
             }
         } elseif ($entry->collectionHandle() === $this->content->providers) {
-            foreach (array_unique(array_filter(Values::arr($entry->get($this->content->providerLocations)), is_string(...))) as $id) {
+            foreach (array_filter(Values::arr($entry->get($this->content->providerLocations)), is_string(...)) as $id) {
                 $location = Entries::find($id);
                 if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations) {
                     $item = $this->providerItem($entry, $location, false);
@@ -147,6 +147,8 @@ final readonly class ListingSyncEntries
             $rows = $query->get();
 
             foreach (is_iterable($rows) ? $rows : [] as $entry) {
+                // Narrows the query's untyped rows for static analysis; the query returns only entries
+                // @pest-mutate-ignore: InstanceOfToTrue
                 if ($entry instanceof Entry && $entry->status() !== 'published') {
                     $entries[] = $entry;
                 }

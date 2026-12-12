@@ -515,6 +515,7 @@ it('lists the URL attributes of a listing by name, without the prefix, and none 
     ]]) : null);
 
     expect(clientWith($transport)->urlAttributes('locations/3'))->toBe(['url_appointment', 'url_menu'])
+        ->and($transport->apiRequests()[0]['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/3/attributes')
         ->and(clientWith(new FakeTransport)->urlAttributes('locations/3'))->toBe([]);
 });
 
@@ -524,7 +525,7 @@ it('clears attributes by sending each with no values and a mask naming exactly t
     $request = $transport->writes()[0];
 
     expect($request['method'])->toBe('PATCH')
-        ->and($request['url'])->toContain('/locations/3/attributes')->toContain('attributeMask='.rawurlencode('attributes/url_appointment,attributes/url_menu'))
+        ->and($request['url'])->toStartWith('https://mybusinessbusinessinformation.googleapis.com/v1/locations/3/attributes?')->toContain('attributeMask='.rawurlencode('attributes/url_appointment,attributes/url_menu'))
         ->and(json_decode((string) $request['body'], true))->toBe(['name' => 'locations/3/attributes', 'attributes' => [
             ['name' => 'attributes/url_appointment', 'values' => []],
             ['name' => 'attributes/url_menu', 'values' => []],
