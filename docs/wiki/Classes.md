@@ -89,7 +89,7 @@ These are in `Storage\`. The provider binds the database stores only while the m
 | Class | What it is for |
 | --- | --- |
 | `ReviewStore`, `DatabaseReviewStore`, `InMemoryReviewStore` | Review versions and workflow state. `save()` accepts reads in any order, through `ReviewMerge`; `deleteReply()` records a confirmed reply deletion; `conflicts()` and `resolveReply()` settle a doubted moderation state; `delete()` removes one review entirely; `purge()` removes expired versions. The in-memory store is for tests. |
-| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day. |
+| `MetricStore`, `DatabaseMetricStore`, `InMemoryMetricStore` | One figure per location, metric and day, and the days Google answered every metric for, which is how a day with no figure is told from a day never read. Coverage expires with the figures, and a purged day is not covered again while there is a retention limit. |
 | `StoredReview`, `ReviewState`, `DailyMetric` | The values the stores take and return. `ReviewState::awaitsReply()` says whether a review still wants a reply. |
 | `RetentionPolicy`, `RetentionSettings` | How many days a copy is kept, or no limit. `RetentionSettings` reads the Control Panel settings. |
 | `ReviewMerge`, `CopyHash`, `Timestamps`, `Models\` | Internal: which observation of a review wins, the name a purged copy is recognized by, the column form of times and the table records. |

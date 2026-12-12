@@ -19,7 +19,10 @@ const measure = (overrides = {}) => ({
     ...overrides,
 });
 
+const coverage = (overrides = {}) => ({ current: { complete: true }, previous: { complete: true }, comparable: true, summary: ['This period (2026-11-01 to 2026-11-03): every one of the 2 listings has every settled day.'], ...overrides });
+
 const report = (overrides = {}) => ({
+    coverage: coverage(),
     from: '2026-11-01',
     to: '2026-11-03',
     finalThrough: '2026-11-02',
@@ -82,6 +85,18 @@ describe('the statistics page', () => {
 
     it('says how the total changed from the previous period', () => {
         expect(page().get('figure p').text()).toContain('Up 100% from the previous period');
+    });
+
+    it('says how fully the listings are covered', () => {
+        expect(page().text()).toContain('every one of the 2 listings has every settled day.');
+    });
+
+    it('withholds the change from the previous period when the periods are not both covered', () => {
+        const wrapper = page({ report: report({ coverage: coverage({ comparable: false, summary: ['The change from the previous period is not shown, because the two periods are not both covered in full.'] }) }) });
+
+        expect(wrapper.get('figure p').text()).not.toContain('Up 100%');
+        expect(wrapper.get('figure p').text()).toContain('Not compared, because the two periods are not both covered in full');
+        expect(wrapper.text()).toContain('The change from the previous period is not shown');
     });
 
     it('requests the same page with a changed date, keeping the other filters', () => {

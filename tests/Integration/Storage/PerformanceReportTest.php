@@ -63,13 +63,19 @@ function statsListings(): array
  *
  * @param  list<ListingInfo>  $listings
  * @param  list<DailyMetric>  $figures
+ * @param  ?array<string, list<string>>  $cover  The days each listing was answered for, none for one left out; null covers every listing for every day.
+ * @param  ?InMemoryMetricStore  $store  The store to read, where a test has built one.
  */
-function statsReport(array $listings, array $figures): PerformanceReport
+function statsReport(array $listings, array $figures, ?array $cover = null, ?InMemoryMetricStore $store = null): PerformanceReport
 {
-    $store = new InMemoryMetricStore(new FixedRetention);
+    $store ??= new InMemoryMetricStore(new FixedRetention);
 
     foreach ($figures as $figure) {
         $store->save($figure, new DateTimeImmutable('2026-03-01'));
+    }
+
+    foreach ($listings as $listing) {
+        $store->cover($listing->listing, $cover === null ? PerformanceReport::days('2026-01-20', '2026-03-19') : ($cover[$listing->listing] ?? []), new DateTimeImmutable('2026-03-01'));
     }
 
     $directory = new class($listings) implements ListingDirectory
@@ -601,15 +607,35 @@ test('the page is routed behind the permission, and listed in the navigation beh
  * @param  list<DailyMetric>  $figures
  * @return list<list<string|null>> The rows of the file, header first.
  */
-function statsExport(UserContract $user, string $query = 'from=2026-03-01&to=2026-03-14', array $figures = []): array
+/**
+ * An export read as rows, the header first.
+ *
+ * @param  list<DailyMetric>  $figures
+ * @param  ?array<string, list<string>>  $cover
+ * @return list<list<string|null>>
+ */
+function statsExport(UserContract $user, string $query = 'from=2026-03-01&to=2026-03-14', array $figures = [], ?array $cover = null): array
 {
-    app()->instance(PerformanceReport::class, statsReport(statsListings(), $figures));
+    return statsExportParts($user, $query, $figures, $cover)['rows'];
+}
+
+/**
+ * An export read as its header and rows, and the coverage sentences below them.
+ *
+ * @param  list<DailyMetric>  $figures
+ * @param  ?array<string, list<string>>  $cover
+ * @return array{rows: list<list<string|null>>, notes: list<string>}
+ */
+function statsExportParts(UserContract $user, string $query = 'from=2026-03-01&to=2026-03-14', array $figures = [], ?array $cover = null): array
+{
+    app()->instance(PerformanceReport::class, statsReport(statsListings(), $figures, $cover));
     test()->actingAs($user);
 
     $response = test()->get(Values::str(cp_route('listings-management.performance.export')).'?'.$query)->assertOk();
-    $lines = array_filter(explode("\n", $response->streamedContent()), static fn (string $line): bool => $line !== '');
+    [$body, $notes] = explode("\n\nCoverage\n", $response->streamedContent(), 2) + ['', ''];
+    $parse = static fn (string $text): array => array_values(array_map(static fn (string $line): array => str_getcsv($line, ',', '"', ''), array_filter(explode("\n", $text), static fn (string $line): bool => $line !== '')));
 
-    return array_values(array_map(static fn (string $line): array => str_getcsv($line, ',', '"', ''), $lines));
+    return ['rows' => $parse($body), 'notes' => array_map(static fn (array $row): string => (string) $row[0], $parse($notes))];
 }
 
 test('an export has a header and the daily rows of the range', function (): void {
@@ -757,3 +783,129 @@ test('an export with no signed-in user is refused before any row is read', funct
 
     expect($thrown?->getStatusCode())->toBe(403);
 });
+
+test('two listings with a known zero and 12 show a complete total of 12, and a listing never read makes it partial', function (): void {
+    $figures = [statsMetric('locations/2', 'CALL_CLICKS', '2026-03-05', 12)];
+    $days = PerformanceReport::days('2026-03-01', '2026-03-14');
+    $query = statsQuery(compare: false, clinic: 'west');
+
+    $whole = statsReport(statsListings(), $figures, ['locations/1' => $days, 'locations/2' => $days])->build(statsSuper(), $query, $this->now);
+    $half = statsReport(statsListings(), $figures, ['locations/2' => $days])->build(statsSuper(), $query, $this->now);
+
+    expect(statsMeasure($whole, 'calls')['total'])->toBe(12)
+        ->and($whole['coverage']['current'])->toBe(['from' => '2026-03-01', 'to' => '2026-03-14', 'settledDays' => 13, 'listings' => 2, 'listingsCovered' => 2, 'gapDays' => [], 'complete' => true])
+        ->and($whole['coverage']['summary'])->toBe(['This period (2026-03-01 to 2026-03-14): every one of the 2 listings has every settled day.'])
+        ->and(statsMeasure($half, 'calls')['total'])->toBe(12)
+        ->and($half['coverage']['current']['listingsCovered'])->toBe(1)
+        ->and($half['coverage']['current']['complete'])->toBeFalse()
+        ->and($half['coverage']['current']['gapDays'])->toBe(PerformanceReport::days('2026-03-01', '2026-03-13'))
+        ->and($half['coverage']['summary'])->toBe(['This period (2026-03-01 to 2026-03-14): only 1 of 2 listings have every settled day. Figures are missing, not zero, for 2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05 and 8 more days.']);
+});
+
+test('days not yet final are left out of the coverage, so a period of only those has nothing to cover', function (): void {
+    $report = statsReport(statsListings(), [], [])->build(statsSuper(), statsQuery(from: '2026-03-14', to: '2026-03-20', compare: false), $this->now);
+
+    expect($report['coverage']['current']['settledDays'])->toBe(0)
+        ->and($report['coverage']['current']['gapDays'])->toBe([])
+        ->and($report['coverage']['current']['complete'])->toBeTrue();
+});
+
+test('the change from the previous period is withheld unless both periods are covered in full', function (array $cover, bool $shown): void {
+    $listings = [statsListings()[0]];
+    $days = array_values(array_filter($cover, is_string(...)));
+    $report = statsReport($listings, [statsMetric('locations/1', 'CALL_CLICKS', '2026-03-05', 3)], ['locations/1' => $days])->build(statsSuper(), statsQuery(from: '2026-03-08', to: '2026-03-14'), $this->now);
+
+    expect($report['coverage']['comparable'])->toBe($shown)
+        ->and($report['coverage']['previous']['from'] ?? null)->toBe('2026-03-01')
+        ->and(in_array('The change from the previous period is not shown, because the two periods are not both covered in full.', $report['coverage']['summary'], true))->toBe(! $shown);
+})->with([
+    'both covered' => [PerformanceReport::days('2026-03-01', '2026-03-14'), true],
+    'the earlier period expired' => [PerformanceReport::days('2026-03-08', '2026-03-14'), false],
+    'the recent period missing' => [PerformanceReport::days('2026-03-01', '2026-03-07'), false],
+]);
+
+test('a period whose days expired is a gap, and a purged day is not covered again while there is a limit', function (): void {
+    $store = new InMemoryMetricStore(new FixedRetention(30));
+    $store->cover('locations/1', PerformanceReport::days('2026-03-08', '2026-03-14'), new DateTimeImmutable('2026-03-01'));
+    $store->cover('locations/1', PerformanceReport::days('2026-03-01', '2026-03-07'), new DateTimeImmutable('2026-02-01'));
+    $store->purge(new DateTimeImmutable('2026-03-10'));
+
+    $build = fn (): array => statsReport([statsListings()[0]], [], [], $store)->build(statsSuper(), statsQuery(from: '2026-03-08', to: '2026-03-14'), $this->now);
+
+    $store->cover('locations/1', PerformanceReport::days('2026-03-01', '2026-03-07'), new DateTimeImmutable('2026-03-11'));
+
+    $previous = $build()['coverage']['previous'];
+
+    expect($previous['gapDays'] ?? null)->toBe(PerformanceReport::days('2026-03-01', '2026-03-07'))
+        ->and($build()['coverage']['comparable'])->toBeFalse();
+});
+
+test('a listing whose data arrives later completes the period', function (): void {
+    $store = new InMemoryMetricStore(new FixedRetention);
+    $build = fn (): array => statsReport(statsListings(), [], [], $store)->build(statsSuper(), statsQuery(compare: false, clinic: 'west'), $this->now);
+
+    $store->cover('locations/1', PerformanceReport::days('2026-03-01', '2026-03-14'), new DateTimeImmutable('2026-03-01'));
+
+    expect($build()['coverage']['current']['complete'])->toBeFalse();
+
+    $store->cover('locations/2', PerformanceReport::days('2026-03-01', '2026-03-14'), new DateTimeImmutable('2026-03-15'));
+
+    expect($build()['coverage']['current']['complete'])->toBeTrue();
+});
+
+test('a user who sees one of two listings gets the coverage of that one, and the export carries the same sentences', function (): void {
+    app()->instance(EntryScope::class, new InMemoryEntryScope(['scoped' => ['east']]));
+    $user = statsUser('scoped', 'view performance metrics', 'export performance metrics');
+    $cover = ['locations/3' => PerformanceReport::days('2026-03-01', '2026-03-14')];
+    $query = 'from=2026-03-01&to=2026-03-14&compare=0';
+
+    $dashboard = statsReport(statsListings(), [], $cover)->build($user, statsQuery(compare: false), $this->now);
+    $export = statsExportParts($user, $query, [], $cover);
+
+    expect($dashboard['coverage']['current']['listings'])->toBe(2)
+        ->and($dashboard['coverage']['current']['listingsCovered'])->toBe(1)
+        ->and($export['notes'])->toBe([...$dashboard['coverage']['summary'], 'Days after 2026-03-13 are not final, so this file leaves them out.'])
+        ->and($export['rows'])->toBe([['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value']]);
+});
+
+test('an export with no rows still says what it covers, and a totals export does too', function (): void {
+    $daily = statsExportParts(statsSuper(), 'from=2026-03-01&to=2026-03-14&clinic=west&compare=0', [], ['locations/1' => PerformanceReport::days('2026-03-01', '2026-03-14')]);
+    $totals = statsExportParts(statsSuper(), 'from=2026-03-01&to=2026-03-14&rollup=1&compare=0');
+
+    expect($daily['rows'])->toHaveCount(1)
+        ->and($daily['notes'][0])->toBe('This period (2026-03-01 to 2026-03-14): only 1 of 2 listings have every settled day. Figures are missing, not zero, for 2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05 and 8 more days.')
+        ->and($totals['rows'])->toBe([['Date', 'Measure', 'Value']])
+        ->and($totals['notes'][0])->toBe('This period (2026-03-01 to 2026-03-14): every one of the 4 listings has every settled day.');
+});
+
+test('a coverage sentence is written as text, so a spreadsheet does not run it', function (): void {
+    $stream = fopen('php://memory', 'w+b');
+    PerformanceExport::notes($stream ?: throw new RuntimeException('No stream.'), ['=1+1']);
+    rewind($stream);
+
+    expect(stream_get_contents($stream))->toBe("\nCoverage\n'=1+1\n");
+});
+
+it('lists the missing days in date order, whichever listing misses them', function (): void {
+    $listings = array_slice(statsListings(), 0, 2);
+    $days = PerformanceReport::days('2026-03-01', '2026-03-05');
+    $cover = ['locations/1' => array_values(array_diff($days, ['2026-03-04'])), 'locations/2' => array_values(array_diff($days, ['2026-03-02']))];
+
+    $period = statsReport($listings, [], $cover)->build(statsSuper(), statsQuery('2026-03-01', '2026-03-05', false), $this->now)['coverage']['current'];
+
+    expect($period['gapDays'])->toBe(['2026-03-02', '2026-03-04']);
+});
+
+it('names the missing days in full up to five, and counts the rest after that', function (int $missing, string $tail): void {
+    $listings = array_slice(statsListings(), 0, 1);
+    $days = PerformanceReport::days('2026-03-01', '2026-03-09');
+    $cover = ['locations/1' => array_slice($days, $missing)];
+
+    $summary = statsReport($listings, [], $cover)->build(statsSuper(), statsQuery('2026-03-01', '2026-03-09', false), $this->now)['coverage']['summary'][0];
+
+    expect($summary)->toBe('This period (2026-03-01 to 2026-03-09): only 0 of 1 listings have every settled day. Figures are missing, not zero, for '.$tail.'.');
+})->with([
+    'two' => [2, '2026-03-01, 2026-03-02'],
+    'five' => [5, '2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05'],
+    'six' => [6, '2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05 and 1 more days'],
+]);

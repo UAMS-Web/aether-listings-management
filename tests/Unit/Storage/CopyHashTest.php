@@ -23,3 +23,8 @@ it('names a metric value by its location, metric and day', function (): void {
     expect(CopyHash::metric(new DailyMetric('locations/1', 'CALL_CLICKS', '2026-01-02', 7)))
         ->toBe(hash('sha256', serialize(['metric', 'locations/1', 'CALL_CLICKS', '2026-01-02'])));
 });
+
+it('names a covered day by its location and day, apart from a metric value', function (): void {
+    expect(CopyHash::coverage('locations/1', '2026-01-02'))
+        ->toBe(hash('sha256', serialize(['coverage', 'locations/1', '2026-01-02'])));
+});
