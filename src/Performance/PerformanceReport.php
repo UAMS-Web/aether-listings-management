@@ -309,7 +309,7 @@ final readonly class PerformanceReport
             }
 
             foreach ($listing->serviceLines === [] ? [self::NO_LINE => 'No service line'] : array_combine($listing->serviceLines, $listing->serviceLines) as $id => $label) {
-                $lines[(string) $id] = $label;
+                $lines[$id] = $label;
             }
         }
 
