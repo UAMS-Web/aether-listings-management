@@ -17,7 +17,7 @@ const row = (overrides = {}) => ({
     reply: null,
     acknowledged: false,
     needsReply: true,
-    replyable: true,
+    canReply: true,
     ...overrides,
 });
 
@@ -128,9 +128,9 @@ describe('the reviews page', () => {
         expect(send(wrapper).attributes('disabled')).toBeUndefined();
 
         // Five characters of two bytes each fit; one more byte does not
-        await wrapper.get('textarea').setValue('ééééé');
+        await wrapper.get('textarea').setValue('é'.repeat(5));
         expect(send(wrapper).attributes('disabled')).toBeUndefined();
-        await wrapper.get('textarea').setValue('ééééé!');
+        await wrapper.get('textarea').setValue(`${'é'.repeat(5)}!`);
         expect(send(wrapper).attributes('disabled')).toBeDefined();
         await wrapper.get('textarea').setValue('  ');
         expect(send(wrapper).attributes('disabled')).toBeDefined();
@@ -185,7 +185,7 @@ describe('the reviews page', () => {
     });
 
     it('says why a reply cannot be sent to a listing with no known account', () => {
-        const wrapper = page({ list: { rows: [row({ replyable: false })], total: 1, page: 1, pages: 1 } });
+        const wrapper = page({ list: { rows: [row({ canReply: false })], total: 1, page: 1, pages: 1 } });
 
         expect(button(wrapper, 'Write a reply')).toBeUndefined();
         expect(wrapper.text()).toContain('until the next review sweep');

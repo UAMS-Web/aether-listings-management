@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\CP\Navigation\Nav as Navigation;
@@ -13,6 +14,7 @@ use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
+use Symfony\Component\HttpFoundation\Response;
 use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\Access\InMemoryEntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
@@ -49,7 +51,7 @@ const PAGE_WORKER = [...PAGE_REPLIER, 'acknowledge reviews', 'flag reviews as ne
 /**
  * Sign in a user holding only these permissions, limited to these entries.
  *
- * @param  list<string>  $permissions
+ * @param  array<array-key, mixed>  $permissions  Permission names.
  * @param  ?list<string>  $entries  Null for no limit.
  */
 function reviewer(array $permissions, ?array $entries = null): FileUser
@@ -62,11 +64,12 @@ function reviewer(array $permissions, ?array $entries = null): FileUser
     }
 
     $role->handle('reviewer');
-    $role->permissions(['access cp', ...$permissions]);
+    $role->permissions(['access cp', ...array_values(array_filter($permissions, is_string(...)))]);
     Role::shouldReceive('find')->andReturn($role);
     $user->id('reviewer');
     $user->email('reviewer@example.com');
     $user->assignRole('reviewer');
+
     app()->instance(EntryScope::class, new InMemoryEntryScope(['reviewer' => $entries]));
     test()->actingAs($user);
 
@@ -80,7 +83,7 @@ function reviewer(array $permissions, ?array $entries = null): FileUser
  */
 function onPage(string $id, array $with = []): void
 {
-    app(ReviewStore::class)->save(new StoredReview(...[
+    app(ReviewStore::class)->save(app()->make(StoredReview::class, [
         'location' => 'locations/2',
         'reviewId' => $id,
         'rating' => 4,
@@ -160,9 +163,10 @@ function written(FakeTransport $transport): array
 }
 
 /**
- * @param  array<string, mixed>  $data
+ * @param  array<array-key, mixed>  $data
+ * @return TestResponse<Response>
  */
-function act(string $action, array $data = [], string $id = 'r1'): Illuminate\Testing\TestResponse
+function act(string $action, array $data = [], string $id = 'r1'): TestResponse
 {
     return test()->from(Values::str(cp_route('listings-management.reviews')))
         ->post(Values::str(cp_route('listings-management.reviews.'.$action)), ['location' => 'locations/2', 'review' => $id, ...$data]);
@@ -171,7 +175,7 @@ function act(string $action, array $data = [], string $id = 'r1'): Illuminate\Te
 /**
  * The same action asked for as JSON, where a refusal is a 403 and not the Control Panel's redirect.
  *
- * @param  array<string, mixed>  $data
+ * @param  array<array-key, mixed>  $data
  */
 function refused(string $action, array $data = [], string $id = 'r1'): void
 {
@@ -302,7 +306,7 @@ test('a row carries the review, its reply and its state', function (): void {
         'reply' => ['comment' => 'Thank you', 'state' => 'REJECTED', 'violation' => 'PII'],
         'acknowledged' => false,
         'needsReply' => false,
-        'replyable' => false,
+        'canReply' => false,
     ])->and(Values::arr($rows[1])['reviewer'])->toBeNull()
         ->and(Values::arr($rows[1])['comment'])->toBeNull()
         ->and(Values::arr($rows[1])['providerTitle'])->toBeNull()

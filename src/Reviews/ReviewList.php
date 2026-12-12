@@ -9,12 +9,14 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Statamic\Contracts\Auth\User;
-use Statamic\Contracts\Entries\Entry;
+use Statamic\Entries\Entry;
 use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewQuery;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
 
 /**
@@ -80,6 +82,10 @@ final class ReviewList
         return $options;
     }
 
+    /**
+     * @param  Builder<ReviewVersionRecord>  $reviews
+     * @return Builder<ReviewVersionRecord>
+     */
     private function narrow(Builder $reviews, ReviewFilters $filters): Builder
     {
         $reviews
@@ -133,6 +139,7 @@ final class ReviewList
     }
 
     /**
+     * @param  LengthAwarePaginator<int, ReviewVersionRecord>  $found
      * @return list<array<string, mixed>>
      */
     private function rows(LengthAwarePaginator $found): array
@@ -145,7 +152,7 @@ final class ReviewList
             $review = $this->store->find($location, $id);
 
             // Purged or deleted since the page was read
-            if ($review === null) {
+            if (! $review instanceof StoredReview) {
                 continue;
             }
 
@@ -165,9 +172,9 @@ final class ReviewList
                     'state' => $review->replyState,
                     'violation' => $review->replyPolicyViolation,
                 ],
-                'acknowledged' => $state->acknowledgedAt !== null,
+                'acknowledged' => $state->acknowledgedAt instanceof \DateTimeImmutable,
                 'needsReply' => $state->awaitsReply($review),
-                'replyable' => $this->accounts->of($location) !== null,
+                'canReply' => $this->accounts->of($location) !== null,
             ];
         }
 

@@ -135,13 +135,13 @@ const state = (reply) => {
             <div class="mt-3 flex flex-wrap gap-2">
                 <Button v-if="can.acknowledge && !row.acknowledged" text="Mark as acknowledged" :disabled="busy" @click="post(row, acknowledgeUrl, {})" />
                 <Button v-if="can.flag" :text="row.needsReply ? 'Mark as needing no reply' : 'Flag as needing a reply'" :disabled="busy" @click="post(row, flagUrl, { needs_reply: !row.needsReply })" />
-                <template v-if="can.reply && row.replyable">
+                <template v-if="can.reply && row.canReply">
                     <Button v-if="open !== key(row)" :text="row.reply ? 'Edit reply' : 'Write a reply'" :disabled="busy" @click="start(row)" />
                     <Button v-if="row.reply && confirming !== key(row)" text="Delete reply" :disabled="busy" @click="confirming = key(row)" />
                 </template>
             </div>
 
-            <p v-if="can.reply && !row.replyable" class="mt-2 text-sm">A reply cannot be sent until the next review sweep records which Google account this listing belongs to.</p>
+            <p v-if="can.reply && !row.canReply" class="mt-2 text-sm">A reply cannot be sent until the next review sweep records which Google account this listing belongs to.</p>
 
             <div v-if="confirming === key(row)" class="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Confirm deletion">
                 <span class="text-sm">Delete the public reply from Google?</span>
@@ -149,7 +149,7 @@ const state = (reply) => {
                 <Button text="Keep it" :disabled="busy" @click="confirming = ''" />
             </div>
 
-            <form v-if="can.reply && row.replyable && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
+            <form v-if="can.reply && row.canReply && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
                 <Alert variant="warning" :text="guardrail.warning" />
                 <label class="mt-2 flex flex-col text-sm">
                     Your reply

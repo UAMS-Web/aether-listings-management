@@ -74,7 +74,7 @@ final class ReviewsController extends CpController
 
         $comment = Values::str($request->input('comment'));
         $name = $this->name($review, $accounts);
-        $by = Values::str($user->id());
+        $by = Values::str($user->getAuthIdentifier());
 
         $guardrail->record($review, $by, $comment, $this->now());
 
@@ -87,7 +87,7 @@ final class ReviewsController extends CpController
         $review = $this->review($request, $store);
         $policy->replyDirectly($user, $review)->authorize();
 
-        return $this->answer($replies->delete($this->name($review, $accounts), by: Values::str($user->id())));
+        return $this->answer($replies->delete($this->name($review, $accounts), by: Values::str($user->getAuthIdentifier())));
     }
 
     public function acknowledge(Request $request, ReviewStore $store, ReviewPolicy $policy): RedirectResponse
@@ -96,7 +96,7 @@ final class ReviewsController extends CpController
         $review = $this->review($request, $store);
         $policy->acknowledge($user, $review)->authorize();
 
-        $store->saveState($review->location, $review->reviewId, $store->state($review->location, $review->reviewId)->acknowledge(Values::str($user->id()), $this->now()));
+        $store->saveState($review->location, $review->reviewId, $store->state($review->location, $review->reviewId)->acknowledge(Values::str($user->getAuthIdentifier()), $this->now()));
         Toast::success('Review marked as acknowledged.');
 
         return back();
@@ -111,7 +111,7 @@ final class ReviewsController extends CpController
         $request->validate(['needs_reply' => ['required', 'boolean']]);
         $needsReply = $request->boolean('needs_reply');
 
-        $store->saveState($review->location, $review->reviewId, $store->state($review->location, $review->reviewId)->flag($needsReply, Values::str($user->id()), $this->now()));
+        $store->saveState($review->location, $review->reviewId, $store->state($review->location, $review->reviewId)->flag($needsReply, Values::str($user->getAuthIdentifier()), $this->now()));
         Toast::success($needsReply ? 'Review flagged as needing a reply.' : 'Review marked as not needing a reply.');
 
         return back();
@@ -132,7 +132,7 @@ final class ReviewsController extends CpController
         $review = $store->find(Values::str($request->input('location')), Values::str($request->input('review')));
 
         // Not told apart from a review outside the user's scope
-        abort_if($review === null, 403);
+        abort_if(! $review instanceof StoredReview, 403);
 
         return $review;
     }
