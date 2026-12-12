@@ -118,8 +118,7 @@ it('names a refusal from Google', function (): void {
     $result = setupOn($transport)->ensure('accounts/2');
 
     expect($result->status)->toBe(SetupStatus::Failed)
-        ->and($result->message)->toContain('Google refused the notification setting for accounts/2:')
-        ->and($result->message)->toContain('Permission denied');
+        ->and($result->message)->toBe('Google refused the notification setting for accounts/2: Google API GET failed (403): Permission denied');
 });
 
 it('reports a setting that did not read back as wanted', function (): void {
