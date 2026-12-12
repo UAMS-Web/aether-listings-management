@@ -29,6 +29,11 @@ return [
     */
     'reviews' => [
         'enabled' => env('BUSINESS_PROFILE_REVIEWS_ENABLED', false),
+        // Where a rate-limited reply waits to be sent again; null takes the default connection and queue
+        'queue' => [
+            'connection' => env('BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION'),
+            'name' => env('BUSINESS_PROFILE_REVIEWS_QUEUE'),
+        ],
     ],
     'performance' => [
         'enabled' => env('BUSINESS_PROFILE_PERFORMANCE_ENABLED', false),

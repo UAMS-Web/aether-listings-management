@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
+
+use DateTimeImmutable;
+use Exception;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewReply;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+
+/**
+ * Post, replace and delete the public reply to a review, and keep the stored review in step.
+ *
+ * Every refusal comes back as a result a person can read, never as an exception. A
+ * reply Google took is read back from the review list, because `reviews.get` leaves
+ * out the reply's moderation state.
+ */
+final readonly class ReviewReplies
+{
+    /** The most bytes Google takes in a reply (`ReviewReply.comment`). */
+    public const int MAX_BYTES = 4096;
+
+    /** The seconds before each queued retry of a rate-limited attempt. */
+    public const array BACKOFF_SECONDS = [60, 120, 300, 600, 900];
+
+    /** The seconds before the retry of an attempt refused for a per-day quota. */
+    public const int DAILY_BACKOFF_SECONDS = 3600;
+
+    /** The reviews read per page when the reply is read back. */
+    private const int READ_BACK_PAGE_SIZE = 50;
+
+    /** The pages of a listing's reviews read before the reply is taken from Google's own answer. */
+    private const int READ_BACK_PAGES = 3;
+
+    /**
+     * @param  ReviewsGateway  $reviews  Sends the reply and reads it back.
+     * @param  ReviewStore  $store  The stored reviews.
+     */
+    public function __construct(private ReviewsGateway $reviews, private ReviewStore $store) {}
+
+    /**
+     * Post a reply to a review, replacing any there is.
+     *
+     * @param  string  $review  The review's resource name, `accounts/1/locations/2/reviews/3`.
+     * @param  string  $comment  The reply text.
+     * @param  int  $attempt  Which try this is.
+     * @param  bool  $queue  Whether a rate-limited attempt is queued again here; a queued retry passes false and queues itself.
+     */
+    public function post(string $review, string $comment, int $attempt = 1, bool $queue = true): ReplyResult
+    {
+        $parts = self::parts($review);
+
+        if ($parts === null) {
+            return self::invalid(ReplyAction::Post, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
+        }
+
+        // Nothing is sent for a reply Google would refuse for its length or for having no text
+        if (trim($comment) === '') {
+            return self::invalid(ReplyAction::Post, 'The reply has no text.');
+        }
+
+        if (strlen($comment) > self::MAX_BYTES) {
+            return self::invalid(ReplyAction::Post, sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), self::MAX_BYTES));
+        }
+
+        try {
+            $sent = $this->reviews->updateReply($review, $comment);
+        } catch (ApiException $apiException) {
+            return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue);
+        }
+
+        $reply = $this->readBack($parts, $sent);
+        $stored = $this->keep($parts, $reply);
+
+        if ($reply->state === 'REJECTED') {
+            $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
+
+            return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
+        }
+
+        $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
+
+        return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+    }
+
+    /**
+     * Delete the reply to a review.
+     *
+     * @param  string  $review  The review's resource name, `accounts/1/locations/2/reviews/3`.
+     * @param  int  $attempt  Which try this is.
+     * @param  bool  $queue  Whether a rate-limited attempt is queued again here.
+     */
+    public function delete(string $review, int $attempt = 1, bool $queue = true): ReplyResult
+    {
+        $parts = self::parts($review);
+
+        if ($parts === null) {
+            return self::invalid(ReplyAction::Delete, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
+        }
+
+        try {
+            $this->reviews->deleteReply($review);
+        } catch (ApiException $apiException) {
+            return $this->failed(ReplyAction::Delete, $apiException, $parts, $review, null, $attempt, $queue);
+        }
+
+        $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
+
+        return new ReplyResult(ReplyAction::Delete, ReplyStatus::Deleted, 'Google deleted the reply.', null, true);
+    }
+
+    /**
+     * The seconds to wait before a retry.
+     *
+     * @param  int  $attempt  The try that was just refused, counting from 1.
+     * @param  bool  $daily  Whether Google refused for a per-day quota.
+     */
+    public static function backoff(int $attempt, bool $daily = false): int
+    {
+        if ($daily) {
+            return self::DAILY_BACKOFF_SECONDS;
+        }
+
+        return self::BACKOFF_SECONDS[min(max($attempt, 1), count(self::BACKOFF_SECONDS)) - 1];
+    }
+
+    /**
+     * A review's name taken apart.
+     *
+     * @return ?array{account: string, location: string, id: string}
+     */
+    private static function parts(string $review): ?array
+    {
+        if (preg_match('~\A(accounts/[0-9]+)/(locations/[0-9]+)/reviews/([^/\s]+)\z~', $review, $match) !== 1) {
+            return null;
+        }
+
+        return ['account' => $match[1], 'location' => $match[2], 'id' => $match[3]];
+    }
+
+    private static function invalid(ReplyAction $action, string $message): ReplyResult
+    {
+        return new ReplyResult($action, ReplyStatus::Invalid, $message);
+    }
+
+    /**
+     * Turn a failure into a result, queueing the attempt again where a rate limit caused it.
+     *
+     * @param  array{account: string, location: string, id: string}  $parts
+     */
+    private function failed(ReplyAction $action, ApiException $failure, array $parts, string $review, ?string $comment, int $attempt, bool $queue): ReplyResult
+    {
+        if ($failure instanceof RateLimitedException) {
+            $wait = self::backoff($attempt, $failure->daily);
+
+            if ($queue) {
+                RetryReviewReply::again($action, $review, $comment, $attempt + 1, $wait);
+            }
+
+            return new ReplyResult($action, ReplyStatus::Retry, 'Google asked to slow down, so the attempt will be retried in '.$wait.' seconds.', retryIn: $wait);
+        }
+
+        if ($failure instanceof UnavailableException) {
+            return new ReplyResult($action, ReplyStatus::Unavailable, 'Google could not be reached or turned the sign-in down: '.$failure->getMessage());
+        }
+
+        // The reason Google gives rides in the message, taken from the error's details
+        if (str_contains($failure->getMessage(), 'LOCATION_VERIFICATION_REQUIRED')) {
+            return new ReplyResult($action, ReplyStatus::Unverified, 'This Business Profile is not verified ('.$parts['location'].'), so Google does not take replies for it. Verify the profile, then send the reply again.');
+        }
+
+        return new ReplyResult($action, ReplyStatus::Refused, 'Google refused the '.$action->value.': '.$failure->getMessage());
+    }
+
+    /**
+     * The reply with the state and policy violation Google holds for it.
+     *
+     * Falls back to Google's own answer to the write where the review is not on the
+     * first pages of its listing's reviews, or the list cannot be read.
+     *
+     * @param  array{account: string, location: string, id: string}  $parts
+     */
+    private function readBack(array $parts, ReviewReply $sent): ReviewReply
+    {
+        $token = null;
+
+        try {
+            for ($page = 0; $page < self::READ_BACK_PAGES; $page++) {
+                $reviews = $this->reviews->page($parts['account'], $parts['location'], $token, self::READ_BACK_PAGE_SIZE);
+
+                foreach ($reviews->reviews as $review) {
+                    if ($review->reviewId === $parts['id'] && $review->reply instanceof ReviewReply) {
+                        return $review->reply;
+                    }
+                }
+
+                if ($reviews->nextPageToken === '') {
+                    break;
+                }
+
+                $token = $reviews->nextPageToken;
+            }
+        } catch (ApiException $apiException) {
+            Log::warning('The reply to '.$parts['location'].'/reviews/'.$parts['id'].' was sent, but its state could not be read back: '.$apiException->getMessage());
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Put the reply on the stored review.
+     *
+     * @param  array{account: string, location: string, id: string}  $parts
+     * @return bool Whether the review is stored and now carries the reply.
+     */
+    private function keep(array $parts, ReviewReply $reply): bool
+    {
+        $held = $this->store->find($parts['location'], $parts['id']);
+
+        if (! $held instanceof StoredReview) {
+            return false;
+        }
+
+        $from = new StoredReview(
+            $held->location,
+            $held->reviewId,
+            $held->rating,
+            $held->createdAt,
+            $held->updatedAt,
+            replyComment: $reply->comment,
+            replyUpdatedAt: $this->time($reply->updateTime),
+            replyState: $reply->state,
+            replyPolicyViolation: $reply->policyViolation,
+            replyUpdatedNanos: preg_match('/\.\d{6}(\d{1,3})/', (string) $reply->updateTime, $match) === 1 ? (int) str_pad($match[1], 3, '0') : 0,
+        );
+
+        return $this->store->save($held->withReply($from), $this->now());
+    }
+
+    private function time(?string $text): ?DateTimeImmutable
+    {
+        if ($text === null) {
+            return null;
+        }
+
+        try {
+            return new DateTimeImmutable($text);
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    private function now(): DateTimeImmutable
+    {
+        return DateTimeImmutable::createFromInterface(Date::now());
+    }
+}
