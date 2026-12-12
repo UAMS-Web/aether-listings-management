@@ -11,9 +11,14 @@ use Statamic\CP\Navigation\Nav as Navigation;
 use Statamic\CP\Navigation\NavItem;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
+use Statamic\Facades\Addon;
 use Statamic\Facades\CP\Nav;
 use Statamic\Facades\Permission;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 
@@ -54,22 +59,23 @@ it('lists every page in the navigation, each behind its permission', function ()
     ]);
 });
 
-it('routes every page and action behind its permission', function (string $name, string $permission): void {
+it('routes every page and action to its controller, behind its permission', function (string $name, string $permission, string $controller, string $method): void {
     $route = Route::getRoutes()->getByName('statamic.cp.listings-management.'.$name);
 
-    expect($route?->gatherMiddleware())->toContain('can:'.$permission);
+    expect($route?->gatherMiddleware())->toContain('can:'.$permission)
+        ->and($route?->getActionName())->toBe($controller.'@'.$method);
 })->with([
-    ['settings', 'manage listing sync'],
-    ['settings.update', 'manage listing sync'],
-    ['queue-all', 'manage listing sync'],
-    ['activity', 'manage listing sync'],
-    ['reviews', 'view reviews'],
-    ['reviews.reply', 'view reviews'],
-    ['reviews.delete-reply', 'view reviews'],
-    ['reviews.acknowledge', 'view reviews'],
-    ['reviews.flag', 'view reviews'],
-    ['performance', 'view performance metrics'],
-    ['performance.export', 'export performance metrics'],
+    ['settings', 'manage listing sync', SettingsController::class, 'edit'],
+    ['settings.update', 'manage listing sync', SettingsController::class, 'update'],
+    ['queue-all', 'manage listing sync', SettingsController::class, 'queueAll'],
+    ['activity', 'manage listing sync', ActivityController::class, 'index'],
+    ['reviews', 'view reviews', ReviewsController::class, 'index'],
+    ['reviews.reply', 'view reviews', ReviewsController::class, 'reply'],
+    ['reviews.delete-reply', 'view reviews', ReviewsController::class, 'deleteReply'],
+    ['reviews.acknowledge', 'view reviews', ReviewsController::class, 'acknowledge'],
+    ['reviews.flag', 'view reviews', ReviewsController::class, 'flag'],
+    ['performance', 'view performance metrics', PerformanceController::class, 'index'],
+    ['performance.export', 'export performance metrics', PerformanceController::class, 'export'],
 ]);
 
 it('registers the commands, the schedule, the permissions and the sync listener', function (): void {
@@ -90,6 +96,8 @@ it('registers the commands, the schedule, the permissions and the sync listener'
         ->and($purge?->filtersPass(app()))->toBeTrue()
         ->and($event('listings-management:sweep-reviews')?->expiresAt)->toBe(55)
         ->and($event('listings-management:sync-metrics')?->expression)->toBe('0 6 * * *');
+
+    expect(Addon::get('uams-web/aether-listings-management')->hasSettingsBlueprint())->toBeTrue();
 
     Permission::boot();
 
