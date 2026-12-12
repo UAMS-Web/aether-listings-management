@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 use Statamic\Facades\User;
 use Statamic\Http\Controllers\CP\CpController;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -67,16 +68,11 @@ final class PerformanceController extends CpController
         $name = sprintf('listing-statistics-%s-to-%s%s.csv', $query->from, $query->to, $rollup ? '-totals' : '');
 
         return response()->streamDownload(static function () use ($rollup, $rows): void {
-            $stream = fopen('php://output', 'wb');
-
-            if ($stream === false) {
-                return;
-            }
+            $stream = fopen('php://output', 'wb') ?: throw new RuntimeException('The response cannot be written.');
 
             $rollup
                 ? PerformanceExport::write($stream, PerformanceExport::ROLLUP_HEADER, PerformanceExport::rollup($rows))
                 : PerformanceExport::write($stream, PerformanceExport::DAILY_HEADER, $rows);
-            fclose($stream);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

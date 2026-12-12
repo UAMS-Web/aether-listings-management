@@ -50,6 +50,7 @@ final class PerformanceExport
      */
     public static function rollup(iterable $rows): array
     {
+        /** @var array<string, array<string, int>> $totals */
         $totals = [];
 
         foreach ($rows as $row) {
@@ -63,7 +64,7 @@ final class PerformanceExport
             ksort($measures);
 
             foreach ($measures as $measure => $total) {
-                $rolled[] = [(string) $day, (string) $measure, $total];
+                $rolled[] = [$day, $measure, $total];
             }
         }
 

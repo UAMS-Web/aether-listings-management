@@ -13,6 +13,7 @@ use Statamic\CP\Navigation\NavItem;
 use Statamic\Facades\CP\Nav;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Access;
 use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\Access\InMemoryEntryScope;
@@ -743,4 +744,16 @@ test('a long export is written a row at a time', function (): void {
     rewind($stream);
 
     expect(stream_get_contents($stream))->toBe("H\n2026-03-01,a,,location,,Calls,1\n");
+});
+
+test('an export with no signed-in user is refused before any row is read', function (): void {
+    $thrown = null;
+
+    try {
+        app(PerformanceController::class)->export(Request::create('/'), statsReport(statsListings(), []));
+    } catch (HttpException $httpException) {
+        $thrown = $httpException;
+    }
+
+    expect($thrown?->getStatusCode())->toBe(403);
 });
