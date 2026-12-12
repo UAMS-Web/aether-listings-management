@@ -32,6 +32,9 @@ final readonly class PerformanceQuery
     public function __construct(
         public string $from,
         public string $to,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: TrueToFalse
         public bool $compare = true,
         public string $clinic = '',
         public string $provider = '',
@@ -48,13 +51,11 @@ final readonly class PerformanceQuery
     public static function fromRequest(Request $request, DateTimeImmutable $today): self
     {
         $utc = new DateTimeZone('UTC');
-        $last = $today->setTimezone($utc)->modify('-'.PerformanceReport::LAG_DAYS.' days')->setTime(0, 0);
+        $last = $today->setTimezone($utc)->modify('-'.PerformanceReport::LAG_DAYS.' days');
         $to = self::day($request->query('to')) ?? $last->format('Y-m-d');
         $from = self::day($request->query('from')) ?? new DateTimeImmutable($to, $utc)->modify('-'.(self::DEFAULT_DAYS - 1).' days')->format('Y-m-d');
 
-        if ($from > $to) {
-            [$from, $to] = [$to, $from];
-        }
+        [$from, $to] = [min($from, $to), max($from, $to)];
 
         // A longer range is cut to its latest days
         $earliest = new DateTimeImmutable($to, $utc)->modify('-'.(self::MOST_DAYS - 1).' days')->format('Y-m-d');
@@ -122,9 +123,7 @@ final readonly class PerformanceQuery
      */
     private function length(): int
     {
-        $utc = new DateTimeZone('UTC');
-
-        return (int) new DateTimeImmutable($this->from, $utc)->diff(new DateTimeImmutable($this->to, $utc))->days + 1;
+        return count(PerformanceReport::days($this->from, $this->to));
     }
 
     /**

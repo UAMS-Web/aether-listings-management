@@ -17,6 +17,9 @@ final class CountingMetricStore implements MetricStore
 
     public int $zeros = 0;
 
+    /** @var list<int> How many locations each range read asked for. */
+    public array $ranges = [];
+
     public function __construct(private readonly MetricStore $store) {}
 
     public function save(DailyMetric $metric, DateTimeImmutable $now): bool
@@ -39,6 +42,8 @@ final class CountingMetricStore implements MetricStore
 
     public function range(array $locations, string $from, string $to): array
     {
+        $this->ranges[] = count($locations);
+
         return $this->store->range($locations, $from, $to);
     }
 

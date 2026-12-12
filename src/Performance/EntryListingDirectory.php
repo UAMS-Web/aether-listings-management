@@ -35,7 +35,17 @@ final readonly class EntryListingDirectory implements ListingDirectory
             ];
         }
 
-        $entries = $this->entries(array_values(array_filter(array_unique([...array_column($rows, 'location'), ...array_column($rows, 'provider')]), is_string(...))));
+        $ids = [];
+
+        foreach ($rows as $row) {
+            foreach ([$row['location'], $row['provider']] as $id) {
+                if ($id !== null) {
+                    $ids[$id] = $id;
+                }
+            }
+        }
+
+        $entries = $this->entries($ids);
         $titles = [];
         $listings = [];
 
@@ -71,19 +81,15 @@ final readonly class EntryListingDirectory implements ListingDirectory
     /**
      * The published or draft entries with these ids, by id.
      *
-     * @param  list<string>  $ids
-     * @return array<string, Entry>
+     * @param  array<string, string>  $ids  Each id once.
+     * @return array<string, mixed> The entry, or null where there is none, by id.
      */
     private function entries(array $ids): array
     {
         $found = [];
 
         foreach ($ids as $id) {
-            $entry = Entries::find($id);
-
-            if ($entry instanceof Entry) {
-                $found[$id] = $entry;
-            }
+            $found[$id] = Entries::find($id);
         }
 
         return $found;

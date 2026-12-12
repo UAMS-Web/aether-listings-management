@@ -78,8 +78,8 @@ final readonly class PerformanceReport
      */
     public function build(User $user, PerformanceQuery $query, DateTimeImmutable $today): array
     {
-        $visible = array_values(array_filter($this->directory->listings(), fn (ListingInfo $listing): bool => $this->access->covers($user, $listing->locationEntryId, $listing->providerEntryId)));
-        $chosen = array_values(array_filter($visible, $query->keeps(...)));
+        $visible = self::where($this->directory->listings(), fn (ListingInfo $listing): bool => $this->access->covers($user, $listing->locationEntryId, $listing->providerEntryId));
+        $chosen = self::where($visible, $query->keeps(...));
 
         $finalThrough = self::finalThrough($chosen, $today);
         $days = self::days($query->from, $query->to);
@@ -104,9 +104,9 @@ final readonly class PerformanceReport
             'previousFrom' => $query->compare ? $query->previousFrom() : null,
             'previousTo' => $query->compare ? $query->previousTo() : null,
             'finalThrough' => $finalThrough,
-            'provisionalDays' => array_values(array_filter($days, static fn (string $day): bool => $day > $finalThrough)),
+            'provisionalDays' => self::where($days, static fn (string $day): bool => $day > $finalThrough),
             'listings' => count($chosen),
-            'unread' => count(array_filter($chosen, static fn (ListingInfo $listing): bool => $listing->readThrough === null)),
+            'unread' => count(self::where($chosen, static fn (ListingInfo $listing): bool => $listing->readThrough === null)),
             'measures' => $this->measures($chosen, $perListing, $days, $previousDays, $finalThrough),
             'clinics' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->locationEntryId ?? '' => $listing->clinic]),
             'serviceLines' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => $listing->serviceLines === []
@@ -129,7 +129,7 @@ final readonly class PerformanceReport
      */
     public function rows(User $user, PerformanceQuery $query, DateTimeImmutable $today): iterable
     {
-        $chosen = array_values(array_filter($this->directory->listings(), fn (ListingInfo $listing): bool => $this->access->covers($user, $listing->locationEntryId, $listing->providerEntryId) && $query->keeps($listing)));
+        $chosen = self::where($this->directory->listings(), fn (ListingInfo $listing): bool => $this->access->covers($user, $listing->locationEntryId, $listing->providerEntryId) && $query->keeps($listing));
         $finalThrough = self::finalThrough($chosen, $today);
 
         foreach (array_chunk($chosen, 200) as $chunk) {
@@ -263,6 +263,28 @@ final readonly class PerformanceReport
         usort($rows, static fn (array $a, array $b): int => strcasecmp($a['label'], $b['label']));
 
         return $rows;
+    }
+
+    /**
+     * The items a test keeps, in order and numbered from zero.
+     *
+     * @template T
+     *
+     * @param  list<T>  $items
+     * @param  callable(T): bool  $keep
+     * @return list<T>
+     */
+    private static function where(array $items, callable $keep): array
+    {
+        $kept = [];
+
+        foreach ($items as $item) {
+            if ($keep($item)) {
+                $kept[] = $item;
+            }
+        }
+
+        return $kept;
     }
 
     /**
