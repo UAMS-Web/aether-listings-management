@@ -110,7 +110,7 @@ final readonly class MetricSync
             foreach ($synced['listings'] as $name => $listing) {
                 MetricSyncRecord::query()->updateOrCreate(
                     ['listing' => $name],
-                    ['account' => $listing['account'], 'status' => self::PENDING, 'reason' => null] + ($backfill ? ['read_through' => null] : []),
+                    ['account' => $listing['account'], 'status' => self::PENDING, 'reason' => null, 'location_entry_id' => $listing['location_entry_id'], 'provider_entry_id' => $listing['provider_entry_id']] + ($backfill ? ['read_through' => null] : []),
                 );
             }
         });

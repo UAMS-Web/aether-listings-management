@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
@@ -170,4 +171,30 @@ test('a figure that comes back keeps its first retention date', function (): voi
     syncMetrics(['--backfill' => true]);
 
     expect(figures())->toBe([]);
+});
+
+test('planning records the entries each listing belongs to and keeps them across a run', function (): void {
+    metricSync()->plan();
+
+    expect(MetricSyncRecord::query()->value('location_entry_id'))->toBe('entry-1')
+        ->and(MetricSyncRecord::query()->value('provider_entry_id'))->toBeNull();
+
+    MetricSyncRecord::query()->update(['location_entry_id' => 'old']);
+    metricSync()->plan();
+
+    expect(MetricSyncRecord::query()->value('location_entry_id'))->toBe('entry-1');
+});
+
+test('planning records the account, the entries of both kinds and a clean state for each listing', function (): void {
+    app()->bind(ReviewListingLookup::class, static fn (): ReviewListingLookup => new class implements ReviewListingLookup
+    {
+        public function entriesFor(string $location): ?array
+        {
+            return str_ends_with($location, '/9') ? null : ['locationEntryId' => 'entry-1', 'providerEntryId' => 'person-1'];
+        }
+    });
+    metricSync()->plan();
+    $row = MetricSyncRecord::query()->firstOrFail()->getAttributes();
+
+    expect([$row['account'], $row['status'], $row['reason'], $row['location_entry_id'], $row['provider_entry_id']])->toBe(['accounts/1', 'pending', null, 'entry-1', 'person-1']);
 });

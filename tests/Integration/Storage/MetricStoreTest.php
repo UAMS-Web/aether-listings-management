@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DailyMetric;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
@@ -118,6 +119,32 @@ it('drops one figure for a zero and keeps its first stored date', function (stri
         ->and($store->purge(day('2026-02-02')))->toBe(4);
 })->with('metric stores');
 
+it('returns the figures of several locations over a range, by location, metric and day', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+
+    foreach ([
+        metric('2026-01-01', 1),
+        metric('2026-01-02', 2),
+        metric('2026-01-03', 4, 'WEBSITE_CLICKS'),
+        metric('2026-01-02', 8, location: 'locations/2'),
+        metric('2026-01-01', 3, location: 'locations/2'),
+        metric('2026-01-02', 16, location: 'locations/3'),
+        metric('2025-12-31', 32),
+        metric('2026-01-04', 64),
+    ] as $row) {
+        $store->save($row, day('2026-01-05'));
+    }
+
+    $store->zero('locations/1', 'CALL_CLICKS', '2026-01-01');
+
+    expect($store->range(['locations/1', 'locations/2'], '2026-01-01', '2026-01-03'))->toEqual([
+        'locations/1' => ['CALL_CLICKS' => ['2026-01-02' => 2], 'WEBSITE_CLICKS' => ['2026-01-03' => 4]],
+        'locations/2' => ['CALL_CLICKS' => ['2026-01-01' => 3, '2026-01-02' => 8]],
+    ])
+        ->and($store->range([], '2026-01-01', '2026-01-03'))->toBe([])
+        ->and($store->range(['locations/9'], '2026-01-01', '2026-01-03'))->toBe([]);
+})->with('metric stores');
+
 it('is bound to the database store when performance is on', function (): void {
     expect(app(MetricStore::class))->toBeInstanceOf(DatabaseMetricStore::class);
 });
@@ -153,3 +180,13 @@ it('refuses a copy the purge blocked while it was being saved', function (): voi
     expect(new DatabaseMetricStore(new FixedRetention)->save(metric(), day('2026-01-05')))->toBeFalse()
         ->and(DailyMetricRecord::query()->count())->toBe(0);
 });
+
+it('reads the figures of many locations in queries of 500 locations each', function (int $count, int $queries): void {
+    $store = metricStore(DatabaseMetricStore::class, new FixedRetention(30));
+    $locations = array_map(static fn (int $number): string => 'locations/'.$number, range(1, $count));
+    DB::connection()->enableQueryLog();
+    $store->range($locations, '2026-01-01', '2026-01-03');
+    $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains((string) $query['query'], 'listings_daily_metrics'));
+
+    expect(count($reads))->toBe($queries);
+})->with([[1000, 2], [1002, 3], [1, 1]]);

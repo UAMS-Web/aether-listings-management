@@ -72,6 +72,28 @@ final class DatabaseMetricStore implements MetricStore
         return $metrics;
     }
 
+    public function range(array $locations, string $from, string $to): array
+    {
+        $found = [];
+
+        // Chunked by location so a long list stays inside a database's bound-parameter limit
+        foreach (array_chunk($locations, 500) as $chunk) {
+            $rows = DailyMetricRecord::query()
+                ->whereIn('location', $chunk)
+                ->whereBetween('date', [$from, $to])
+                ->whereNotNull('value')
+                ->toBase()
+                ->get(['location', 'metric', 'date', 'value']);
+
+            foreach ($rows as $row) {
+                $metric = $this->metric((array) $row);
+                $found[$metric->location][$metric->metric][$metric->date] = $metric->value;
+            }
+        }
+
+        return $found;
+    }
+
     public function purge(DateTimeImmutable $now): int
     {
         $days = $this->retention->days();
