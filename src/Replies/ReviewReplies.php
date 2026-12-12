@@ -13,6 +13,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedExceptio
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\WriteGate;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 
@@ -43,8 +44,9 @@ final readonly class ReviewReplies
     /**
      * @param  ReviewsGateway  $reviews  Sends the reply and reads it back.
      * @param  ReviewStore  $store  The stored reviews.
+     * @param  WriteGate  $gate  Says whether the account may be written to from this host, asked before every send.
      */
-    public function __construct(private ReviewsGateway $reviews, private ReviewStore $store) {}
+    public function __construct(private ReviewsGateway $reviews, private ReviewStore $store, private WriteGate $gate) {}
 
     /**
      * Post a reply to a review, replacing any there is.
@@ -72,6 +74,12 @@ final readonly class ReviewReplies
 
         if (strlen($comment) > self::MAX_BYTES) {
             return self::invalid(ReplyAction::Post, sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), self::MAX_BYTES));
+        }
+
+        $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
+
+        if ($blocked instanceof ReplyResult) {
+            return $blocked;
         }
 
         try {
@@ -110,6 +118,12 @@ final readonly class ReviewReplies
 
         if ($parts === null) {
             return self::invalid(ReplyAction::Delete, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
+        }
+
+        $blocked = $this->blocked(ReplyAction::Delete, $parts['account'], $review);
+
+        if ($blocked instanceof ReplyResult) {
+            return $blocked;
         }
 
         try {
@@ -153,6 +167,24 @@ final readonly class ReviewReplies
         }
 
         return ['account' => $match[1], 'location' => $match[2], 'id' => $match[3]];
+    }
+
+    /**
+     * The result of an attempt the account's silo does not let through, or null where it may be sent.
+     *
+     * Asked on every attempt, a queued retry's included, immediately before the write.
+     */
+    private function blocked(ReplyAction $action, string $account, string $review): ?ReplyResult
+    {
+        $decision = $this->gate->forReply($account);
+
+        if ($decision->allowed) {
+            return null;
+        }
+
+        Log::warning('A reply '.$action->value.' for '.$review.' was not sent: '.$decision->reason);
+
+        return new ReplyResult($action, ReplyStatus::Blocked, $decision->reason);
     }
 
     private static function invalid(ReplyAction $action, string $message): ReplyResult
