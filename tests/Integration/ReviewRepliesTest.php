@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\WriteGate;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
@@ -22,7 +24,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
  *
  * @command  vendor/bin/pest tests/Integration/ReviewRepliesTest.php
  */
-covers(ReviewReplies::class, RetryReviewReply::class, ReplyStatus::class);
+covers(ReviewReplies::class, RetryReviewReply::class, ReplyStatus::class, WriteGate::class);
 
 const REPLY_REVIEW = 'accounts/1/locations/2/reviews/r1';
 
@@ -30,9 +32,10 @@ const REPLY_REVIEW = 'accounts/1/locations/2/reviews/r1';
  * Replies over a fake transport, with the review stored.
  *
  * @param  ?Closure(string, string, ?string): ?HttpResponse  $router
+ * @param  ?Silos  $silos  The silos the write gate reads; by default one live silo on the production host that owns the review's account.
  * @return array{ReviewReplies, FakeTransport, InMemoryReviewStore}
  */
-function replies(?Closure $router = null, bool $stored = true): array
+function replies(?Closure $router = null, bool $stored = true, ?Silos $silos = null): array
 {
     $transport = new FakeTransport($router);
     $gateways = new Gateways;
@@ -42,7 +45,15 @@ function replies(?Closure $router = null, bool $stored = true): array
         $store->save(new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01'), new DateTimeImmutable('2026-01-02'), 'Kind staff'), new DateTimeImmutable('2026-01-05'));
     }
 
-    return [new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store), $transport, $store];
+    return [new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate($silos ?? replySilos('live'))), $transport, $store];
+}
+
+/**
+ * One silo that owns the review's account, in a mode, on or off the production host.
+ */
+function replySilos(string $mode, bool $production = true): Silos
+{
+    return new Silos(['uams' => ['brand' => null, 'title_brand' => '', 'location_prefix' => null, 'accounts' => ['provider' => 'accounts/9', 'location' => 'accounts/1']]], ['uams' => $mode], $production);
 }
 
 /** A review list holding the reply, as Google reads it back. */
@@ -523,4 +534,98 @@ it('queues the last attempt and no later one', function (): void {
 
     Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->attempt === RetryReviewReply::MAX_ATTEMPTS);
     Queue::assertPushed(RetryReviewReply::class, 1);
+});
+
+it('sends nothing to Google unless the silo that owns the account is live on the production host', function (string $mode, bool $production, string $message): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('PENDING')), silos: replySilos($mode, $production));
+
+    $post = $replies->post(REPLY_REVIEW, 'Thank you');
+    $delete = $replies->delete(REPLY_REVIEW);
+
+    expect($post->status)->toBe(ReplyStatus::Blocked)
+        ->and($post->action)->toBe(ReplyAction::Post)
+        ->and($post->message)->toBe($message)
+        ->and($post->status->changed())->toBeFalse()
+        ->and($post->retryIn)->toBeNull()
+        ->and($delete->status)->toBe(ReplyStatus::Blocked)
+        ->and($delete->action)->toBe(ReplyAction::Delete)
+        ->and($delete->message)->toBe($message)
+        ->and($transport->requests)->toBe([])
+        ->and($transport->writes())->toBe([]);
+})->with([
+    'off' => ['off', true, 'The silo uams is off, so a reply is not sent to Google.'],
+    'a dry run on the production host' => ['dry-run', true, 'The silo uams is a dry run, so a reply is not sent to Google.'],
+    'a dry run off the production host' => ['dry-run', false, 'This is not the production host, so a reply is not sent to Google for the silo uams.'],
+    'live off the production host' => ['live', false, 'This is not the production host, so a reply is not sent to Google for the silo uams.'],
+    'no mode at all' => ['', true, 'The silo uams is off, so a reply is not sent to Google.'],
+]);
+
+it('sends nothing when no silo owns the review account, or two do', function (): void {
+    $orphan = new Silos([], [], true);
+    $twin = ['brand' => null, 'title_brand' => '', 'location_prefix' => null, 'accounts' => ['provider' => 'accounts/9', 'location' => 'accounts/1']];
+    $both = new Silos(['a' => $twin, 'b' => $twin], ['a' => 'live', 'b' => 'off'], true);
+    $bothOtherWay = new Silos(['b' => $twin, 'a' => $twin], ['a' => 'live', 'b' => 'off'], true);
+
+    [$unowned, $first] = replies(answeringReply(repliedList('PENDING')), silos: $orphan);
+    [$conflict, $second] = replies(answeringReply(repliedList('PENDING')), silos: $both);
+    [$reversed, $third] = replies(answeringReply(repliedList('PENDING')), silos: $bothOtherWay);
+
+    expect($unowned->post(REPLY_REVIEW, 'Thank you')->message)->toBe('No silo is set up for accounts/1, so a reply is not sent to Google.')
+        ->and($conflict->post(REPLY_REVIEW, 'Thank you')->message)->toBe('The silos a and b both claim accounts/1, so a reply is not sent to Google until one of them gives it up.')
+        ->and($reversed->delete(REPLY_REVIEW)->status)->toBe(ReplyStatus::Blocked)
+        ->and($first->requests)->toBe([])
+        ->and($second->requests)->toBe([])
+        ->and($third->requests)->toBe([]);
+});
+
+it('records what a blocked reply was, so the refusal is not silent', function (): void {
+    $log = Log::spy();
+    [$replies] = replies(silos: replySilos('off'));
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+    $replies->delete(REPLY_REVIEW);
+
+    $log->shouldHaveReceived('warning')->with('A reply post for '.REPLY_REVIEW.' was not sent: The silo uams is off, so a reply is not sent to Google.')->once();
+    $log->shouldHaveReceived('warning')->with('A reply delete for '.REPLY_REVIEW.' was not sent: The silo uams is off, so a reply is not sent to Google.')->once();
+});
+
+it('sends the reply for a live silo on the production host', function (): void {
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')), silos: replySilos('live'));
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Sent)
+        ->and($transport->writes())->toHaveCount(1);
+});
+
+it('asks again before a queued retry writes, so a silo turned off while it waited receives nothing', function (): void {
+    $transport = new FakeTransport(answeringReply(repliedList('PENDING')));
+    $gateways = new Gateways;
+    $store = new InMemoryReviewStore(new FixedRetention(30));
+    $make = static fn (string $mode): ReviewReplies => new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate(replySilos($mode)));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($make('off'));
+
+    expect($transport->requests)->toBe([]);
+
+    new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 2)->handle($make('dry-run'));
+
+    expect($transport->requests)->toBe([]);
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle($make('live'));
+
+    expect($transport->writes())->toHaveCount(1);
+});
+
+it('asks the gate on the container for a queued retry', function (): void {
+    app()->instance(Silos::class, replySilos('off'));
+    $transport = new FakeTransport(answeringReply(repliedList('PENDING')));
+    $gateways = new Gateways;
+    app()->instance(ReviewReplies::class, new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), new InMemoryReviewStore(new FixedRetention(30)), app(WriteGate::class)));
+
+    new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2)->handle(app(ReviewReplies::class));
+
+    expect($transport->requests)->toBe([]);
+});
+
+it('is built by the container from the add-on silos, which a site that set none leaves blocked', function (): void {
+    expect(app(WriteGate::class)->forReply('accounts/1')->reason)->toBe('No silo is set up for accounts/1, so a reply is not sent to Google.');
 });
