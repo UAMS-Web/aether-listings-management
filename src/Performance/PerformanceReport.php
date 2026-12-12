@@ -15,7 +15,9 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
  * @phpstan-type Measure array{key: string, label: string, description: string, series: list<Point>, previous: list<Point>, total: int, previousTotal: ?int}
  * @phpstan-type Rollup list<array{id: string, label: string, listings: int, totals: array<string, int>}>
  * @phpstan-type Choices list<array{value: string, label: string}>
- * @phpstan-type Report array{from: string, to: string, previousFrom: ?string, previousTo: ?string, finalThrough: string, provisionalDays: list<string>, listings: int, unread: int, measures: list<Measure>, clinics: Rollup, serviceLines: Rollup, locations: Rollup, options: array{clinics: Choices, providers: Choices, serviceLines: Choices}}
+ * @phpstan-type Period array{from: string, to: string, settledDays: int, listings: int, listingsCovered: int, gapDays: list<string>, complete: bool}
+ * @phpstan-type Coverage array{current: Period, previous: ?Period, comparable: bool, summary: list<string>}
+ * @phpstan-type Report array{coverage: Coverage, from: string, to: string, previousFrom: ?string, previousTo: ?string, finalThrough: string, provisionalDays: list<string>, listings: int, unread: int, measures: list<Measure>, clinics: Rollup, serviceLines: Rollup, locations: Rollup, options: array{clinics: Choices, providers: Choices, serviceLines: Choices}}
  *
  * The statistics the dashboard and the export show: each listing's figures summed over a range,
  * for the listings a user may see and the filters they chose.
@@ -98,7 +100,10 @@ final readonly class PerformanceReport
             }
         }
 
+        $coverage = $this->coverage($chosen, $days, $previousDays, $finalThrough);
+
         return [
+            'coverage' => $coverage,
             'from' => $query->from,
             'to' => $query->to,
             'previousFrom' => $query->compare ? $query->previousFrom() : null,
@@ -158,6 +163,23 @@ final readonly class PerformanceReport
     }
 
     /**
+     * Sentences saying which listings and days the figures cover, for an export to carry.
+     *
+     * @param  User  $user  Who is asking; only their listings are counted.
+     * @param  PerformanceQuery  $query  The range and filters.
+     * @param  DateTimeImmutable  $today  The current time.
+     * @return list<string>
+     */
+    public function coverageNotes(User $user, PerformanceQuery $query, DateTimeImmutable $today): array
+    {
+        $chosen = self::where($this->directory->listings(), fn (ListingInfo $listing): bool => $this->access->covers($user, $listing->locationEntryId, $listing->providerEntryId) && $query->keeps($listing));
+        $previousDays = $query->compare ? self::days($query->previousFrom(), $query->previousTo()) : [];
+        $notes = $this->coverage($chosen, self::days($query->from, $query->to), $previousDays, self::finalThrough($chosen, $today))['summary'];
+
+        return [...$notes, 'Days after '.self::finalThrough($chosen, $today).' are not final, so this file leaves them out.'];
+    }
+
+    /**
      * The days from one to another, both included.
      *
      * @return list<string>
@@ -172,6 +194,86 @@ final readonly class PerformanceReport
         }
 
         return $days;
+    }
+
+    /**
+     * Which of the listings chosen have a figure, or a known zero, for each settled day of the range and of the one before it.
+     *
+     * A day with no figure counts as zero only where Google answered it for the listing, so a listing never read, one
+     * whose read failed and one whose days expired leave a gap instead of a zero.
+     *
+     * @param  list<ListingInfo>  $listings
+     * @param  list<string>  $days
+     * @param  list<string>  $previousDays
+     * @return Coverage
+     */
+    private function coverage(array $listings, array $days, array $previousDays, string $finalThrough): array
+    {
+        $names = array_map(static fn (ListingInfo $listing): string => $listing->listing, $listings);
+        $first = $previousDays === [] ? ($days[0] ?? '') : $previousDays[0];
+        $covered = $names === [] || $first === '' ? [] : $this->store->covered($names, $first, $days[count($days) - 1]);
+
+        $period = static function (array $range) use ($names, $covered, $finalThrough): array {
+            $settled = self::where($range, static fn (string $day): bool => $day <= $finalThrough);
+            $gaps = [];
+            $full = 0;
+
+            foreach ($names as $name) {
+                $missing = self::where($settled, static fn (string $day): bool => ! isset($covered[$name][$day]));
+                $full += $missing === [] ? 1 : 0;
+
+                foreach ($missing as $day) {
+                    $gaps[$day] = $day;
+                }
+            }
+
+            ksort($gaps);
+
+            return [
+                'from' => $range[0],
+                'to' => $range[count($range) - 1],
+                'settledDays' => count($settled),
+                'listings' => count($names),
+                'listingsCovered' => $full,
+                'gapDays' => array_values($gaps),
+                'complete' => $full === count($names),
+            ];
+        };
+
+        $current = $period($days);
+        $previous = $previousDays === [] ? null : $period($previousDays);
+        $comparable = $current['complete'] && ($previous === null || $previous['complete']);
+
+        $summary = [self::describe('This period', $current)];
+
+        if ($previous !== null) {
+            $summary[] = self::describe('The previous period', $previous);
+
+            if (! $comparable) {
+                $summary[] = 'The change from the previous period is not shown, because the two periods are not both covered in full.';
+            }
+        }
+
+        return ['current' => $current, 'previous' => $previous, 'comparable' => $comparable, 'summary' => $summary];
+    }
+
+    /**
+     * One sentence on how fully a period is covered.
+     *
+     * @param  Period  $period
+     */
+    private static function describe(string $name, array $period): string
+    {
+        $range = $period['from'].' to '.$period['to'];
+
+        if ($period['complete']) {
+            return $name.' ('.$range.'): every one of the '.$period['listings'].' listings has every settled day.';
+        }
+
+        $shown = array_slice($period['gapDays'], 0, 5);
+        $more = count($period['gapDays']) - count($shown);
+
+        return $name.' ('.$range.'): only '.$period['listingsCovered'].' of '.$period['listings'].' listings have every settled day. Figures are missing, not zero, for '.implode(', ', $shown).($more > 0 ? ' and '.$more.' more days' : '').'.';
     }
 
     /**

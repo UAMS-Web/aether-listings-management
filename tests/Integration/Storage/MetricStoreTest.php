@@ -190,3 +190,47 @@ it('reads the figures of many locations in queries of 500 locations each', funct
 
     expect(count($reads))->toBe($queries);
 })->with([[1000, 2], [1002, 3], [1, 1]]);
+
+it('records the days a listing was answered for, and returns them by listing within a range', function (string $class): void {
+    $store = metricStore($class, new FixedRetention(30));
+    $store->cover('locations/1', ['2026-01-01', '2026-01-02', '2026-01-09'], day('2026-01-10'));
+    $store->cover('locations/2', ['2026-01-02'], day('2026-01-10'));
+    $store->cover('locations/1', ['2026-01-02'], day('2026-01-20'));
+
+    expect($store->covered(['locations/1', 'locations/2', 'locations/3'], '2026-01-02', '2026-01-08'))->toBe(['locations/1' => ['2026-01-02' => true], 'locations/2' => ['2026-01-02' => true]])
+        ->and($store->covered(['locations/3'], '2026-01-01', '2026-01-31'))->toBe([])
+        ->and($store->covered([], '2026-01-01', '2026-01-31'))->toBe([]);
+})->with('metric stores');
+
+/**
+ * The days a store covers for the first location in January, sorted.
+ *
+ * @return list<string>
+ */
+function coveredDays(MetricStore $store): array
+{
+    $days = array_keys($store->covered(['locations/1'], '2026-01-01', '2026-01-31')['locations/1'] ?? []);
+    sort($days);
+
+    return $days;
+}
+
+it('purges covered days with the figures and refuses them afterwards, as it refuses a purged figure', function (string $class): void {
+    $retention = new FixedRetention(30);
+    $store = metricStore($class, $retention);
+    $store->cover('locations/1', ['2026-01-01'], day('2026-01-01 00:00:00'));
+    $store->cover('locations/1', ['2026-01-02'], day('2026-02-01 00:00:00'));
+
+    $store->purge(day('2026-01-31 00:00:00'));
+
+    expect(coveredDays($store))->toBe(['2026-01-02']);
+
+    $store->cover('locations/1', ['2026-01-01', '2026-01-03'], day('2026-02-01 00:00:00'));
+
+    expect(coveredDays($store))->toBe(['2026-01-02', '2026-01-03']);
+
+    $retention->limit = null;
+    $store->cover('locations/1', ['2026-01-01'], day('2026-02-02 00:00:00'));
+
+    expect(coveredDays($store))->toBe(['2026-01-01', '2026-01-02', '2026-01-03']);
+})->with('metric stores');

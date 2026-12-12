@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Storage;
 use DateTimeImmutable;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\DailyMetricRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricCoverageRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 
 /**
@@ -94,6 +95,41 @@ final class DatabaseMetricStore implements MetricStore
         return $found;
     }
 
+    public function cover(string $listing, array $days, DateTimeImmutable $now): void
+    {
+        $limited = $this->retention->days() !== null;
+
+        foreach ($days as $day) {
+            $hash = CopyHash::coverage($listing, $day);
+
+            // A purged day stays out while there is a limit, as a purged figure does
+            if ($limited && PurgedCopyRecord::query()->whereKey($hash)->exists()) {
+                continue;
+            }
+
+            MetricCoverageRecord::query()->firstOrCreate(['listing' => $listing, 'date' => $day], ['stored_at' => Timestamps::column($now)]);
+        }
+    }
+
+    public function covered(array $listings, string $from, string $to): array
+    {
+        $found = [];
+
+        foreach (array_chunk($listings, 500) as $chunk) {
+            $rows = MetricCoverageRecord::query()
+                ->whereIn('listing', $chunk)
+                ->whereBetween('date', [$from, $to])
+                ->toBase()
+                ->get(['listing', 'date']);
+
+            foreach ($rows as $row) {
+                $found[Values::str($row->listing)][Values::str($row->date)] = true;
+            }
+        }
+
+        return $found;
+    }
+
     public function purge(DateTimeImmutable $now): int
     {
         $days = $this->retention->days();
@@ -101,6 +137,18 @@ final class DatabaseMetricStore implements MetricStore
         if ($days === null) {
             return 0;
         }
+
+        MetricCoverageRecord::query()
+            ->where('stored_at', '<=', Timestamps::cutoff($now, $days))
+            ->eachById(function (MetricCoverageRecord $row) use ($now): void {
+                $row->getConnection()->transaction(function () use ($row, $now): void {
+                    PurgedCopyRecord::query()->insertOrIgnore([
+                        'hash' => CopyHash::coverage(Values::str($row->getAttribute('listing')), Values::str($row->getAttribute('date'))),
+                        'purged_at' => Timestamps::column($now),
+                    ]);
+                    $row->delete();
+                });
+            });
 
         $count = 0;
 

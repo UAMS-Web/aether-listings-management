@@ -65,14 +65,18 @@ final class PerformanceController extends CpController
         $query = PerformanceQuery::fromRequest($request, $now);
         $rollup = $request->boolean('rollup');
         $rows = $report->rows($user, $query, $now);
+        $notes = $report->coverageNotes($user, $query, $now);
         $name = sprintf('listing-statistics-%s-to-%s%s.csv', $query->from, $query->to, $rollup ? '-totals' : '');
 
-        return response()->streamDownload(static function () use ($rollup, $rows): void {
+        return response()->streamDownload(static function () use ($rollup, $rows, $notes): void {
             $stream = fopen('php://output', 'wb') ?: throw new RuntimeException('The response cannot be written.');
 
             $rollup
                 ? PerformanceExport::write($stream, PerformanceExport::ROLLUP_HEADER, PerformanceExport::rollup($rows))
                 : PerformanceExport::write($stream, PerformanceExport::DAILY_HEADER, $rows);
+
+            // After the rows, so a file with none still says what it covers
+            PerformanceExport::notes($stream, $notes);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

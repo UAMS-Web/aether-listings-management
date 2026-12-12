@@ -244,6 +244,7 @@ final readonly class MetricSync
         }
 
         $missing = [];
+        $answered = [];
 
         foreach (self::METRICS as $metric) {
             $values = $series[$metric] ?? [];
@@ -263,10 +264,15 @@ final readonly class MetricSync
                 }
             }
 
+            $answered[] = array_keys($values);
+
             if (array_diff($days, array_keys($values)) !== []) {
                 $missing[] = $metric;
             }
         }
+
+        // A day is covered only where Google answered every metric for it
+        $this->store->cover($listing, array_values(array_intersect($days, ...$answered)), $now);
 
         return $missing;
     }

@@ -47,6 +47,16 @@ final class CountingMetricStore implements MetricStore
         return $this->store->range($locations, $from, $to);
     }
 
+    public function cover(string $listing, array $days, DateTimeImmutable $now): void
+    {
+        $this->store->cover($listing, $days, $now);
+    }
+
+    public function covered(array $listings, string $from, string $to): array
+    {
+        return $this->store->covered($listings, $from, $to);
+    }
+
     public function purge(DateTimeImmutable $now): int
     {
         return $this->store->purge($now);
