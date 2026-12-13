@@ -140,7 +140,7 @@ final class ReplyApproval
             $this->withdrawRequest($review);
             // A sent reply no longer on the review was deleted, so this draft follows the deletion
             $from = $held?->state === ReplyState::Posted && $review->replyComment === null ? ReplyHistory::DELETED : $held?->state->value;
-            new ReplyHistory()->record($review->location, $review->reviewId, $comment, $from, ReplyState::Draft->value, $by);
+            new ReplyHistory()->record($review->location, $review->reviewId, $comment, $from, ReplyState::Draft->value, $by, ($held->version ?? 0) + 1);
         });
 
         return null;
@@ -228,8 +228,10 @@ final class ReplyApproval
 
     /**
      * Why this text may not be sent to Google for this review, or null where it is the approved reply.
+     *
+     * @param  ?int  $version  The version the send was asked for, where it names one.
      */
-    public function unapproved(?StoredReview $review, string $comment): ?string
+    public function unapproved(?StoredReview $review, string $comment, ?int $version = null): ?string
     {
         $unapproved = 'Replies need approval before they are sent, and this one is not approved.';
 
@@ -239,7 +241,7 @@ final class ReplyApproval
 
         $draft = $this->find($review->location, $review->reviewId);
 
-        if (! $draft instanceof ReplyDraft || $draft->state !== ReplyState::Approved || $draft->comment !== $comment) {
+        if (! $draft instanceof ReplyDraft || $draft->state !== ReplyState::Approved || $draft->comment !== $comment || ($version !== null && $draft->version !== $version)) {
             return $unapproved;
         }
 
@@ -320,7 +322,7 @@ final class ReplyApproval
         $this->withdrawRequest($review);
 
         // Sending a reply back is its own step, told apart from someone saving new text
-        new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to === ReplyState::Draft ? ReplyHistory::RETURNED : $to->value, $by);
+        new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to === ReplyState::Draft ? ReplyHistory::RETURNED : $to->value, $by, $version + 1);
 
         return null;
     }

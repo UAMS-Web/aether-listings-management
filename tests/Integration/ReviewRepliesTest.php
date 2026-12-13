@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +19,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\WriteGate;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
@@ -868,4 +872,198 @@ it('sends a reply in one step while the approval lock is held, which it does not
     $lock->release();
 
     expect($result->status)->toBe(ReplyStatus::Sent);
+});
+
+/** The review tables, which a suite with reviews off does not load. */
+function migrateReviews(): void
+{
+    Artisan::call('migrate', ['--path' => dirname(__DIR__, 2).'/database/migrations/reviews', '--realpath' => true]);
+}
+
+/**
+ * The history of the review's reply, as "to (version) by".
+ *
+ * @return list<string>
+ */
+function outcomes(): array
+{
+    return array_map(static fn (array $row): string => $row['to'].' ('.($row['version'] ?? '-').') '.($row['by'] ?? '-'), new ReplyHistory()->of('locations/2', 'r1'));
+}
+
+/** Approve "Thank you" as version 3 of the review's reply, written by one user and approved by another. */
+function approvedReply(InMemoryReviewStore $store): void
+{
+    migrateReviews();
+    config()->set('aether-listings-management.reviews.approval', true);
+    $review = $store->find('locations/2', 'r1');
+
+    if (! $review instanceof StoredReview) {
+        throw new RuntimeException('Store the review before approving a reply to it.');
+    }
+
+    $approval = new ReplyApproval;
+    $approval->save($review, 'Thank you', 0, 'writer');
+    $approval->submit($review, 1, 'writer', new DateTimeImmutable('2026-03-20'));
+    $approval->approve($review, 2, 'other', new DateTimeImmutable('2026-03-20'));
+}
+
+/** The one retry queued, after Google asked to slow down. */
+function queuedRetry(): RetryReviewReply
+{
+    $job = Queue::pushed(RetryReviewReply::class)->first();
+
+    if (! $job instanceof RetryReviewReply) {
+        throw new RuntimeException('No retry was queued.');
+    }
+
+    return $job;
+}
+
+it('sends the approved version on a retry and ties the outcome to it', function (): void {
+    Queue::fake();
+    [$limited, , $store] = replies(refusingReply(429, 'Slow down'));
+    approvedReply($store);
+    $limited->post(REPLY_REVIEW, 'Thank you');
+    $job = queuedRetry();
+
+    expect($job->version)->toBe(3);
+
+    $transport = new FakeTransport(answeringReply(repliedList('APPROVED')));
+    $gateways = new Gateways;
+    retryReply($job, new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate(replySilos('live'))));
+
+    expect($transport->writes())->toHaveCount(1)
+        ->and(array_slice(outcomes(), -1))->toBe(['posted (3) -']);
+});
+
+it('does not send an old retry once the approved reply has changed', function (Closure $change): void {
+    Queue::fake();
+    [$replies, $transport, $store] = replies(refusingReply(429, 'Slow down'));
+    approvedReply($store);
+    $replies->post(REPLY_REVIEW, 'Thank you');
+    $change($store);
+
+    retryReply(queuedRetry(), $replies);
+
+    expect($transport->writes())->toHaveCount(1)
+        ->and(array_slice(outcomes(), -1))->toBe(['canceled (3) -']);
+})->with([
+    'edited' => [static function (InMemoryReviewStore $store): void {
+        new ReplyApproval()->save($store->find('locations/2', 'r1') ?? throw new RuntimeException('Gone.'), 'Thanks again', 3, 'writer');
+    }],
+    // The same words approved afresh are a new version, not the one the retry was asked for
+    'returned and approved again' => [static function (InMemoryReviewStore $store): void {
+        $review = $store->find('locations/2', 'r1') ?? throw new RuntimeException('Gone.');
+        $approval = new ReplyApproval;
+        $approval->reject($review, 3, 'other');
+        $approval->submit($review, 4, 'writer', new DateTimeImmutable('2026-03-21'));
+        $approval->approve($review, 5, 'other', new DateTimeImmutable('2026-03-21'));
+    }],
+]);
+
+it('records a retry that a later change replaced as superseded, not sent', function (string $later): void {
+    migrateReviews();
+    Queue::fake();
+    [$replies, $transport] = replies(refusingReply(429, 'Slow down'));
+    $replies->post(REPLY_REVIEW, 'Old words');
+    $job = queuedRetry();
+
+    $later === 'post' ? $replies->post(REPLY_REVIEW, 'New words', queue: false) : $replies->delete(REPLY_REVIEW, queue: false);
+    retryReply($job, $replies);
+
+    $rows = new ReplyHistory()->of('locations/2', 'r1');
+
+    expect($transport->writes())->toHaveCount(2)
+        ->and($rows)->toHaveCount(1)
+        ->and($rows[0]['to'])->toBe('superseded')
+        ->and($rows[0]['comment'])->toBe('Old words');
+})->with(['post', 'delete']);
+
+it('keeps the order changes were asked in, whichever takes its turn first', function (): void {
+    migrateReviews();
+    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')));
+    $store = Cache::store();
+
+    $locks = $store->getStore();
+
+    if (! $locks instanceof LockProvider) {
+        throw new RuntimeException('The test cache store takes no locks.');
+    }
+
+    // A later change is asked for while this one waits its turn
+    Cache::shouldReceive('add')->andReturnUsing($store->add(...));
+    Cache::shouldReceive('increment')->andReturnUsing($store->increment(...));
+    Cache::shouldReceive('get')->andReturnUsing($store->get(...));
+    Cache::shouldReceive('lock')->andReturnUsing(static function (string $name, int $seconds) use ($locks): mixed {
+        new ReplyRequests()->begin(REPLY_REVIEW);
+
+        return $locks->lock($name, $seconds);
+    });
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Superseded)
+        ->and($result->message)->toBe('A later change to this reply replaced the post, so it was not sent.')
+        ->and($transport->writes())->toBe([])
+        ->and(outcomes())->toBe(['superseded (-) -']);
+});
+
+it('tells a later change from a counter it cannot read', function (): void {
+    $requests = new ReplyRequests;
+
+    expect($requests->isReplaced(REPLY_REVIEW, 1))->toBeFalse();
+
+    $first = $requests->begin(REPLY_REVIEW);
+
+    expect($requests->isReplaced(REPLY_REVIEW, $first))->toBeFalse();
+
+    $second = $requests->begin(REPLY_REVIEW);
+
+    expect($requests->isReplaced(REPLY_REVIEW, $first))->toBeTrue()
+        ->and($requests->isReplaced(REPLY_REVIEW, $second))->toBeFalse();
+});
+
+it('reads a counter a store gives back as text', function (): void {
+    Cache::put('listings-management:reply-request:'.sha1(REPLY_REVIEW), '2');
+
+    expect(new ReplyRequests()->isCurrent(REPLY_REVIEW, 2))->toBeTrue()
+        ->and(new ReplyRequests()->isReplaced(REPLY_REVIEW, 1))->toBeTrue();
+});
+
+it('records what became of a change Google did not make', function (int $status, bool $stored, string $expected): void {
+    migrateReviews();
+    [$replies] = replies(refusingReply($status, 'No'), $stored);
+
+    $replies->post(REPLY_REVIEW, 'Thank you', by: 'ann');
+    $replies->post(REPLY_REVIEW, '', by: 'ann');
+
+    expect(outcomes())->toBe([$expected]);
+})->with([
+    'refused' => [400, true, 'failed (-) ann'],
+    'unreachable' => [500, true, 'failed (-) ann'],
+]);
+
+it('records a change the silo does not let through as canceled', function (): void {
+    migrateReviews();
+    [$replies] = replies(silos: replySilos('off'));
+
+    $replies->post(REPLY_REVIEW, 'Thank you', by: 'ann');
+    $replies->delete(REPLY_REVIEW, by: 'ann');
+
+    expect(outcomes())->toBe(['canceled (-) ann', 'canceled (-) ann']);
+});
+
+it('records a retry given up, or asked by someone no longer allowed, as canceled', function (): void {
+    migrateReviews();
+    Queue::fake();
+    RetryReviewReply::again(ReplyAction::Post, REPLY_REVIEW, 'Thank you', RetryReviewReply::MAX_ATTEMPTS + 1, 60, 'ann', 1, 3);
+    [$replies, $transport, $store] = replies();
+    app()->instance(ReviewStore::class, $store);
+    app()->instance(EntryScope::class, new InMemoryEntryScope([]));
+    retryReply(new RetryReviewReply(ReplyAction::Delete, REPLY_REVIEW, '', 2, 'gone', 1), $replies);
+
+    expect($transport->writes())->toBe([])
+        ->and(outcomes())->toBe(['canceled (3) ann', 'canceled (-) gone'])
+        ->and(new ReplyHistory()->of('locations/2', 'r1')[0]['comment'])->toBe('Thank you')
+        ->and(new ReplyHistory()->of('locations/2', 'r1')[1]['comment'])->toBeNull();
 });

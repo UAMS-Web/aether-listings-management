@@ -195,7 +195,7 @@ final class ReviewsController extends CpController
 
         $guardrail->record($review, $by, $draft->comment, $this->now());
 
-        return $this->answer($replies->post($name, $draft->comment, by: $by));
+        return $this->answer($replies->post($name, $draft->comment, by: $by, version: $draft->version));
     }
 
     public function acknowledge(Request $request, ReviewStore $store, ReviewPolicy $policy): RedirectResponse

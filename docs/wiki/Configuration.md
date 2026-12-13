@@ -91,14 +91,6 @@ With `reviews.approval` on, a reply is no longer written and sent in one step. I
 
 A template is reusable reply text with a name, kept by the add-on and shared by every listing. Anyone writing a reply can insert one into the form and edit it before it goes on. `{location}` and `{provider}` are filled with the titles of the review's location and provider entries; one with no name to fill it stays in the text, and a reply that still holds a word in braces is not sent or submitted for approval. Holders of `manage review reply templates` add, edit and delete templates from **Reply templates** on the reviews page. Saving a template takes the reply checklist, and it needs `php artisan migrate` once after upgrading.
 
-### Assigning reviews
-
-Reviews sit in a shared queue, and a holder of `assign reviews` can give one to a person, for a review in their own scope. A review can be assigned to anyone who may write its reply, and a submitted reply's approval can be asked of anyone who may approve it and wrote none of it; the page offers only those people and the server refuses anyone else. An assignment grants nothing: a person who loses the scope stops seeing the review, one who loses the permission to reply or approve can no longer do it, and everyone else who is eligible still finds the review. A request to approve ends when the reply is edited, approved or returned to draft, and an assignment is deleted with its review. With approval off, only those who may both write and send a reply can be assigned. The reviews page filters to **Assigned to me**, **Not assigned** and, with approval on, **Waiting for approval**, which narrows by how long a reply has waited and by who was asked. It needs `php artisan migrate` once after upgrading.
-
-### Reply history
-
-Each step a reply takes adds a row: saved as a draft, submitted, approved, returned to draft, sent, rejected by Google or deleted, with the text at that moment, the user and the time. Rows are never rewritten, hold nothing the reviewer wrote, and stay when the review is deleted. The reviews page shows them on each review to anyone who may see it, drafts included. They are kept for good unless **Days to keep reply history** is set in the add-on's settings; the hourly purge then deletes older rows, whatever the limit on Google's data is. It needs `php artisan migrate` once after upgrading, and a reply sent before that is not recorded. Only steps taken through the add-on are recorded: a reply Google accepts and later rejects, or one changed in Google's own tools, shows its new state on the review and adds no row.
-
 Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
 
 | Permission | Allows |
@@ -120,6 +112,18 @@ A permission says what a user may do. Which listings it applies to is the user's
 - **With no scope bound, only super users see anything.** Others are told that scoping is not configured.
 - A review tied to no entry is visible only to users who are not limited.
 - Setting `access.unscoped` makes the permission alone govern. **This is an exposure to choose deliberately**: review text can describe care, and everyone holding `view reviews` then sees all of it. It is for a site with no organization model.
+
+### Assigning reviews
+
+Reviews sit in a shared queue, and a holder of `assign reviews` can give one to a person, for a review in their own scope. A review can be assigned to anyone who may write its reply, and a submitted reply's approval can be asked of anyone who may approve it and wrote none of it; the page offers only those people and the server refuses anyone else. An assignment grants nothing: a person who loses the scope stops seeing the review, one who loses the permission to reply or approve can no longer do it, and everyone else who is eligible still finds the review. A request to approve ends when the reply is edited, approved or returned to draft, and an assignment is deleted with its review. With approval off, only those who may both write and send a reply can be assigned. The reviews page filters to **Assigned to me**, **Not assigned** and, with approval on, **Waiting for approval**, which narrows by how long a reply has waited and by who was asked. It needs `php artisan migrate` once after upgrading.
+
+### Retries and newer changes
+
+A change Google asks to slow down on waits in the queue and is tried again. Changes to one review's reply keep the order they were asked in: a later post or deletion replaces an earlier one still waiting, so old wording is never put over a newer reply and a deleted reply is not brought back. A retry also checks the sender's permissions and listings again, and with approval on sends only the version that was approved; editing the reply or returning it to draft needs a new approval.
+
+### Reply history
+
+Each step a reply takes adds a row: saved as a draft, submitted, approved, returned to draft, sent, rejected by Google or deleted, with the text at that moment, the user and the time. Rows are never rewritten, hold nothing the reviewer wrote, and stay when the review is deleted. The reviews page shows them on each review to anyone who may see it, drafts included. They are kept for good unless **Days to keep reply history** is set in the add-on's settings; the hourly purge then deletes older rows, whatever the limit on Google's data is. It needs `php artisan migrate` once after upgrading, and a reply sent before that is not recorded. A change that was asked for and not made has its own row: replaced by a later change, canceled because the sender, the review or the approval no longer allowed it, or not taken by Google. A row about a saved reply names its version. Only steps taken through the add-on are recorded: a reply Google accepts and later rejects, or one changed in Google's own tools, shows its new state on the review and adds no row.
 
 ## Importing existing reviews
 

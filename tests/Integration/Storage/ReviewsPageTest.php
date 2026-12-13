@@ -1712,7 +1712,7 @@ test('a row on the page carries its history to those who may read the review', f
     reviewer(PAGE_READER);
 
     expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['history'])
-        ->toBe([['comment' => 'Thank you', 'from' => null, 'to' => 'draft', 'by' => 'writer', 'at' => '2026-03-20 10:00']]);
+        ->toBe([['comment' => 'Thank you', 'from' => null, 'to' => 'draft', 'by' => 'writer', 'at' => '2026-03-20 10:00', 'version' => 1]]);
 });
 
 test('a site that has not migrated for the history keeps its reviews page', function (): void {

@@ -28,14 +28,24 @@ final class ReplyHistory
     /** The reply was deleted from Google. */
     public const string DELETED = 'deleted';
 
+    /** A later change replaced this one before it was sent. */
+    public const string SUPERSEDED = 'superseded';
+
+    /** The change was not sent: the sender, the review or the approval no longer allowed it. */
+    public const string CANCELED = 'canceled';
+
+    /** Google did not take the change, or could not be reached to say. */
+    public const string FAILED = 'failed';
+
     /**
      * Add a row.
      *
      * @param  ?string  $comment  The reply's text, null where none is held.
      * @param  ?string  $from  The state before, null where there was no reply.
      * @param  ?string  $by  The user, null where no user asked.
+     * @param  ?int  $version  The saved reply's version, null where none is saved.
      */
-    public function record(string $location, string $reviewId, ?string $comment, ?string $from, string $to, ?string $by): void
+    public function record(string $location, string $reviewId, ?string $comment, ?string $from, string $to, ?string $by, ?int $version = null): void
     {
         ReplyHistoryRecord::query()->create([
             'location' => $location,
@@ -44,18 +54,19 @@ final class ReplyHistory
             'from_state' => $from,
             'to_state' => $to,
             'changed_by' => $by,
+            'version' => $version,
             'changed_at' => Timestamps::column(DateTimeImmutable::createFromInterface(Date::now())),
         ]);
     }
 
     /**
-     * Add a row for a change Google has already made. A row that cannot be written is reported, not
-     * thrown: the change stands whatever happens here.
+     * Add a row for what became of a change asked of Google. A row that cannot be written is reported,
+     * not thrown: what happened at Google stands whatever happens here.
      */
-    public function recordSent(string $location, string $reviewId, ?string $comment, ?string $from, string $to, ?string $by): void
+    public function recordSent(string $location, string $reviewId, ?string $comment, ?string $from, string $to, ?string $by, ?int $version = null): void
     {
         try {
-            $this->record($location, $reviewId, $comment, $from, $to, $by);
+            $this->record($location, $reviewId, $comment, $from, $to, $by, $version);
         } catch (Throwable $throwable) {
             report($throwable);
         }
@@ -64,7 +75,7 @@ final class ReplyHistory
     /**
      * The steps of one review's reply, oldest first.
      *
-     * @return list<array{comment: ?string, from: ?string, to: string, by: ?string, at: string}>
+     * @return list<array{comment: ?string, from: ?string, to: string, by: ?string, at: string, version: ?int}>
      */
     public function of(string $location, string $reviewId): array
     {
@@ -84,6 +95,7 @@ final class ReplyHistory
                 'to' => Values::str($row['to_state'] ?? null),
                 'by' => $text($row['changed_by'] ?? null),
                 'at' => Values::str($row['changed_at'] ?? null),
+                'version' => is_numeric($row['version'] ?? null) ? (int) $row['version'] : null,
             ];
         }
 

@@ -53,7 +53,19 @@ final class ReplyRequests
      */
     public function isCurrent(string $review, int $number): bool
     {
-        return Cache::get(self::key($review)) === $number;
+        return self::latest($review) === $number;
+    }
+
+    /**
+     * Whether a later change has been asked for since this one. A counter that cannot be read says no,
+     * so a change being made now is not dropped for it.
+     *
+     * @param  string  $review  The review's resource name.
+     * @param  int  $number  The number the change was given.
+     */
+    public function isReplaced(string $review, int $number): bool
+    {
+        return self::latest($review) > $number;
     }
 
     /**
@@ -64,6 +76,14 @@ final class ReplyRequests
     public static function lockKey(string $review): string
     {
         return 'listings-management:reply-lock:'.sha1($review);
+    }
+
+    private static function latest(string $review): ?int
+    {
+        // Some stores, Redis among them, give a counter back as text
+        $latest = Cache::get(self::key($review));
+
+        return is_numeric($latest) ? (int) $latest : null;
     }
 
     private static function key(string $review): string
