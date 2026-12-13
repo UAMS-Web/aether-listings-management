@@ -1386,7 +1386,6 @@ test('a submitted reply is not approved once its review has changed', function (
  * Post to the templates page as the signed-in user, with the checklist ticked unless it is given.
  *
  * @param  array<string, mixed>  $data  The template.
- *
  * @return TestResponse<Response>
  */
 function post_template(array $data, string $action = 'save'): TestResponse
