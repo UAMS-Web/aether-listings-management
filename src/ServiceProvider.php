@@ -38,6 +38,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
@@ -165,6 +166,7 @@ class ServiceProvider extends AddonServiceProvider
             $this->commands([ImportListingReviews::class, SweepListingReviews::class]);
             $this->scheduleReviewSweep();
             Gate::policy(StoredReview::class, ReviewPolicy::class);
+            $this->bootReviewPages();
 
             // A permission name asked about a review would be answered from the role alone,
             // with no regard to the user's scope, so it is refused: ask the policy's ability
@@ -209,6 +211,32 @@ class ServiceProvider extends AddonServiceProvider
                 $item->icon('sync');
                 $item->can(Permissions::MANAGE_SYNC);
             }
+        });
+    }
+
+    /**
+     * Add the reviews page to the Control Panel. Its routes ask for `view reviews`, and each action
+     * asks the policy about the review it names.
+     */
+    private function bootReviewPages(): void
+    {
+        $this->registerCpRoutes(static function (): void {
+            Route::middleware('can:view reviews')->prefix('listings-management')->name('listings-management.')->group(static function (): void {
+                Route::get('reviews', [ReviewsController::class, 'index'])->name('reviews');
+                Route::post('reviews/reply', [ReviewsController::class, 'reply'])->name('reviews.reply');
+                Route::post('reviews/delete-reply', [ReviewsController::class, 'deleteReply'])->name('reviews.delete-reply');
+                Route::post('reviews/acknowledge', [ReviewsController::class, 'acknowledge'])->name('reviews.acknowledge');
+                Route::post('reviews/flag', [ReviewsController::class, 'flag'])->name('reviews.flag');
+            });
+        });
+
+        Nav::extend(static function (Navigation $nav): void {
+            $item = $nav->create('Listing reviews');
+
+            $item->section('Tools');
+            $item->route('listings-management.reviews');
+            $item->icon('mail');
+            $item->can('view reviews');
         });
     }
 

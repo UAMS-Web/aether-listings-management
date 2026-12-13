@@ -269,6 +269,13 @@ final readonly class ReviewReplies
             $wait = self::backoff($attempt, $failure->daily);
 
             if ($queue) {
+                // Such a queue would try again at once, inside this attempt's lock, or not at all
+                if (! RetryReviewReply::canWait()) {
+                    Log::warning('A rate-limited reply '.$action->value.' needs a queue connection that stores jobs for a worker: '.$review);
+
+                    return new ReplyResult($action, ReplyStatus::Unavailable, 'Google asked to slow down, and no queue here can try again later, so the '.$action->value.' was not sent. Try again in '.$wait.' seconds.');
+                }
+
                 RetryReviewReply::again($action, $review, $comment, $attempt + 1, $wait, $by, $number);
             }
 
