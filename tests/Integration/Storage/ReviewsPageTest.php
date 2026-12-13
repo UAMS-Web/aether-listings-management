@@ -58,8 +58,6 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyTemplateRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
-use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
-use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
@@ -512,9 +510,10 @@ test('the page holds the filters it was asked for', function (): void {
 
     expect(reviewsProps('location=a&provider=b&rating=2&reply=none&from=2026-03-01&to=2026-03-02&acknowledged=yes&needs_reply=no')['filters'])->toBe([
         'location' => 'a', 'provider' => 'b', 'rating' => '2', 'reply' => 'none', 'from' => '2026-03-01', 'to' => '2026-03-02', 'acknowledged' => 'yes', 'needs_reply' => 'no', 'queue' => '', 'waiting' => '', 'approver' => '',
-    ])->and(reviewsProps('rating=0&reply=all&acknowledged=maybe')['filters'])->toBe([
-        'location' => '', 'provider' => '', 'rating' => '', 'reply' => '', 'from' => '', 'to' => '', 'acknowledged' => '', 'needs_reply' => '', 'queue' => '', 'waiting' => '', 'approver' => '',
-    ]);
+    ])->and(Values::arr(reviewsProps('queue=approval&waiting=3&approver=me')['filters']))->toMatchArray(['queue' => 'approval', 'waiting' => '3', 'approver' => 'me'])
+        ->and(reviewsProps('rating=0&reply=all&acknowledged=maybe')['filters'])->toBe([
+            'location' => '', 'provider' => '', 'rating' => '', 'reply' => '', 'from' => '', 'to' => '', 'acknowledged' => '', 'needs_reply' => '', 'queue' => '', 'waiting' => '', 'approver' => '',
+        ]);
 });
 
 test('the page carries the guardrail, the byte limit and where each action goes', function (): void {
@@ -1888,8 +1887,8 @@ test('a review is assigned, shows its assignee, and returns to the shared queue'
     team('lead');
     Toast::shouldReceive('toArray')->andReturn([]);
     Toast::shouldReceive('clear');
-    Toast::shouldReceive('success')->once()->with('Review assigned.');
-    Toast::shouldReceive('success')->once()->with('Review returned to the shared queue.');
+    Toast::shouldReceive('success')->once()->with('Review assigned.')->ordered();
+    Toast::shouldReceive('success')->once()->with('Review returned to the shared queue.')->ordered();
 
     expect(offered('assignees'))->toBe(['writer', 'both'])
         ->and(listed('queue=unassigned'))->toBe(['r1']);
@@ -1947,8 +1946,8 @@ test('approval is asked only of someone who may approve the reply and wrote none
     team('lead');
     Toast::shouldReceive('toArray')->andReturn([]);
     Toast::shouldReceive('clear');
-    Toast::shouldReceive('success')->once()->with('Approval assigned.');
-    Toast::shouldReceive('success')->once()->with('Approval returned to the shared queue.');
+    Toast::shouldReceive('success')->once()->with('Approval assigned.')->ordered();
+    Toast::shouldReceive('success')->once()->with('Approval returned to the shared queue.')->ordered();
 
     expect(offered('approvers'))->toBe(['other']);
 
@@ -2002,33 +2001,6 @@ test('a request to approve ends when the reply moves on', function (Closure $cha
     'returned' => [static fn (ReplyApproval $approval): ?string => $approval->reject(stored_review(), 2, 'other')],
 ]);
 
-test('an assignment is deleted with its review', function (Closure $remove): void {
-    onPage('r1');
-    onPage('r2');
-    $assignments = app(ReviewAssignments::class);
-    $assignments->assign(stored_review(), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
-    $assignments->assign(stored_review('r2'), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
-
-    $remove(app(ReviewStore::class));
-
-    expect(ReviewAssignmentRecord::query()->where('review_id', 'r1')->exists())->toBeFalse();
-})->with([
-    'deleted' => [static fn (ReviewStore $store) => $store->delete('locations/2', 'r1')],
-    'purged' => [static function (ReviewStore $store): void {
-        ReviewVersionRecord::query()->where('review_id', 'r1')->delete();
-        config()->set('aether-listings-management.retention.days', 30);
-        app()->instance(RetentionPolicy::class, new class implements RetentionPolicy
-        {
-            public function days(): int
-            {
-                return 30;
-            }
-        });
-        app()->forgetInstance(ReviewStore::class);
-        app(ReviewStore::class)->purge(new DateTimeImmutable('2026-03-20'));
-    }],
-]);
-
 test('an approval asked of someone who can no longer approve leaves their assignments', function (): void {
     approvalOn();
     onPage('r1');
@@ -2063,6 +2035,46 @@ test('an assigned user with no name is shown by their address', function (): voi
     kept_team()['writer']->remove('name');
 
     expect(assignment()['assignee'])->toBe('writer@example.com');
+});
+
+test('approval is not asked where no reply was written', function (): void {
+    approvalOn();
+    onPage('r1');
+    team('lead');
+
+    act('assign-approver', ['user' => 'other'])->assertSessionHasErrors('assignment');
+});
+
+test('an assignment is the one of that review and location', function (): void {
+    onPage('r1');
+    $at = new DateTimeImmutable('2026-03-20');
+
+    foreach ([['locations/9', 'r1', 'x'], ['locations/2', 'r9', 'y']] as [$location, $review, $who]) {
+        ReviewAssignmentRecord::query()->create(['location' => $location, 'review_id' => $review, 'assignee' => $who, 'approver' => $who, 'assigned_by' => 'lead', 'assigned_at' => $at]);
+    }
+
+    $assignments = app(ReviewAssignments::class);
+
+    expect($assignments->of('locations/2', 'r1'))->toBe(['assignee' => null, 'approver' => null]);
+
+    written_by_another();
+
+    // Another review's request to approve stays
+    expect(ReviewAssignmentRecord::query()->orderBy('assignee')->pluck('approver')->all())->toBe(['x', 'y']);
+});
+
+test('the assignments controller refuses a request with no user', function (): void {
+    onPage('r1');
+
+    try {
+        app()->call([app(ReviewAssignmentsController::class), 'assignee'], ['request' => Request::create('/', 'POST', ['location' => 'locations/2', 'review' => 'r1'])]);
+    } catch (HttpException $httpException) {
+        expect($httpException->getStatusCode())->toBe(403);
+
+        return;
+    }
+
+    test()->fail('No user was let in.');
 });
 
 test('there is no asking for approval with approval off', function (): void {

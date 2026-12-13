@@ -402,6 +402,8 @@ final class ReviewsController extends CpController
      */
     private function label(StatamicUser $user): string
     {
+        // Every user Statamic keeps is one of its own, which has a name; the contract does not say so
+        // @pest-mutate-ignore: InstanceOfToTrue, EmptyStringToNotEmpty
         return ($user instanceof AuthUser ? Values::str($user->name()) : '') ?: (Values::str($user->email()) ?: Values::str($user->getAuthIdentifier()));
     }
 

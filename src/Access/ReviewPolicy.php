@@ -113,7 +113,7 @@ final readonly class ReviewPolicy
      * Those of these users who have one ability on a review. The review is read once for all of them.
      *
      * @param  'draftReply'|'replyDirectly'|'approveReply'  $ability
-     * @param  list<StatamicUser>  $users
+     * @param  array<array-key, StatamicUser>  $users
      * @return list<StatamicUser>
      */
     public function among(string $ability, array $users, StoredReview $review): array

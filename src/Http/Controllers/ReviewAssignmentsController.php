@@ -30,7 +30,8 @@ final class ReviewAssignmentsController extends CpController
     {
         [$by, $review] = $this->assigning($request, $store, $policy);
         $to = Values::str($request->input('user'));
-        $chosen = $to === '' ? null : $assignments->answerers($this->named($to), $review)[0] ?? null;
+        // Nobody is named by an empty id, so none is chosen for one
+        $chosen = $assignments->answerers($this->named($to), $review)[0] ?? null;
 
         if ($to !== '' && ! $chosen instanceof StatamicUser) {
             return back()->withErrors(['assignment' => 'That person cannot reply to this review, so it cannot be assigned to them.']);
@@ -52,7 +53,7 @@ final class ReviewAssignmentsController extends CpController
         // Held against the reply's own changes, so the request cannot outlive the text it was about
         return $approval->exclusive($review->location, $review->reviewId, function () use ($assignments, $approval, $review, $to, $by): RedirectResponse {
             $draft = $approval->find($review->location, $review->reviewId);
-            $chosen = $to === '' || ! $draft instanceof ReplyDraft ? null : $assignments->approvers($this->named($to), $review, $draft)[0] ?? null;
+            $chosen = $draft instanceof ReplyDraft ? $assignments->approvers($this->named($to), $review, $draft)[0] ?? null : null;
 
             if ($to !== '' && ! $chosen instanceof StatamicUser) {
                 return back()->withErrors(['assignment' => 'That person cannot approve this reply. Choose someone who may approve it and wrote none of it.']);

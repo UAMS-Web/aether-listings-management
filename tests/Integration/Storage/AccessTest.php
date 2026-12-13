@@ -263,6 +263,7 @@ it('lets each action through only with its permissions and in scope', function (
     'reply directly' => ['replyDirectly', 'view reviews', 'create review replies', 'send review replies'],
     'acknowledge' => ['acknowledge', 'view reviews', 'acknowledge reviews'],
     'flag' => ['flag', 'view reviews', 'flag reviews as needing a reply'],
+    'assign' => ['assign', 'view reviews', 'assign reviews'],
 ]);
 
 it('takes view reviews and its own permission to manage templates', function (): void {
@@ -338,4 +339,33 @@ it('keeps the limit around raw SQL that is written with or', function (): void {
 
     expect($query->count())->toBe(0)
         ->and($query->pluck('review_id')->all())->toBe([]);
+});
+
+/**
+ * @param  'draftReply'|'replyDirectly'|'approveReply'  $ability
+ * @param  list<string>  $expected
+ */
+it('picks out, of several users, those with an ability on a review', function (string $ability, array $expected): void {
+    $review = aReview('at-a', 'location-a');
+    scopedTo(['writer' => ['location-a'], 'sender' => ['location-a'], 'approver' => ['location-a'], 'elsewhere' => ['location-b']]);
+    $users = [
+        member('elsewhere', ['view reviews', 'create review replies', 'approve review replies', 'send review replies']),
+        member('writer', ['view reviews', 'create review replies']),
+        member('sender', ['view reviews', 'create review replies', 'send review replies']),
+        member('approver', ['view reviews', 'approve review replies']),
+    ];
+
+    expect(array_map(static fn (Statamic\Contracts\Auth\User $user): mixed => $user->getAuthIdentifier(), app(ReviewPolicy::class)->among($ability, $users, $review)))->toBe($expected);
+})->with([
+    'draft' => ['draftReply', ['writer', 'sender']],
+    'reply directly' => ['replyDirectly', ['sender']],
+    'approve' => ['approveReply', ['approver']],
+]);
+
+it('picks out nobody for a review that is not stored', function (): void {
+    $review = aReview('at-a', 'location-a');
+    scopedTo(['writer' => ['location-a']]);
+    app(ReviewStore::class)->delete($review->location, $review->reviewId);
+
+    expect(app(ReviewPolicy::class)->among('draftReply', [member('writer', ['view reviews', 'create review replies'])], $review))->toBe([]);
 });

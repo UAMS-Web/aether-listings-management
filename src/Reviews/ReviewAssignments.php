@@ -61,7 +61,7 @@ final readonly class ReviewAssignments
             return [];
         }
 
-        return $this->policy->among('approveReply', array_values(array_filter($users, static fn (StatamicUser $user): bool => ! in_array(Values::str($user->getAuthIdentifier()), $draft->authors, true))), $review);
+        return $this->policy->among('approveReply', array_filter($users, static fn (StatamicUser $user): bool => ! in_array(Values::str($user->getAuthIdentifier()), $draft->authors, true)), $review);
     }
 
     /**
