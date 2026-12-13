@@ -29,8 +29,10 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
+use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewAssignments;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 
@@ -42,7 +44,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy, ReplyHistory $history): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy, ReplyHistory $history, ReviewAssignments $assignments): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
@@ -62,7 +64,18 @@ final class ReviewsController extends CpController
             $list['rows'] = array_map(fn (array $row): array => [...$row, 'draft' => $this->draft($row, $user, $approval, $store)], $list['rows']);
         }
 
+        // A site that has not migrated for assignments shows none, and offers none
+        $assignable = $list !== null && ReviewAssignmentRecord::kept();
+
+        if ($assignable) {
+            $list['rows'] = $this->withAssignments($list['rows'], $user, $policy, $assignments, $approval, $store);
+        }
+
         return Inertia::render('listings-management::Reviews', [
+            'assignable' => $assignable,
+            'me' => Values::str($user->getAuthIdentifier()),
+            'assignUrl' => cp_route('listings-management.reviews.assign'),
+            'assignApproverUrl' => cp_route('listings-management.reviews.assign-approver'),
             'unconfigured' => $unconfigured,
             'list' => $list,
             'options' => $unconfigured ? null : $reviews->options($user),
@@ -313,6 +326,59 @@ final class ReviewsController extends CpController
     }
 
     /**
+     * The listed rows with who they are assigned to, and for those the user may assign, to whom.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withAssignments(array $rows, StatamicUser $user, ReviewPolicy $policy, ReviewAssignments $assignments, ReplyApproval $approval, ReviewStore $store): array
+    {
+        $gated = $approval->required();
+        $holds = static fn (string $permission): bool => $user->isSuper() || $user->hasPermission($permission) === true;
+        $may = $holds('assign reviews');
+        // Who is asked to approve says a reply is waiting, which a reader is not told
+        $seesApprover = $gated && ($may || $holds('create review replies') || $holds('approve review replies') || $holds('send review replies'));
+        // Read once for the page, not once a row
+        $everyone = [];
+
+        foreach ($may ? User::all() : [] as $one) {
+            // Statamic keeps only its own users; the collection's type does not say so
+            // @pest-mutate-ignore: InstanceOfToTrue
+            if ($one instanceof StatamicUser) {
+                $everyone[] = $one;
+            }
+        }
+
+        $choice = fn (StatamicUser $one): array => ['value' => Values::str($one->getAuthIdentifier()), 'label' => $this->label($one)];
+
+        return array_map(function (array $row) use ($user, $policy, $assignments, $approval, $store, $gated, $may, $seesApprover, $everyone, $choice): array {
+            $location = Values::str($row['location'] ?? null);
+            $id = Values::str($row['reviewId'] ?? null);
+            $held = $assignments->of($location, $id);
+            $row['assignment'] = [
+                'assignee' => $this->userName($held['assignee']),
+                'assigneeId' => $held['assignee'],
+                'approver' => $seesApprover ? $this->userName($held['approver']) : null,
+                'approverId' => $seesApprover ? $held['approver'] : null,
+            ];
+            $review = $may ? $store->find($location, $id) : null;
+
+            if (! $review instanceof StoredReview || ! $policy->assign($user, $review)->allowed()) {
+                return $row;
+            }
+
+            $row['assignment']['assignees'] = array_map($choice, $assignments->answerers($everyone, $review));
+            $draft = $gated ? $approval->find($location, $id) : null;
+
+            if ($draft instanceof ReplyDraft && $draft->state === ReplyState::Submitted) {
+                $row['assignment']['approvers'] = array_map($choice, $assignments->approvers($everyone, $review, $draft));
+            }
+
+            return $row;
+        }, $rows);
+    }
+
+    /**
      * A listed row with the steps its reply has taken, where it has taken any.
      *
      * @param  array<string, mixed>  $row
@@ -330,7 +396,17 @@ final class ReviewsController extends CpController
         $found = $id === null ? null : User::find($id);
 
         // A user who is gone, or one of another kind, is named by id
-        return $found instanceof AuthUser ? Values::str($found->name()) : $id;
+        return $found instanceof AuthUser ? $this->label($found) : $id;
+    }
+
+    /**
+     * A user's name, or their address or id where they have none.
+     */
+    private function label(StatamicUser $user): string
+    {
+        // Every user Statamic keeps is one of its own, which has a name; the contract does not say so
+        // @pest-mutate-ignore: InstanceOfToTrue, EmptyStringToNotEmpty
+        return ($user instanceof AuthUser ? Values::str($user->name()) : '') ?: (Values::str($user->email()) ?: Values::str($user->getAuthIdentifier()));
     }
 
     private function name(StoredReview $review, ListingAccounts $accounts): string

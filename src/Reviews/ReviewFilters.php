@@ -18,6 +18,11 @@ final readonly class ReviewFilters
 
     private const array YES_NO = ['yes', 'no'];
 
+    private const array QUEUE = ['mine', 'unassigned', 'approval'];
+
+    /** The days a reply can be asked to have waited for approval. */
+    private const array WAITING = ['1', '3', '7'];
+
     public function __construct(
         public ?string $location = null,
         public ?string $provider = null,
@@ -27,6 +32,9 @@ final readonly class ReviewFilters
         public ?string $to = null,
         public ?string $acknowledged = null,
         public ?string $needsReply = null,
+        public ?string $queue = null,
+        public ?string $waiting = null,
+        public ?string $approver = null,
     ) {}
 
     public static function fromRequest(Request $request): self
@@ -44,6 +52,10 @@ final readonly class ReviewFilters
             self::day($text('to')),
             $one('acknowledged', self::YES_NO),
             $one('needs_reply', self::YES_NO),
+            $one('queue', self::QUEUE),
+            $one('waiting', self::WAITING),
+            // `me`, `unassigned` or a user's id
+            $text('approver'),
         );
     }
 
@@ -63,6 +75,9 @@ final readonly class ReviewFilters
             'to' => $this->to ?? '',
             'acknowledged' => $this->acknowledged ?? '',
             'needs_reply' => $this->needsReply ?? '',
+            'queue' => $this->queue ?? '',
+            'waiting' => $this->waiting ?? '',
+            'approver' => $this->approver ?? '',
         ];
     }
 

@@ -39,6 +39,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReplyTemplatesController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewAssignmentsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
@@ -228,6 +229,8 @@ class ServiceProvider extends AddonServiceProvider
                 Route::post('reviews/delete-reply', [ReviewsController::class, 'deleteReply'])->name('reviews.delete-reply');
                 Route::post('reviews/acknowledge', [ReviewsController::class, 'acknowledge'])->name('reviews.acknowledge');
                 Route::post('reviews/flag', [ReviewsController::class, 'flag'])->name('reviews.flag');
+                Route::post('reviews/assign', [ReviewAssignmentsController::class, 'assignee'])->name('reviews.assign');
+                Route::post('reviews/assign-approver', [ReviewAssignmentsController::class, 'approver'])->name('reviews.assign-approver');
                 Route::post('reviews/draft', [ReviewsController::class, 'saveDraft'])->name('reviews.draft');
                 Route::post('reviews/submit', [ReviewsController::class, 'submitDraft'])->name('reviews.submit');
                 Route::post('reviews/approve', [ReviewsController::class, 'approveDraft'])->name('reviews.approve');

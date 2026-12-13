@@ -21,7 +21,7 @@ const row = (overrides = {}) => ({
     ...overrides,
 });
 
-const filters = (overrides = {}) => ({ location: '', provider: '', rating: '', reply: '', from: '', to: '', acknowledged: '', needs_reply: '', ...overrides });
+const filters = (overrides = {}) => ({ location: '', provider: '', rating: '', reply: '', from: '', to: '', acknowledged: '', needs_reply: '', queue: '', waiting: '', approver: '', ...overrides });
 
 const page = (props = {}) =>
     mount(Reviews, {
@@ -422,5 +422,69 @@ describe('the history of a reply', () => {
 
     it('shows no history on a review with none', () => {
         expect(page().find('[data-history]').exists()).toBe(false);
+    });
+});
+
+describe('assignment and the queues', () => {
+    const assignment = (overrides = {}) => ({ assignee: null, assigneeId: null, approver: null, approverId: null, ...overrides });
+    const assigning = (held, props = {}) =>
+        page({ assignable: true, assignUrl: '/reviews/assign', assignApproverUrl: '/reviews/assign-approver', list: { rows: [row({ assignment: held })], total: 1, page: 1, pages: 1 }, ...props });
+    const options = (select) => select.findAll('option').map((option) => option.text());
+
+    it('shows who a review and its approval are assigned to, and offers no choice to someone who may not assign', () => {
+        const wrapper = assigning(assignment({ assignee: 'Ann', assigneeId: 'ann', approver: 'Ben', approverId: 'ben' }));
+
+        expect(wrapper.get('[data-assignment] p').text()).toBe('Assigned to Ann. Approval asked of Ben.');
+        expect(wrapper.findAll('[data-assignment] select')).toHaveLength(0);
+        expect(assigning(assignment()).get('[data-assignment] p').text()).toBe('Not assigned.');
+    });
+
+    it('assigns a review and asks for an approval from the people offered', async () => {
+        const choices = [{ value: 'ann', label: 'Ann' }];
+        const wrapper = assigning(assignment({ assignees: choices, approvers: [{ value: 'ben', label: 'Ben' }] }));
+
+        await wrapper.get('select[name="assignee"]').setValue('ann');
+
+        expect(visits.at(-1)).toMatchObject({ url: '/reviews/assign', data: { location: 'locations/2', review: 'r1', user: 'ann' } });
+
+        visits.at(-1).options.onFinish();
+        await wrapper.vm.$nextTick();
+        await wrapper.get('[data-assignment] select[name="approver"]').setValue('ben');
+
+        expect(visits.at(-1)).toMatchObject({ url: '/reviews/assign-approver', data: { user: 'ben' } });
+    });
+
+    it('keeps an assigned person who can no longer be chosen in the list, marked', () => {
+        const wrapper = assigning(assignment({ assignee: 'Cal', assigneeId: 'cal', assignees: [{ value: 'ann', label: 'Ann' }] }));
+
+        expect(options(wrapper.get('select[name="assignee"]'))).toEqual(['Nobody', 'Cal (no longer eligible)', 'Ann']);
+        expect(wrapper.get('select[name="assignee"]').element.value).toBe('cal');
+    });
+
+    it('offers no queue where nothing can be assigned', () => {
+        expect(page().find('select[name="queue"]').exists()).toBe(false);
+        expect(page().find('[data-assignment]').exists()).toBe(false);
+    });
+
+    it('offers the approval queue only to someone who approves, with approval on', () => {
+        const queues = (props) => options(assigning(assignment(), props).get('select[name="queue"]'));
+        const may = { reply: true, acknowledge: true, flag: true, approve: true };
+
+        expect(queues({})).toEqual(['Every review', 'Assigned to me', 'Not assigned']);
+        expect(queues({ approval: true, can: may })).toContain('Waiting for approval');
+        expect(queues({ approval: true })).not.toContain('Waiting for approval');
+    });
+
+    it('narrows the approval queue, and leaves its filters behind with it', async () => {
+        const wrapper = assigning(assignment(), { approval: true, filters: filters({ queue: 'approval', waiting: '3', approver: 'me' }), can: { approve: true } });
+
+        await wrapper.get('form[aria-label="Filters"] select[name="waiting"]').setValue('7');
+        expect(visits.at(-1).query).toEqual({ queue: 'approval', waiting: '7', approver: 'me' });
+
+        await wrapper.get('form[aria-label="Filters"] select[name="approver"]').setValue('unassigned');
+        expect(visits.at(-1).query).toEqual({ queue: 'approval', waiting: '3', approver: 'unassigned' });
+
+        await wrapper.get('select[name="queue"]').setValue('mine');
+        expect(visits.at(-1).query).toEqual({ queue: 'mine' });
     });
 });

@@ -9,6 +9,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -332,4 +333,43 @@ it('purges a held reply with the last version of its review, and keeps the rest'
     $store->purge(at('2026-03-01'));
 
     expect(heldReplies())->toBe(['locations/1 new']);
+});
+
+/** An assignment row for one review. */
+function assignmentOf(string $location, string $reviewId): void
+{
+    ReviewAssignmentRecord::query()->create(['location' => $location, 'review_id' => $reviewId, 'assignee' => 'ann', 'assigned_by' => 'lead', 'assigned_at' => at('2026-01-02')]);
+}
+
+/**
+ * The reviews that still have an assignment.
+ *
+ * @return list<string>
+ */
+function assigned(): array
+{
+    return array_values(array_map(static fn (ReviewAssignmentRecord $row): string => Values::str($row->getAttribute('location')).' '.Values::str($row->getAttribute('review_id')), ReviewAssignmentRecord::query()->orderBy('location')->orderBy('review_id')->get()->all()));
+}
+
+it('deletes the assignment of a deleted review, and of no other', function (): void {
+    $store = reviewStore(DatabaseReviewStore::class, new FixedRetention);
+    assignmentOf('locations/1', 'r1');
+    assignmentOf('locations/1', 'r2');
+    assignmentOf('locations/2', 'r1');
+
+    $store->delete('locations/1', 'r1');
+
+    expect(assigned())->toBe(['locations/1 r2', 'locations/2 r1']);
+});
+
+it('purges the assignments of reviews with no version left', function (): void {
+    $store = reviewStore(DatabaseReviewStore::class, new FixedRetention(30));
+    $store->save(review(), at('2026-01-01'));
+    $store->save(review('r2'), at('2026-01-20'));
+    assignmentOf('locations/1', 'r1');
+    assignmentOf('locations/1', 'r2');
+
+    $store->purge(at('2026-02-05'));
+
+    expect(assigned())->toBe(['locations/1 r2']);
 });
