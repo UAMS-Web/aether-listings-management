@@ -6,9 +6,9 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Reviews;
 
 use DateTimeImmutable;
 use Statamic\Contracts\Auth\User as StatamicUser;
-use Statamic\Facades\User;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyDraft;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
@@ -25,16 +25,6 @@ final readonly class ReviewAssignments
     public function __construct(private ReviewPolicy $policy) {}
 
     /**
-     * Whether the table is there, which it is not until the site has migrated.
-     */
-    public function kept(): bool
-    {
-        $record = new ReviewAssignmentRecord;
-
-        return $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable());
-    }
-
-    /**
      * The ids of the people a review is assigned to.
      *
      * @return array{assignee: ?string, approver: ?string}
@@ -48,39 +38,30 @@ final readonly class ReviewAssignments
     }
 
     /**
-     * The users who hold what answering or approving takes, before anyone's scope is asked.
+     * Those of these users a review may be assigned to: whoever can reply to it.
      *
+     * @param  list<StatamicUser>  $users
      * @return list<StatamicUser>
      */
-    public function holders(string $permission): array
+    public function answerers(array $users, StoredReview $review): array
     {
-        $holders = [];
+        // With approval off there is no draft to write, only a reply to send
+        return $this->policy->among(new ReplyApproval()->required() ? 'draftReply' : 'replyDirectly', $users, $review);
+    }
 
-        foreach (User::all() as $user) {
-            if ($user instanceof StatamicUser && ($user->isSuper() || $user->hasPermission($permission) === true)) {
-                $holders[] = $user;
-            }
+    /**
+     * Those of these users who may be asked to approve the reply: they may approve it and wrote none of it.
+     *
+     * @param  list<StatamicUser>  $users
+     * @return list<StatamicUser>
+     */
+    public function approvers(array $users, StoredReview $review, ReplyDraft $draft): array
+    {
+        if ($draft->state !== ReplyState::Submitted) {
+            return [];
         }
 
-        return $holders;
-    }
-
-    /**
-     * Whether a review may be assigned to this user to answer.
-     */
-    public function mayAnswer(?StatamicUser $user, StoredReview $review): bool
-    {
-        return $this->policy->draftReply($user, $review)->allowed();
-    }
-
-    /**
-     * Whether this user may be asked to approve the reply: one who may approve it and wrote none of it.
-     */
-    public function mayApprove(?StatamicUser $user, StoredReview $review, ReplyDraft $draft): bool
-    {
-        return $draft->state === ReplyState::Submitted
-            && $this->policy->approveReply($user, $review)->allowed()
-            && ! in_array(Values::str($user?->getAuthIdentifier()), $draft->authors, true);
+        return $this->policy->among('approveReply', array_values(array_filter($users, static fn (StatamicUser $user): bool => ! in_array(Values::str($user->getAuthIdentifier()), $draft->authors, true))), $review);
     }
 
     /**

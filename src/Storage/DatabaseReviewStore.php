@@ -11,6 +11,7 @@ use Illuminate\Database\Query\Builder;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewStateRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 
@@ -223,6 +224,10 @@ final class DatabaseReviewStore implements ReviewStore
         if ($this->keepsDrafts()) {
             ReplyDraftRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
         }
+
+        if (ReviewAssignmentRecord::kept()) {
+            ReviewAssignmentRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+        }
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -277,6 +282,17 @@ final class DatabaseReviewStore implements ReviewStore
                     $versions->from('listings_review_versions')
                         ->whereColumn('listings_review_versions.location', 'listings_reply_drafts.location')
                         ->whereColumn('listings_review_versions.review_id', 'listings_reply_drafts.review_id');
+                })
+                ->delete();
+        }
+
+        // An assignment names people for a review, so it goes with the review too
+        if (ReviewAssignmentRecord::kept()) {
+            ReviewAssignmentRecord::query()
+                ->whereNotExists(function (Builder $versions): void {
+                    $versions->from('listings_review_versions')
+                        ->whereColumn('listings_review_versions.location', 'listings_review_assignments.location')
+                        ->whereColumn('listings_review_versions.review_id', 'listings_review_assignments.review_id');
                 })
                 ->delete();
         }

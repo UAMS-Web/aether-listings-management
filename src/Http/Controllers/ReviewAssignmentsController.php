@@ -30,12 +30,14 @@ final class ReviewAssignmentsController extends CpController
     {
         [$by, $review] = $this->assigning($request, $store, $policy);
         $to = Values::str($request->input('user'));
+        $chosen = $to === '' ? null : $assignments->answerers($this->named($to), $review)[0] ?? null;
 
-        if ($to !== '' && ! $assignments->mayAnswer(User::find($to), $review)) {
+        if ($to !== '' && ! $chosen instanceof StatamicUser) {
             return back()->withErrors(['assignment' => 'That person cannot reply to this review, so it cannot be assigned to them.']);
         }
 
-        $assignments->assign($review, $to === '' ? null : $to, $by, DateTimeImmutable::createFromInterface(Date::now()));
+        // The id the account holds, not the text that was sent
+        $assignments->assign($review, $chosen === null ? null : Values::str($chosen->getAuthIdentifier()), $by, DateTimeImmutable::createFromInterface(Date::now()));
         Toast::success($to === '' ? 'Review returned to the shared queue.' : 'Review assigned.');
 
         return back();
@@ -46,16 +48,33 @@ final class ReviewAssignmentsController extends CpController
         abort_unless($approval->required(), 404);
         [$by, $review] = $this->assigning($request, $store, $policy);
         $to = Values::str($request->input('user'));
-        $draft = $approval->find($review->location, $review->reviewId);
 
-        if ($to !== '' && (! $draft instanceof ReplyDraft || ! $assignments->mayApprove(User::find($to), $review, $draft))) {
-            return back()->withErrors(['assignment' => 'That person cannot approve this reply. Choose someone who may approve it and wrote none of it.']);
-        }
+        // Held against the reply's own changes, so the request cannot outlive the text it was about
+        return $approval->exclusive($review->location, $review->reviewId, function () use ($assignments, $approval, $review, $to, $by): RedirectResponse {
+            $draft = $approval->find($review->location, $review->reviewId);
+            $chosen = $to === '' || ! $draft instanceof ReplyDraft ? null : $assignments->approvers($this->named($to), $review, $draft)[0] ?? null;
 
-        $assignments->assignApprover($review, $to === '' ? null : $to, $by, DateTimeImmutable::createFromInterface(Date::now()));
-        Toast::success($to === '' ? 'Approval returned to the shared queue.' : 'Approval assigned.');
+            if ($to !== '' && ! $chosen instanceof StatamicUser) {
+                return back()->withErrors(['assignment' => 'That person cannot approve this reply. Choose someone who may approve it and wrote none of it.']);
+            }
 
-        return back();
+            $assignments->assignApprover($review, $chosen === null ? null : Values::str($chosen->getAuthIdentifier()), $by, DateTimeImmutable::createFromInterface(Date::now()));
+            Toast::success($to === '' ? 'Approval returned to the shared queue.' : 'Approval assigned.');
+
+            return back();
+        });
+    }
+
+    /**
+     * The user with this id, as a list to judge, empty where there is none.
+     *
+     * @return list<StatamicUser>
+     */
+    private function named(string $id): array
+    {
+        $user = User::find($id);
+
+        return $user instanceof StatamicUser ? [$user] : [];
     }
 
     /**

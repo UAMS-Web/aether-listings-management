@@ -14,7 +14,9 @@ use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewQuery;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
@@ -144,28 +146,40 @@ final class ReviewList
     private function queued(Builder $reviews, User $user, ReviewFilters $filters): Builder
     {
         // A site that has not migrated for assignments lists every review
-        if ($filters->queue === null || ! $reviews->getModel()->getConnection()->getSchemaBuilder()->hasTable('listings_review_assignments')) {
+        if ($filters->queue === null || ! ReviewAssignmentRecord::kept()) {
             return $reviews;
         }
 
         $me = Values::str($user->getAuthIdentifier());
+        $gated = new ReplyApproval()->required();
+        $approves = $gated && ($user->isSuper() || $user->hasPermission('approve review replies') === true);
 
         if ($filters->queue === 'unassigned') {
             return $reviews->whereNotExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->whereNotNull('listings_review_assignments.assignee'));
         }
 
         if ($filters->queue === 'mine') {
-            return $reviews->where(static function (Builder $either) use ($me): void {
-                $either->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.assignee', $me))
-                    // An approval asked of the user is theirs only while the reply waits for one
-                    ->orWhere(static function (Builder $approval) use ($me): void {
-                        $approval->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.approver', $me))
-                            ->whereExists(static fn (QueryBuilder $draft): QueryBuilder => self::submitted($draft));
-                    });
+            return $reviews->where(static function (Builder $either) use ($me, $approves): void {
+                $either->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.assignee', $me));
+
+                if (! $approves) {
+                    return;
+                }
+
+                // An approval asked of the user is theirs only while the reply waits for one
+                $either->orWhere(static function (Builder $approval) use ($me): void {
+                    $approval->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.approver', $me))
+                        ->whereExists(static fn (QueryBuilder $draft): QueryBuilder => self::submitted($draft));
+                });
             });
         }
 
-        if (! $user->isSuper() && ! $user->hasPermission('approve review replies')) {
+        // With approval off there is no approval queue, so it narrows nothing
+        if (! $gated) {
+            return $reviews;
+        }
+
+        if (! $approves) {
             return $reviews->whereRaw('1 = 0');
         }
 

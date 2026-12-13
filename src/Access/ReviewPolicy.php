@@ -20,6 +20,13 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final readonly class ReviewPolicy
 {
+    /** What the abilities another person can be assigned for take. */
+    private const array TAKES = [
+        'draftReply' => ['view reviews', 'create review replies'],
+        'replyDirectly' => ['view reviews', 'create review replies', 'send review replies'],
+        'approveReply' => ['view reviews', 'approve review replies'],
+    ];
+
     public function __construct(private Access $access, private ReviewStore $reviews) {}
 
     /**
@@ -51,7 +58,7 @@ final readonly class ReviewPolicy
      */
     public function draftReply(mixed $user, StoredReview $review): Response
     {
-        return $this->decide($user, ['view reviews', 'create review replies'], $review);
+        return $this->decide($user, self::TAKES['draftReply'], $review);
     }
 
     /**
@@ -59,7 +66,7 @@ final readonly class ReviewPolicy
      */
     public function approveReply(mixed $user, StoredReview $review): Response
     {
-        return $this->decide($user, ['view reviews', 'approve review replies'], $review);
+        return $this->decide($user, self::TAKES['approveReply'], $review);
     }
 
     /**
@@ -75,7 +82,7 @@ final readonly class ReviewPolicy
      */
     public function replyDirectly(mixed $user, StoredReview $review): Response
     {
-        return $this->decide($user, ['view reviews', 'create review replies', 'send review replies'], $review);
+        return $this->decide($user, self::TAKES['replyDirectly'], $review);
     }
 
     /**
@@ -103,6 +110,24 @@ final readonly class ReviewPolicy
     }
 
     /**
+     * Those of these users who have one ability on a review. The review is read once for all of them.
+     *
+     * @param  'draftReply'|'replyDirectly'|'approveReply'  $ability
+     * @param  list<StatamicUser>  $users
+     * @return list<StatamicUser>
+     */
+    public function among(string $ability, array $users, StoredReview $review): array
+    {
+        $latest = $this->reviews->find($review->location, $review->reviewId);
+
+        if (! $latest instanceof StoredReview) {
+            return [];
+        }
+
+        return array_values(array_filter($users, fn (StatamicUser $user): bool => $this->holds($user, self::TAKES[$ability])->allowed() && $this->covers($user, $latest)));
+    }
+
+    /**
      * @param  mixed  $user  The signed-in user, as Laravel's gate holds it.
      * @param  list<string>  $permissions  Every permission the action takes.
      * @param  ?StoredReview  $review  The review acted on, or null for reviews as a whole.
@@ -115,25 +140,36 @@ final readonly class ReviewPolicy
             return Response::deny();
         }
 
-        if (! $user->isSuper() && ! array_all($permissions, static fn (string $permission): bool => $user->hasPermission($permission) === true)) {
-            return Response::deny();
-        }
+        $held = $this->holds($user, $permissions);
 
-        if ($this->access->isUnconfigured($user)) {
-            return Response::deny(Access::UNCONFIGURED);
-        }
-
-        if (! $review instanceof StoredReview) {
-            return Response::allow();
+        if ($held->denied() || ! $review instanceof StoredReview) {
+            return $held;
         }
 
         // The copy in hand may be an earlier version, or one deleted since it was read
         $latest = $this->reviews->find($review->location, $review->reviewId);
 
-        if (! $latest instanceof StoredReview || ! $this->access->covers($user, $latest->locationEntryId, $latest->providerEntryId)) {
+        if (! $latest instanceof StoredReview || ! $this->covers($user, $latest)) {
             return Response::deny();
         }
 
         return Response::allow();
+    }
+
+    /**
+     * @param  list<string>  $permissions
+     */
+    private function holds(StatamicUser $user, array $permissions): Response
+    {
+        if (! $user->isSuper() && ! array_all($permissions, static fn (string $permission): bool => $user->hasPermission($permission) === true)) {
+            return Response::deny();
+        }
+
+        return $this->access->isUnconfigured($user) ? Response::deny(Access::UNCONFIGURED) : Response::allow();
+    }
+
+    private function covers(StatamicUser $user, StoredReview $latest): bool
+    {
+        return $this->access->covers($user, $latest->locationEntryId, $latest->providerEntryId);
     }
 }

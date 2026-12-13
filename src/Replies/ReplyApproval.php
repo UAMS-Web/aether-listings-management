@@ -10,6 +10,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
 
@@ -136,6 +137,7 @@ final class ReplyApproval
         // The step and its audit row are written together, or neither is
         new ReplyDraftRecord()->getConnection()->transaction(function () use ($review, $comment, $by, $held, $carried): void {
             $this->store($review, $comment, $by, $held, $carried);
+            $this->withdrawRequest($review);
             // A sent reply no longer on the review was deleted, so this draft follows the deletion
             $from = $held?->state === ReplyState::Posted && $review->replyComment === null ? ReplyHistory::DELETED : $held?->state->value;
             new ReplyHistory()->record($review->location, $review->reviewId, $comment, $from, ReplyState::Draft->value, $by);
@@ -314,10 +316,23 @@ final class ReplyApproval
             return self::CHANGED;
         }
 
+        // A request to approve is about the reply as it stood before this step
+        $this->withdrawRequest($review);
+
         // Sending a reply back is its own step, told apart from someone saving new text
         new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to === ReplyState::Draft ? ReplyHistory::RETURNED : $to->value, $by);
 
         return null;
+    }
+
+    /**
+     * Drop the request that a particular person approve this reply.
+     */
+    private function withdrawRequest(StoredReview $review): void
+    {
+        if (ReviewAssignmentRecord::kept()) {
+            ReviewAssignmentRecord::query()->where(['location' => $review->location, 'review_id' => $review->reviewId])->update(['approver' => null]);
+        }
     }
 
     private function hash(StoredReview $review): string

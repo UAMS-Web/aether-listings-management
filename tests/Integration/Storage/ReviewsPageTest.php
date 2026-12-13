@@ -58,6 +58,8 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyTemplateRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\RetentionPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
@@ -1880,6 +1882,7 @@ function offered(string $choice): array
 }
 
 test('a review is assigned, shows its assignee, and returns to the shared queue', function (): void {
+    approvalOn();
     Date::setTestNow('2026-03-20 10:00:00 UTC');
     onPage('r1');
     team('lead');
@@ -1905,6 +1908,7 @@ test('a review is assigned, shows its assignee, and returns to the shared queue'
 });
 
 test('a review is assigned only to someone who can reply to it', function (string $who): void {
+    approvalOn();
     onPage('r1', ['locationEntryId' => 'west']);
     team('lead');
 
@@ -1971,6 +1975,95 @@ test('approval is not asked for a reply that is not waiting for it', function (R
 
     expect(assignment())->not->toHaveKey('approvers');
 })->with([ReplyState::Draft, ReplyState::Approved]);
+
+test('with approval off a review goes only to someone who can send a reply', function (): void {
+    onPage('r1');
+    team('lead', [...TEAM, 'sender' => [['view reviews', 'create review replies', 'send review replies'], null]]);
+
+    expect(offered('assignees'))->toBe(['sender']);
+
+    act('assign', ['user' => 'writer'])->assertSessionHasErrors('assignment');
+    act('assign', ['user' => 'sender'])->assertSessionHasNoErrors();
+});
+
+test('a request to approve ends when the reply moves on', function (Closure $change): void {
+    onPage('r1');
+    written_by_another();
+    $assignments = app(ReviewAssignments::class);
+    $assignments->assign(stored_review(), 'both', 'lead', new DateTimeImmutable('2026-03-20'));
+    $assignments->assignApprover(stored_review(), 'other', 'lead', new DateTimeImmutable('2026-03-20'));
+
+    $change(new ReplyApproval);
+
+    expect($assignments->of('locations/2', 'r1'))->toBe(['assignee' => 'both', 'approver' => null]);
+})->with([
+    'edited' => [static fn (ReplyApproval $approval): ?string => $approval->save(stored_review(), 'Thanks again', 2, 'other')],
+    'approved' => [static fn (ReplyApproval $approval): ?string => $approval->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-20'))],
+    'returned' => [static fn (ReplyApproval $approval): ?string => $approval->reject(stored_review(), 2, 'other')],
+]);
+
+test('an assignment is deleted with its review', function (Closure $remove): void {
+    onPage('r1');
+    onPage('r2');
+    $assignments = app(ReviewAssignments::class);
+    $assignments->assign(stored_review(), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
+    $assignments->assign(stored_review('r2'), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
+
+    $remove(app(ReviewStore::class));
+
+    expect(ReviewAssignmentRecord::query()->where('review_id', 'r1')->exists())->toBeFalse();
+})->with([
+    'deleted' => [static fn (ReviewStore $store) => $store->delete('locations/2', 'r1')],
+    'purged' => [static function (ReviewStore $store): void {
+        ReviewVersionRecord::query()->where('review_id', 'r1')->delete();
+        config()->set('aether-listings-management.retention.days', 30);
+        app()->instance(RetentionPolicy::class, new class implements RetentionPolicy
+        {
+            public function days(): int
+            {
+                return 30;
+            }
+        });
+        app()->forgetInstance(ReviewStore::class);
+        app(ReviewStore::class)->purge(new DateTimeImmutable('2026-03-20'));
+    }],
+]);
+
+test('an approval asked of someone who can no longer approve leaves their assignments', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    app(ReviewAssignments::class)->assignApprover(stored_review(), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
+    team('writer');
+
+    expect(listed('queue=mine'))->toBe([]);
+});
+
+test('the approval queue narrows nothing with approval off', function (): void {
+    onPage('r1');
+    team('lead');
+
+    expect(listed('queue=approval'))->toBe(['r1']);
+});
+
+test('who is asked to approve is not told to a reader', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    app(ReviewAssignments::class)->assignApprover(stored_review(), 'other', 'lead', new DateTimeImmutable('2026-03-20'));
+    team('reader');
+
+    expect(assignment())->toMatchArray(['approver' => null, 'approverId' => null]);
+});
+
+test('an assigned user with no name is shown by their address', function (): void {
+    onPage('r1');
+    app(ReviewAssignments::class)->assign(stored_review(), 'writer', 'lead', new DateTimeImmutable('2026-03-20'));
+    team('lead');
+    kept_team()['writer']->remove('name');
+
+    expect(assignment()['assignee'])->toBe('writer@example.com');
+});
 
 test('there is no asking for approval with approval off', function (): void {
     onPage('r1');

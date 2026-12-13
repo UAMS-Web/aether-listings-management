@@ -15,4 +15,15 @@ use Illuminate\Database\Eloquent\Model;
 #[Unguarded]
 #[Table(name: 'listings_review_assignments')]
 #[WithoutTimestamps]
-final class ReviewAssignmentRecord extends Model {}
+final class ReviewAssignmentRecord extends Model
+{
+    /**
+     * Whether the table is there, which it is not until the site has migrated.
+     */
+    public static function kept(): bool
+    {
+        $record = new self;
+
+        return $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable());
+    }
+}
