@@ -58,6 +58,7 @@ final readonly class ReviewReplies
      * @param  WriteGate  $gate  Says whether the account may be written to from this host, asked before every send.
      * @param  ReplyRequests  $requests  Orders the changes asked of one review's reply.
      * @param  int  $lockWait  The seconds a change waits for another change to the same review's reply to finish.
+     * @param  ReplyApproval  $approval  Says whether a reply needs approval, asked before every send.
      */
     public function __construct(
         private ReviewsGateway $reviews,
@@ -65,6 +66,7 @@ final readonly class ReviewReplies
         private WriteGate $gate,
         private ReplyRequests $requests = new ReplyRequests,
         private int $lockWait = self::LOCK_WAIT_SECONDS,
+        private ReplyApproval $approval = new ReplyApproval,
     ) {}
 
     /**
@@ -104,24 +106,47 @@ final readonly class ReviewReplies
                 return $blocked;
             }
 
-            try {
-                $sent = $this->reviews->updateReply($review, $comment);
-            } catch (ApiException $apiException) {
-                return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
-            }
+            // Asked here, so a queued retry and a caller with no page in front of it are held to it too
+            $approved = $this->approval->required();
+            $send = function () use ($parts, $review, $comment, $attempt, $queue, $by, $number, $approved): ReplyResult {
+                if ($approved) {
+                    $why = $this->approval->unapproved($this->store->find($parts['location'], $parts['id']), $comment);
 
-            $reply = $this->readBack($parts, $sent);
-            $stored = $this->keep($parts, $reply);
+                    if ($why !== null) {
+                        Log::warning('A reply post for '.$review.' was not sent: '.$why);
 
-            if ($reply->state === 'REJECTED') {
-                $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
+                        return new ReplyResult(ReplyAction::Post, ReplyStatus::Blocked, $why);
+                    }
+                }
 
-                return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
-            }
+                try {
+                    $sent = $this->reviews->updateReply($review, $comment);
+                } catch (ApiException $apiException) {
+                    return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
+                }
 
-            $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
+                $reply = $this->readBack($parts, $sent);
+                $stored = $this->keep($parts, $reply);
 
-            return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+                if ($approved) {
+                    $reply->state === 'REJECTED'
+                        ? $this->approval->returned($parts['location'], $parts['id'], $comment)
+                        : $this->approval->posted($parts['location'], $parts['id'], $comment);
+                }
+
+                if ($reply->state === 'REJECTED') {
+                    $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
+
+                    return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
+                }
+
+                $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
+
+                return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+            };
+
+            // Held from the check to the record of it, so the reply is not returned or edited while it goes
+            return $approved ? $this->approval->exclusive($parts['location'], $parts['id'], $send) : $send();
         });
     }
 
@@ -134,11 +159,16 @@ final readonly class ReviewReplies
      * @param  ?string  $by  The user who asked, carried to a queued retry so it can check them again.
      * @param  ?int  $request  The number a queued retry was asked with; null for a new change, which is numbered here.
      */
-    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
-    // tests that omit the argument read the default.
-    // @pest-mutate-ignore: TrueToFalse
-    public function delete(string $review, int $attempt = 1, bool $queue = true, ?string $by = null, ?int $request = null): ReplyResult
-    {
+    public function delete(
+        string $review,
+        int $attempt = 1,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: TrueToFalse
+        bool $queue = true,
+        ?string $by = null,
+        ?int $request = null,
+    ): ReplyResult {
         $parts = self::parts($review);
 
         if ($parts === null) {

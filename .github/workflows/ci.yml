@@ -58,6 +58,9 @@ jobs:
     with:
       linux-only: true
       mutate-paths: src
+      # A pull request mutates the whole of every changed file, and a serial run of a large change does
+      # not finish inside the job's cap. The pest-plugin-mutate patches score parallel mutants correctly
+      mutate-parallel: true
 
   # The chain checks the emoji sweep; it does not check the decision log.
   decision-log:

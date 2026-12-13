@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
@@ -22,6 +25,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
 use UAMSWeb\Aether\People\ListingsManagement\Access\InMemoryEntryScope;
+use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
@@ -29,12 +33,18 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyAcknowledgementRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -46,7 +56,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
 
@@ -658,4 +668,709 @@ test('the page is routed behind the permission, and listed in the navigation beh
     }
 
     expect($listed)->toBe([['Tools', Values::str(cp_route('listings-management.reviews')), 'mail', 'view reviews']]);
+});
+
+const APPROVER = ['view reviews', 'approve review replies'];
+
+/**
+ * Both statements ticked, for a step that names the version of the reply shown.
+ *
+ * @return array{version: int, checklist: list<string>}
+ */
+function step(int $version): array
+{
+    return ['version' => $version, 'checklist' => ['no_patient', 'no_health_information']];
+}
+
+/** Turn the approval path on. */
+function approvalOn(): void
+{
+    config()->set('aether-listings-management.reviews.approval', true);
+}
+
+/**
+ * @phpstan-assert StoredReview $review
+ */
+function assert_stored(?StoredReview $review): void
+{
+    if (! $review instanceof StoredReview) {
+        throw new RuntimeException('Store the review `r1` before writing a reply to it.');
+    }
+}
+
+/**
+ * A reply to `r1` that another user wrote, taken as far as this state.
+ */
+function written_by_another(ReplyState $state = ReplyState::Submitted): void
+{
+    $approval = new ReplyApproval;
+    $review = app(ReviewStore::class)->find('locations/2', 'r1');
+
+    assert_stored($review);
+
+    $approval->save($review, 'Thank you', 0, 'writer');
+
+    if ($state !== ReplyState::Draft) {
+        $approval->submit($review, 1, 'writer', new DateTimeImmutable('2026-03-20'));
+    }
+
+    if ($state === ReplyState::Approved) {
+        $approval->approve($review, 2, 'other', new DateTimeImmutable('2026-03-20'));
+    }
+}
+
+function held(): ?ReplyState
+{
+    return new ReplyApproval()->find('locations/2', 'r1')?->state;
+}
+
+test('with approval off the steps of the path are not there', function (string $action): void {
+    onPage('r1');
+    $transport = googleAnswers();
+    reviewer([...PAGE_WORKER, 'approve review replies']);
+
+    test()->postJson(Values::str(cp_route('listings-management.reviews.'.$action)), ['location' => 'locations/2', 'review' => 'r1', 'comment' => 'Thank you', ...step(1)])->assertNotFound();
+
+    expect(held())->toBeNull()->and(written($transport))->toBe([]);
+})->with(['draft', 'submit', 'approve', 'reject', 'send']);
+
+test('with approval on a reply cannot be sent in one step', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    reviewer(PAGE_WORKER);
+
+    refused('reply', CONFIRMED_REPLY);
+
+    expect(written($transport))->toBe([]);
+});
+
+test('with approval on the reply service sends no reply that is not approved', function (ReplyState $state): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another($state);
+
+    $result = app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Blocked)->and(written($transport))->toBe([]);
+})->with([ReplyState::Draft, ReplyState::Submitted]);
+
+test('with approval on the reply service sends only the approved text, to the review as it was', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another(ReplyState::Approved);
+    $replies = app(ReviewReplies::class);
+
+    expect($replies->post('accounts/1/locations/2/reviews/r1', 'Other words')->status)->toBe(ReplyStatus::Blocked);
+
+    onPage('r1', ['comment' => 'Rude staff', 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    expect($replies->post('accounts/1/locations/2/reviews/r1', 'Thank you')->message)->toContain('The review changed')
+        ->and(written($transport))->toBe([]);
+});
+
+test('a reply goes from draft to posted, one permitted step at a time', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    expectToasts('Draft saved.', 'Reply submitted for approval.');
+    reviewer(['view reviews', 'create review replies']);
+
+    act('draft', ['comment' => 'Thank you'])->assertSessionHasNoErrors();
+    act('submit', step(1))->assertSessionHasNoErrors();
+
+    expect(held())->toBe(ReplyState::Submitted)->and(ReplyAcknowledgementRecord::query()->count())->toBe(1);
+    refused('approve', step(2));
+    refused('send', step(2));
+    expect(written($transport))->toBe([]);
+});
+
+test("an approver approves another writer's reply, and a sender posts it", function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another();
+    expectToasts('Reply approved.', 'Google took the reply.');
+    reviewer([...APPROVER, 'send review replies']);
+
+    act('send', step(2))->assertSessionHasErrors('reply');
+    act('approve', step(2))->assertSessionHasNoErrors();
+
+    expect(written($transport))->toBe([]);
+
+    act('send', step(3))->assertSessionHasNoErrors();
+
+    expect(written($transport))->toHaveCount(1)
+        ->and(held())->toBe(ReplyState::Posted)
+        ->and(ReplyAcknowledgementRecord::query()->count())->toBe(2);
+});
+
+test('nobody approves a reply they wrote any of, a super user included', function (bool $super): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Draft);
+    expectToasts('Draft saved.', 'Reply submitted for approval.');
+    $user = reviewer([...PAGE_REPLIER, 'approve review replies']);
+
+    if ($super) {
+        $user->makeSuper();
+    }
+
+    act('draft', ['comment' => 'Thank you kindly', 'version' => 1])->assertSessionHasNoErrors();
+    act('submit', step(2))->assertSessionHasNoErrors();
+    act('approve', step(3))->assertSessionHasErrors('reply');
+
+    expect(held())->toBe(ReplyState::Submitted)->and(ReplyAcknowledgementRecord::query()->count())->toBe(1);
+})->with(['a role holding both' => [false], 'a super user' => [true]]);
+
+test('approval takes the checklist and the version that was shown', function (array $data, string $error): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    reviewer(APPROVER);
+
+    act('approve', $data)->assertSessionHasErrors($error);
+
+    expect(held())->toBe(ReplyState::Submitted);
+})->with([
+    'no checklist' => [['version' => 2], 'checklist'],
+    'an earlier version' => [step(1), 'reply'],
+]);
+
+test('a returned reply is edited and submitted again', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    expectToasts('Reply returned to draft.', 'Draft saved.', 'Reply submitted for approval.');
+    reviewer([...PAGE_REPLIER, 'approve review replies']);
+
+    act('reject', ['version' => 2])->assertSessionHasNoErrors();
+    expect(held())->toBe(ReplyState::Draft);
+
+    act('draft', ['comment' => 'Thank you again', 'version' => 3])->assertSessionHasNoErrors();
+    act('submit', step(4))->assertSessionHasNoErrors();
+
+    expect(held())->toBe(ReplyState::Submitted);
+});
+
+test('each step is refused for a user lacking its permission', function (string $action, array $permissions): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another($action === 'send' ? ReplyState::Approved : ReplyState::Submitted);
+    $before = held();
+    $transport = googleAnswers();
+    reviewer(['view reviews', ...$permissions]);
+
+    refused($action, ['comment' => 'Changed', ...step($action === 'send' ? 3 : 2)]);
+
+    expect(held())->toBe($before)->and(written($transport))->toBe([]);
+})->with([
+    'draft' => ['draft', ['send review replies', 'approve review replies']],
+    'submit' => ['submit', ['send review replies', 'approve review replies']],
+    'approve' => ['approve', ['create review replies', 'send review replies']],
+    'reject' => ['reject', ['create review replies', 'send review replies']],
+    'send' => ['send', ['create review replies', 'approve review replies']],
+]);
+
+test('each step is refused outside the scope', function (string $action): void {
+    approvalOn();
+    onPage('r1', ['locationEntryId' => 'east']);
+    written_by_another($action === 'send' ? ReplyState::Approved : ReplyState::Submitted);
+    $before = held();
+    $transport = googleAnswers();
+    reviewer([...PAGE_REPLIER, 'approve review replies'], ['west']);
+
+    refused($action, ['comment' => 'Changed', ...step($action === 'send' ? 3 : 2)]);
+
+    expect(held())->toBe($before)->and(written($transport))->toBe([]);
+})->with(['draft', 'submit', 'approve', 'reject', 'send']);
+
+test('the page shows no unsent reply to a person who only reads', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    reviewer(PAGE_READER);
+
+    expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0]))->not->toHaveKey('draft');
+});
+
+test('the page shows an unsent reply to those who work on replies', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    reviewer(APPROVER);
+
+    $draft = Values::arr(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['draft']);
+
+    expect($draft)->toMatchArray(['state' => 'submitted', 'comment' => 'Thank you', 'version' => 2, 'mine' => false, 'stale' => false, 'submittedAt' => '2026-03-20']);
+});
+
+test('an edit made from an earlier version of the draft is refused', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    reviewer(PAGE_REPLIER);
+
+    act('draft', ['comment' => 'Stale words', 'version' => 1])->assertSessionHasErrors('reply');
+
+    expect(held())->toBe(ReplyState::Approved);
+});
+
+test('the writers of a posted reply cannot approve an edit of it', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    new ReplyApproval()->posted('locations/2', 'r1', 'Thank you');
+    onPage('r1', ['replyComment' => 'Thank you', 'replyUpdatedAt' => new DateTimeImmutable('2026-03-20')]);
+    $review = app(ReviewStore::class)->find('locations/2', 'r1');
+    assert_stored($review);
+
+    new ReplyApproval()->save($review, 'Thank you!', 0, 'editor');
+
+    expect(new ReplyApproval()->find('locations/2', 'r1')?->authors)->toBe(['writer', 'editor']);
+});
+
+test('an approval lapses when a reply reaches the review another way', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another(ReplyState::Approved);
+    onPage('r1', ['replyComment' => 'Sent with approval off', 'replyUpdatedAt' => new DateTimeImmutable('2026-03-20')]);
+
+    expect(app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you')->status)->toBe(ReplyStatus::Blocked)
+        ->and(written($transport))->toBe([]);
+});
+
+test('a reply being sent cannot be returned to draft', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    $review = app(ReviewStore::class)->find('locations/2', 'r1');
+    assert_stored($review);
+
+    $why = new ReplyApproval()->exclusive('locations/2', 'r1', static fn (): ?string => new ReplyApproval(0)->reject($review, 3));
+
+    expect($why)->toContain('Another change')->and(held())->toBe(ReplyState::Approved);
+});
+
+test('a site without the drafts table still purges its stored reviews', function (): void {
+    onPage('r1');
+    Schema::drop('listings_reply_drafts');
+
+    app(ReviewStore::class)->delete('locations/2', 'r1');
+
+    expect(app(ReviewStore::class)->find('locations/2', 'r1'))->toBeNull();
+});
+
+test('an unsent reply is deleted with its review', function (): void {
+    onPage('r1');
+    written_by_another();
+
+    app(ReviewStore::class)->delete('locations/2', 'r1');
+
+    expect(held())->toBeNull();
+});
+
+/**
+ * Store the review a reply is written for, and hand it back.
+ */
+function stored_review(string $id = 'r1'): StoredReview
+{
+    $review = app(ReviewStore::class)->find('locations/2', $id);
+
+    assert_stored($review);
+
+    return $review;
+}
+
+/**
+ * A draft row written past the approval path, for another review or in a shape the path does not write.
+ *
+ * @param  array<string, mixed>  $with
+ */
+function draft_row(array $with): void
+{
+    ReplyDraftRecord::query()->create([
+        'location' => 'locations/2',
+        'review_id' => 'r1',
+        'comment' => 'Thank you',
+        'state' => 'approved',
+        'authors' => '["writer"]',
+        'written_by' => 'writer',
+        'review_hash' => 'none',
+        'version' => 3,
+        ...$with,
+    ]);
+}
+
+/**
+ * @return list<string> The state and version of every draft row, in the order written.
+ */
+function draft_states(): array
+{
+    $states = [];
+
+    foreach (ReplyDraftRecord::query()->orderBy('id')->get() as $row) {
+        $states[] = Values::str($row->getAttributes()['state']).' '.Values::str($row->getAttributes()['location']).' '.json_encode($row->getAttributes()['version']);
+    }
+
+    return $states;
+}
+
+test('a held reply reads back with who took it where, and when', function (): void {
+    onPage('r1');
+    written_by_another(ReplyState::Draft);
+    $approval = new ReplyApproval;
+
+    expect($approval->find('locations/2', 'r1'))->toMatchObject(['writtenBy' => 'writer', 'submittedBy' => null, 'submittedAt' => null, 'approvedBy' => null, 'approvedAt' => null, 'version' => 1]);
+
+    $approval->submit(stored_review(), 1, 'asker', new DateTimeImmutable('2026-03-20 10:00:00 UTC'));
+    $approval->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-21 11:00:00 UTC'));
+
+    $held = $approval->find('locations/2', 'r1');
+
+    expect($held)->toMatchObject(['submittedBy' => 'asker', 'approvedBy' => 'other', 'version' => 3])
+        ->and($held?->submittedAt?->format('Y-m-d H:i'))->toBe('2026-03-20 10:00')
+        ->and($held?->approvedAt?->format('Y-m-d H:i'))->toBe('2026-03-21 11:00');
+});
+
+test('a held reply is the one for that listing and that review', function (): void {
+    draft_row(['location' => 'locations/1', 'comment' => 'Another listing']);
+    draft_row(['review_id' => 'r2', 'comment' => 'Another review']);
+    draft_row(['comment' => 'This one']);
+
+    expect(new ReplyApproval()->find('locations/2', 'r1')?->comment)->toBe('This one');
+});
+
+test('a held reply whose authors and version are not as written is read for what holds', function (): void {
+    draft_row(['authors' => '{"first":"writer","second":5}', 'version' => 'not a number']);
+
+    expect(new ReplyApproval()->find('locations/2', 'r1'))->toMatchObject(['authors' => ['writer'], 'version' => 0]);
+
+    ReplyDraftRecord::query()->update(['version' => 1.5]);
+
+    expect(new ReplyApproval()->find('locations/2', 'r1')?->version)->toBe(1);
+});
+
+test('a reply of nothing but space is not saved, and one at the limit is', function (): void {
+    onPage('r1');
+    $approval = new ReplyApproval;
+
+    expect($approval->save(stored_review(), "  \n ", 0, 'writer'))->toBe('The reply has no text.')
+        ->and($approval->save(stored_review(), str_repeat('a', ReviewReplies::MAX_BYTES), 0, 'writer'))->toBeNull();
+});
+
+test('text saved unchanged changes nothing, until the review it answers changes', function (): void {
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    $approval = new ReplyApproval;
+
+    expect($approval->save(stored_review(), 'Thank you', 3, 'writer'))->toBeNull()
+        ->and(draft_states())->toBe(['approved locations/2 3']);
+
+    onPage('r1', ['rating' => 1, 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    expect($approval->save(stored_review(), 'Thank you', 3, 'writer'))->toBeNull()
+        ->and(draft_states())->toBe(['draft locations/2 4']);
+});
+
+test('an edit keeps the earlier writers once each, and takes the reply off every step', function (): void {
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    ReplyDraftRecord::query()->update(['authors' => '["writer","writer"]']);
+
+    new ReplyApproval()->save(stored_review(), 'Thank you so much', 3, 'editor');
+
+    expect(ReplyDraftRecord::query()->value('authors'))->toBe('["writer","editor"]')
+        ->and(new ReplyApproval()->find('locations/2', 'r1'))->toMatchObject(['submittedBy' => null, 'submittedAt' => null, 'approvedBy' => null, 'approvedAt' => null]);
+});
+
+test('a step on a review with no reply is refused', function (): void {
+    onPage('r1');
+    $approval = new ReplyApproval;
+    $now = new DateTimeImmutable('2026-03-20');
+
+    expect($approval->submit(stored_review(), 1, 'writer', $now))->toBe(ReplyApproval::CHANGED)
+        ->and($approval->approve(stored_review(), 1, 'other', $now))->toBe(ReplyApproval::CHANGED)
+        ->and($approval->unapproved(stored_review(), 'Thank you'))->toContain('need approval')
+        ->and($approval->unapproved(null, 'Thank you'))->toContain('need approval');
+
+    $approval->posted('locations/2', 'r1', 'Thank you');
+
+    expect(draft_states())->toBe([]);
+});
+
+test('a draft written for other wording is not submitted', function (): void {
+    onPage('r1');
+    written_by_another(ReplyState::Draft);
+    onPage('r1', ['rating' => 1, 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    expect(new ReplyApproval()->submit(stored_review(), 1, 'writer', new DateTimeImmutable('2026-03-20')))->toContain('The review changed');
+});
+
+test('a submitted or an approved reply is returned to draft with no step left on it', function (ReplyState $state, int $version): void {
+    onPage('r1');
+    written_by_another($state);
+    $approval = new ReplyApproval;
+
+    expect($approval->reject(stored_review(), $version))->toBeNull()
+        ->and($approval->find('locations/2', 'r1'))->toMatchObject(['state' => ReplyState::Draft, 'submittedBy' => null, 'submittedAt' => null, 'approvedBy' => null, 'approvedAt' => null]);
+})->with([[ReplyState::Submitted, 2], [ReplyState::Approved, 3]]);
+
+test('a step changes the reply of its own review and no other', function (): void {
+    onPage('r1');
+    draft_row(['location' => 'locations/1']);
+    draft_row(['review_id' => 'r2']);
+    draft_row([]);
+
+    expect(new ReplyApproval()->reject(stored_review(), 3))->toBeNull()
+        ->and(draft_states())->toBe(['approved locations/1 3', 'approved locations/2 3', 'draft locations/2 4']);
+});
+
+test('a send is recorded on the approved reply of its own review, with the text that went', function (): void {
+    draft_row(['location' => 'locations/1']);
+    draft_row(['review_id' => 'r2']);
+    draft_row([]);
+    $approval = new ReplyApproval;
+
+    $approval->posted('locations/2', 'r1', 'Other words');
+
+    expect(draft_states())->toBe(['approved locations/1 3', 'approved locations/2 3', 'approved locations/2 3']);
+
+    $approval->posted('locations/2', 'r1', 'Thank you');
+
+    expect(draft_states())->toBe(['approved locations/1 3', 'approved locations/2 3', 'posted locations/2 4']);
+});
+
+test('a reply that is not approved is left as it is by a send of its text', function (): void {
+    draft_row(['state' => 'draft']);
+
+    new ReplyApproval()->posted('locations/2', 'r1', 'Thank you');
+
+    expect(draft_states())->toBe(['draft locations/2 3']);
+});
+
+test('a reply changed while its send was being recorded stays as it is', function (): void {
+    draft_row([]);
+    ReplyDraftRecord::retrieved(static function (): void {
+        ReplyDraftRecord::query()->update(['version' => 9]);
+    });
+
+    new ReplyApproval()->posted('locations/2', 'r1', 'Thank you');
+
+    expect(draft_states())->toBe(['approved locations/2 9']);
+});
+
+test('a change waits on the lock of its own review', function (): void {
+    onPage('r1');
+    written_by_another();
+    $lock = Cache::lock('aether-listings-management:reply-approval:locations/2:r1', 30);
+
+    expect($lock->get())->toBeTrue()
+        ->and(new ReplyApproval(0)->reject(stored_review(), 2))->toContain('Another change');
+
+    $lock->release();
+
+    expect(new ReplyApproval(0)->reject(stored_review(), 2))->toBeNull();
+});
+
+test('an approved reply is not sent while a change holds it', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another(ReplyState::Approved);
+    app()->instance(ReplyApproval::class, new ReplyApproval(0));
+
+    new ReplyApproval()->exclusive('locations/2', 'r1', static fn (): mixed => app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you'));
+
+    expect(written($transport))->toBe([]);
+});
+
+test('the page is given the steps only where replies take approval', function (): void {
+    onPage('r1');
+    reviewer(PAGE_REPLIER);
+    $off = reviewsProps();
+
+    expect($off['approval'])->toBeFalse()
+        ->and($off['can'])->toBe(['reply' => true, 'acknowledge' => false, 'flag' => false])
+        ->and(Values::arr(Values::arr(Values::arr($off['list'])['rows'])[0]))->not->toHaveKey('draft');
+
+    approvalOn();
+    $on = reviewsProps();
+
+    expect($on['can'])->toBe(['reply' => true, 'acknowledge' => false, 'flag' => false, 'draft' => true, 'approve' => false, 'send' => true])
+        ->and($on)->toMatchArray([
+            'approval' => true,
+            'draftUrl' => Values::str(cp_route('listings-management.reviews.draft')),
+            'submitUrl' => Values::str(cp_route('listings-management.reviews.submit')),
+            'approveUrl' => Values::str(cp_route('listings-management.reviews.approve')),
+            'rejectUrl' => Values::str(cp_route('listings-management.reviews.reject')),
+            'sendUrl' => Values::str(cp_route('listings-management.reviews.send')),
+        ])
+        ->and(Values::arr(Values::arr(Values::arr($on['list'])['rows'])[0]))->toMatchArray(['reviewId' => 'r1', 'draft' => null]);
+});
+
+test('an approver is told the approve step is theirs', function (): void {
+    approvalOn();
+    onPage('r1');
+    reviewer(APPROVER);
+
+    expect(reviewsProps()['can'])->toBe(['reply' => false, 'acknowledge' => false, 'flag' => false, 'draft' => false, 'approve' => true, 'send' => false]);
+});
+
+/**
+ * @return mixed The unsent reply of the first row the page shows.
+ */
+function shown_draft(): mixed
+{
+    return Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['draft'];
+}
+
+test('the page names who took an unsent reply where it is', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Draft);
+    $writer = User::make();
+    if (! $writer instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its users in files.');
+    }
+
+    $writer->set('name', 'Wanda Writer');
+    reviewer(APPROVER);
+    // Only the look-up by id is replaced; the rest of the users stay as they are
+    $users = Mockery::mock(User::getFacadeRoot())->makePartial();
+    $users->shouldReceive('find')->with('writer')->andReturn($writer);
+    $users->shouldReceive('find')->with('other')->andReturn(null);
+    User::swap($users);
+
+    expect(shown_draft())->toBe(['state' => 'draft', 'comment' => 'Thank you', 'version' => 1, 'writtenBy' => 'Wanda Writer', 'submittedBy' => null, 'submittedAt' => null, 'approvedBy' => null, 'mine' => false, 'stale' => false]);
+
+    new ReplyApproval()->submit(stored_review(), 1, 'writer', new DateTimeImmutable('2026-03-20'));
+    new ReplyApproval()->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-20'));
+
+    expect(shown_draft())->toMatchArray(['submittedBy' => 'Wanda Writer', 'submittedAt' => '2026-03-20', 'approvedBy' => 'other']);
+
+    onPage('r1', ['rating' => 1, 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    expect(shown_draft())->toMatchArray(['stale' => true]);
+});
+
+test('the page shows no reply that was already sent', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    new ReplyApproval()->posted('locations/2', 'r1', 'Thank you');
+    reviewer(APPROVER);
+
+    expect(shown_draft())->toBeNull();
+});
+
+test('a step that takes a checklist is refused without one', function (string $action, ReplyState $state, array $permissions): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another($state);
+    reviewer(['view reviews', ...$permissions]);
+
+    act($action, ['version' => $state === ReplyState::Draft ? 1 : 3])->assertSessionHasErrors('checklist');
+
+    expect(held())->toBe($state)->and(written($transport))->toBe([]);
+})->with([
+    'submit' => ['submit', ReplyState::Draft, ['create review replies']],
+    'send' => ['send', ReplyState::Approved, ['send review replies']],
+]);
+
+test('a send that does not match the approved reply sends nothing', function (?ReplyState $state, int $version): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+
+    if ($state instanceof ReplyState) {
+        written_by_another($state);
+    }
+
+    reviewer(['view reviews', 'send review replies']);
+
+    act('send', step($version))->assertSessionHasErrors('reply');
+
+    expect(written($transport))->toBe([])->and(ReplyAcknowledgementRecord::query()->count())->toBe(0);
+})->with([
+    'no reply' => [null, 1],
+    'an earlier version' => [ReplyState::Approved, 2],
+]);
+
+test('deleting a review deletes its own unsent reply and no other', function (): void {
+    onPage('r1');
+    draft_row(['location' => 'locations/1']);
+    draft_row(['review_id' => 'r2']);
+    draft_row([]);
+
+    app(ReviewStore::class)->delete('locations/2', 'r1');
+
+    expect(draft_states())->toBe(['approved locations/1 3', 'approved locations/2 3']);
+});
+
+test('a queued retry of an approved reply takes only the permission to send', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another(ReplyState::Approved);
+    $sender = reviewer(['view reviews', 'send review replies']);
+    $users = Mockery::mock(User::getFacadeRoot())->makePartial();
+    $users->shouldReceive('find')->with('reviewer')->andReturn($sender);
+    User::swap($users);
+
+    new RetryReviewReply(ReplyAction::Post, 'accounts/1/locations/2/reviews/r1', 'Thank you', 2, 'reviewer')
+        ->handle(app(ReviewReplies::class), app(ReviewPolicy::class), app(ReviewStore::class));
+
+    expect(written($transport))->toHaveCount(1);
+});
+
+test('a reply held for one review is no reply to another of the same listing', function (): void {
+    draft_row(['review_id' => 'r2']);
+
+    expect(app(ReplyApproval::class)->find('locations/2', 'r1'))->toBeNull();
+});
+
+test('a send that was not approved is refused and logged', function (): void {
+    approvalOn();
+    onPage('r1');
+    googleAnswers();
+    written_by_another(ReplyState::Approved);
+    $log = Log::spy();
+
+    $result = app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Other words');
+
+    $log->shouldHaveReceived('warning')->once()->with('A reply post for accounts/1/locations/2/reviews/r1 was not sent: '.$result->message);
+});
+
+test('an approved reply Google rejects returns to draft, and one it takes is posted', function (string $google, ReplyState $left): void {
+    approvalOn();
+    onPage('r1');
+    googleAnswers(new HttpResponse(200, json_encode(['comment' => 'Thank you', 'reviewReplyState' => $google], JSON_THROW_ON_ERROR)));
+    written_by_another(ReplyState::Approved);
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
+
+    expect(held())->toBe($left);
+})->with([['REJECTED', ReplyState::Draft], ['APPROVED', ReplyState::Posted]]);
+
+test('a draft over the limit Google sets is not saved', function (): void {
+    onPage('r1');
+
+    $why = new ReplyApproval()->save(stored_review(), str_repeat('t', 4097), 0, 'writer');
+
+    expect($why)->toBe('The reply is 4097 bytes, over the 4096-byte limit Google sets.')->and(held())->toBeNull();
+});
+
+test('a submitted reply is not approved once its review has changed', function (): void {
+    onPage('r1');
+    written_by_another();
+    onPage('r1', ['comment' => 'Rude staff', 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    $why = new ReplyApproval()->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-21'));
+
+    expect($why)->toContain('The review changed')->and(held())->toBe(ReplyState::Submitted);
 });

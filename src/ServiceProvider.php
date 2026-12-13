@@ -227,6 +227,11 @@ class ServiceProvider extends AddonServiceProvider
                 Route::post('reviews/delete-reply', [ReviewsController::class, 'deleteReply'])->name('reviews.delete-reply');
                 Route::post('reviews/acknowledge', [ReviewsController::class, 'acknowledge'])->name('reviews.acknowledge');
                 Route::post('reviews/flag', [ReviewsController::class, 'flag'])->name('reviews.flag');
+                Route::post('reviews/draft', [ReviewsController::class, 'saveDraft'])->name('reviews.draft');
+                Route::post('reviews/submit', [ReviewsController::class, 'submitDraft'])->name('reviews.submit');
+                Route::post('reviews/approve', [ReviewsController::class, 'approveDraft'])->name('reviews.approve');
+                Route::post('reviews/reject', [ReviewsController::class, 'rejectDraft'])->name('reviews.reject');
+                Route::post('reviews/send', [ReviewsController::class, 'sendDraft'])->name('reviews.send');
             });
         });
 

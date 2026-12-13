@@ -6,7 +6,7 @@ import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
 // Some Control Panel components render their props as HTML, so anything a reviewer, Google or an entry
 // wrote is only ever put in a template here, which escapes it
 
-const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors'])
+const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl'])
 
 // A dropdown takes no option with an empty value, so every one has its own
 const EVERY = '*'
@@ -54,7 +54,8 @@ const focus = (selector) => nextTick(() => document.querySelector(selector)?.foc
 
 function start(row) {
     open.value = key(row)
-    drafts[key(row)] = { comment: row.reply?.comment ?? '', checklist: [] }
+    step.value = null
+    drafts[key(row)] = { comment: row.draft?.comment ?? row.reply?.comment ?? '', version: row.draft?.version ?? 0, checklist: [] }
     focus('[data-reply-text]')
 }
 
@@ -85,12 +86,53 @@ function post(row, url, data, done = () => {}) {
             if (drafts[key(row)]) {
                 drafts[key(row)].checklist = []
             }
+            ticked.value = []
         },
     })
 }
 
 const send = (row) => post(row, props.replyUrl, { comment: drafts[key(row)].comment, checklist: [...drafts[key(row)].checklist] }, () => (open.value = ''))
 const remove = (row) => post(row, props.deleteUrl, {}, () => (confirming.value = ''))
+
+// The approval path: the step being confirmed, by review, and the statements ticked for it
+const steps = {
+    submit: { label: 'Submit for approval', url: () => props.submitUrl },
+    approve: { label: 'Approve this reply', url: () => props.approveUrl },
+    send: { label: 'Send to Google', url: () => props.sendUrl },
+}
+const step = ref(null)
+const ticked = ref([])
+const confirmed = computed(() => items.value.every(([item]) => ticked.value.includes(item)))
+
+function offered(row) {
+    if (!row.draft || row.draft.stale) {
+        return []
+    }
+
+    return [
+        props.can.draft && row.draft.state === 'draft' ? 'submit' : null,
+        props.can.approve && row.draft.state === 'submitted' && !row.draft.mine ? 'approve' : null,
+        props.can.send && row.draft.state === 'approved' && row.canReply ? 'send' : null,
+    ].filter(Boolean)
+}
+
+function ask(row, name) {
+    open.value = ''
+    ticked.value = []
+    step.value = { key: key(row), name }
+    focus('[data-step] input')
+}
+
+const take = (row) => post(row, steps[step.value.name].url(), { version: row.draft.version, checklist: [...ticked.value] }, () => (step.value = null))
+const saveDraft = (row) => post(row, props.draftUrl, { comment: drafts[key(row)].comment, version: drafts[key(row)].version }, () => (open.value = ''))
+const sendBack = (row) => post(row, props.rejectUrl, { version: row.draft.version }, () => (step.value = null))
+const writable = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes
+
+const stages = {
+    draft: 'Draft.',
+    submitted: 'Waiting for approval.',
+    approved: 'Approved, not sent yet.',
+}
 
 const problems = computed(() => [props.errors?.reply, props.errors?.checklist].filter(Boolean))
 
@@ -175,6 +217,14 @@ const state = (reply) => {
                 <p style="white-space: pre-line">{{ row.reply.comment }}</p>
             </div>
 
+            <div v-if="approval && row.draft" class="mt-2 rounded-lg border p-4" data-draft>
+                <p class="text-sm font-semibold">Unsent reply. {{ stages[row.draft.state] }}</p>
+                <p style="white-space: pre-line">{{ row.draft.comment }}</p>
+                <p class="mt-1 text-sm">Written by {{ row.draft.writtenBy }}.<template v-if="row.draft.submittedBy"> Checklist confirmed by {{ row.draft.submittedBy }} on {{ row.draft.submittedAt }}.</template><template v-if="row.draft.approvedBy"> Approved by {{ row.draft.approvedBy }}.</template></p>
+                <p v-if="row.draft.stale" class="text-sm">The review changed after this reply was written. Edit the reply before it goes further.</p>
+                <p v-if="can.approve && row.draft.mine && row.draft.state === 'submitted'" class="text-sm">You wrote this reply, so someone else has to approve it.</p>
+            </div>
+
             <template v-if="acted === key(row)">
                 <Alert v-for="problem in problems" :key="problem" variant="error">{{ problem }}</Alert>
             </template>
@@ -183,10 +233,44 @@ const state = (reply) => {
                 <Button v-if="can.acknowledge && !row.acknowledged" text="Mark as acknowledged" :disabled="busy" @click="post(row, acknowledgeUrl, {})" />
                 <Button v-if="can.flag" :text="row.needsReply ? 'Mark as needing no reply' : 'Flag as needing a reply'" :disabled="busy" @click="post(row, flagUrl, { needs_reply: !row.needsReply })" />
                 <template v-if="can.reply && row.canReply">
-                    <Button v-if="open !== key(row)" :text="row.reply ? 'Edit reply' : 'Write a reply'" :disabled="busy" @click="start(row)" />
+                    <Button v-if="!approval && open !== key(row)" :text="row.reply ? 'Edit reply' : 'Write a reply'" :disabled="busy" @click="start(row)" />
                     <Button v-if="row.reply && confirming !== key(row)" text="Delete reply" :disabled="busy" @click="askToDelete(row)" />
                 </template>
+                <template v-if="approval">
+                    <Button v-if="can.draft && open !== key(row)" :text="row.draft ? 'Edit draft' : 'Write a draft'" :disabled="busy" @click="start(row)" />
+                    <Button v-for="name in offered(row)" :key="name" :text="steps[name].label" :disabled="busy" @click="ask(row, name)" />
+                    <Button v-if="can.approve && row.draft && row.draft.state !== 'draft'" text="Return to draft" :disabled="busy" @click="sendBack(row)" />
+                </template>
             </div>
+
+            <form v-if="approval && step && step.key === key(row) && row.draft" class="mt-3" data-step :aria-label="steps[step.name].label" @submit.prevent="take(row)">
+                <Alert variant="warning">{{ guardrail.warning }}</Alert>
+                <p class="mt-2" style="white-space: pre-line">{{ row.draft.comment }}</p>
+                <fieldset class="mt-2">
+                    <legend class="text-sm font-semibold">Confirm before going on</legend>
+                    <label v-for="[item, text] in items" :key="item" class="flex items-center gap-2 text-sm">
+                        <input v-model="ticked" type="checkbox" :value="item" />
+                        {{ text }}
+                    </label>
+                </fieldset>
+                <div class="mt-2 flex gap-2">
+                    <Button type="submit" variant="primary" :text="steps[step.name].label" :disabled="busy || !confirmed" />
+                    <Button text="Cancel" :disabled="busy" @click="step = null" />
+                </div>
+            </form>
+
+            <form v-if="approval && can.draft && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Draft" @submit.prevent="saveDraft(row)">
+                <Alert variant="warning">{{ guardrail.warning }}</Alert>
+                <label class="mt-2 flex flex-col text-sm">
+                    Your reply
+                    <textarea v-model="drafts[key(row)].comment" data-reply-text rows="4" class="rounded border px-2 py-1"></textarea>
+                </label>
+                <p class="text-sm" :role="bytes(drafts[key(row)].comment) > maxBytes ? 'alert' : undefined">{{ bytes(drafts[key(row)].comment) }} of {{ maxBytes }} bytes used.</p>
+                <div class="mt-2 flex gap-2">
+                    <Button type="submit" variant="primary" text="Save draft" :disabled="busy || !writable(drafts[key(row)])" />
+                    <Button text="Cancel" :disabled="busy" @click="open = ''" />
+                </div>
+            </form>
 
             <p v-if="can.reply && !row.canReply" class="mt-2 text-sm">A reply cannot be sent until the next review sweep records which Google account this listing belongs to.</p>
 
@@ -196,7 +280,7 @@ const state = (reply) => {
                 <Button text="Keep it" data-keep-reply :disabled="busy" @click="confirming = ''" />
             </div>
 
-            <form v-if="can.reply && row.canReply && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
+            <form v-if="!approval && can.reply && row.canReply && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
                 <Alert variant="warning">{{ guardrail.warning }}</Alert>
                 <label class="mt-2 flex flex-col text-sm">
                     Your reply
