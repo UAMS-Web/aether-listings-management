@@ -308,6 +308,8 @@ final class ReplyApproval
             ->whereIn('state', $from)
             ->update([...$with, 'state' => $to->value, 'version' => $version + 1]);
 
+        // A version that moved was held, so the second test only says so to the reader and the analyzer
+        // @pest-mutate-ignore: InstanceOfToTrue
         if ($moved !== 1 || ! $held instanceof ReplyDraft) {
             return self::CHANGED;
         }

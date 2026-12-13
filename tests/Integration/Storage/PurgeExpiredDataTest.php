@@ -120,6 +120,15 @@ it('purges history older than the days set, and nothing newer', function (mixed 
         ->and(historyKept())->toBe(['new']);
 })->with([10, '10']);
 
+it('keeps the history for as little as a day', function (): void {
+    app()->instance(SettingsRepository::class, new FakeSettingsRepository(['reply_history_days' => 1]));
+    historyRow('2026-01-01 00:00:00 UTC', 'old');
+    $this->travelTo('2026-01-03 00:00:00 UTC');
+
+    expect(Artisan::call('listings-management:purge'))->toBe(0)
+        ->and(historyKept())->toBe([]);
+});
+
 it('reports a history it cannot purge, and still purges the rest', function (): void {
     Exceptions::fake();
     app()->instance(SettingsRepository::class, new FakeSettingsRepository(['reply_history_days' => 10]));

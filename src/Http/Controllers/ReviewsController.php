@@ -327,11 +327,7 @@ final class ReviewsController extends CpController
 
     private function userName(?string $id): ?string
     {
-        if ($id === null) {
-            return null;
-        }
-
-        $found = User::find($id);
+        $found = $id === null ? null : User::find($id);
 
         // A user who is gone, or one of another kind, is named by id
         return $found instanceof AuthUser ? Values::str($found->name()) : $id;

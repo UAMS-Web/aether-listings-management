@@ -123,8 +123,10 @@ final class ReplyHistory
             return 0;
         }
 
-        $deleted = ReplyHistoryRecord::query()->where('changed_at', '<=', Timestamps::cutoff($now, $days))->delete();
+        $old = ReplyHistoryRecord::query()->where('changed_at', '<=', Timestamps::cutoff($now, $days));
+        $count = $old->count();
+        $old->delete();
 
-        return is_int($deleted) ? $deleted : 0;
+        return $count;
     }
 }

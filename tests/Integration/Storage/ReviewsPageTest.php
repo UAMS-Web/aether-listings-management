@@ -1755,3 +1755,36 @@ test('a step Google took is recorded even where the reply cannot be kept here', 
     expect($send)->toThrow(QueryException::class)
         ->and(app(ReplyHistory::class)->of('locations/2', 'r1'))->toHaveCount(1);
 })->with(['post', 'delete']);
+
+test('the history of a review holds only its own steps', function (): void {
+    $history = app(ReplyHistory::class);
+    $history->record('locations/2', 'r1', 'Ours', null, 'draft', 'writer');
+    $history->record('locations/2', 'r2', 'Another review', null, 'draft', 'writer');
+    $history->record('locations/3', 'r1', 'Another location', null, 'draft', 'writer');
+
+    expect(array_column($history->of('locations/2', 'r1'), 'comment'))->toBe(['Ours']);
+});
+
+test('deleting a reply to a review that is not stored is still recorded', function (): void {
+    googleAnswers();
+
+    app(ReviewReplies::class)->delete('accounts/1/locations/2/reviews/gone', by: 'sender');
+
+    expect(steps_of('gone'))->toBe(['posted>deleted sender: ']);
+});
+
+test('a row keeps the rest of itself beside its history, with a user named', function (): void {
+    onPage('r1');
+    $user = reviewer(PAGE_READER);
+    $user->set('name', 'Ann Reader');
+
+    $users = Mockery::mock(User::getFacadeRoot())->makePartial();
+    $users->shouldReceive('find')->with('reviewer')->andReturn($user);
+    User::swap($users);
+    app(ReplyHistory::class)->record('locations/2', 'r1', 'Thank you', null, 'draft', 'reviewer');
+
+    $row = Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0]);
+
+    expect($row['reviewId'])->toBe('r1')
+        ->and(Values::arr(Values::arr($row['history'])[0])['by'])->toBe('Ann Reader');
+});
