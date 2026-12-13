@@ -341,22 +341,29 @@ it('keeps the limit around raw SQL that is written with or', function (): void {
         ->and($query->pluck('review_id')->all())->toBe([]);
 });
 
-/**
- * @param  'draftReply'|'replyDirectly'|'approveReply'  $ability
- * @param  list<string>  $expected
- */
-it('picks out, of several users, those with an ability on a review', function (string $ability, array $expected): void {
-    $review = aReview('at-a', 'location-a');
-    scopedTo(['writer' => ['location-a'], 'sender' => ['location-a'], 'approver' => ['location-a'], 'elsewhere' => ['location-b']]);
-    $users = [
-        member('elsewhere', ['view reviews', 'create review replies', 'approve review replies', 'send review replies']),
-        member('writer', ['view reviews', 'create review replies']),
-        member('sender', ['view reviews', 'create review replies', 'send review replies']),
-        member('approver', ['view reviews', 'approve review replies']),
-    ];
+it(
+    'picks out, of several users, those with an ability on a review',
+    /**
+     * @param  'draftReply'|'replyDirectly'|'approveReply'  $ability
+     * @param  list<string>  $expected
+     */
+    function (string $ability, array $expected): void {
+        if (! in_array($ability, ['draftReply', 'replyDirectly', 'approveReply'], true)) {
+            throw new RuntimeException('No user is picked out for '.$ability.'.');
+        }
 
-    expect(array_map(static fn (Statamic\Contracts\Auth\User $user): mixed => $user->getAuthIdentifier(), app(ReviewPolicy::class)->among($ability, $users, $review)))->toBe($expected);
-})->with([
+        $review = aReview('at-a', 'location-a');
+        scopedTo(['writer' => ['location-a'], 'sender' => ['location-a'], 'approver' => ['location-a'], 'elsewhere' => ['location-b']]);
+        $users = [
+            member('elsewhere', ['view reviews', 'create review replies', 'approve review replies', 'send review replies']),
+            member('writer', ['view reviews', 'create review replies']),
+            member('sender', ['view reviews', 'create review replies', 'send review replies']),
+            member('approver', ['view reviews', 'approve review replies']),
+        ];
+
+        expect(array_map(static fn (Statamic\Contracts\Auth\User $user): mixed => $user->getAuthIdentifier(), app(ReviewPolicy::class)->among($ability, $users, $review)))->toBe($expected);
+    }
+)->with([
     'draft' => ['draftReply', ['writer', 'sender']],
     'reply directly' => ['replyDirectly', ['sender']],
     'approve' => ['approveReply', ['approver']],
