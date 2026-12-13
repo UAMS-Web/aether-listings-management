@@ -31,6 +31,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReplyTemplatesController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
@@ -38,6 +39,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
@@ -45,6 +47,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyAcknowledgementRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyTemplateRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -56,9 +59,11 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReplyTemplates::class, ReplyTemplatesController::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
+
+const PAGE_EDITOR = ['view reviews', 'manage review reply templates'];
 
 const PAGE_REPLIER = ['view reviews', 'create review replies', 'send review replies'];
 
@@ -334,6 +339,8 @@ test('a row carries the review, its reply and its state', function (): void {
         'createdAt' => '2026-03-01',
         'locationTitle' => 'west',
         'providerTitle' => 'ann',
+        // An entry with no title has no name to fill a template with
+        'names' => ['location' => null, 'provider' => null],
         'reply' => ['comment' => 'Thank you', 'state' => 'REJECTED', 'violation' => 'PII'],
         'acknowledged' => false,
         'needsReply' => false,
@@ -1373,4 +1380,161 @@ test('a submitted reply is not approved once its review has changed', function (
     $why = new ReplyApproval()->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-21'));
 
     expect($why)->toContain('The review changed')->and(held())->toBe(ReplyState::Submitted);
+});
+
+/**
+ * Post to the templates page as the signed-in user, with the checklist ticked unless it is given.
+ *
+ * @param  array<string, mixed>  $data  The template.
+ *
+ * @return TestResponse<Response>
+ */
+function post_template(array $data, string $action = 'save'): TestResponse
+{
+    return test()->from(Values::str(cp_route('listings-management.reviews.templates')))
+        ->post(Values::str(cp_route('listings-management.reviews.templates.'.$action)), ['checklist' => array_keys(app(ReplyGuardrail::class)->checklist()), ...$data]);
+}
+
+/**
+ * @return list<array{name: string, text: string}>
+ */
+function saved_templates(): array
+{
+    return array_map(static fn (array $one): array => ['name' => $one['name'], 'text' => $one['text']], app(ReplyTemplates::class)->all());
+}
+
+test('a template is saved with the checklist, which is recorded against it', function (): void {
+    reviewer(PAGE_EDITOR);
+    Date::setTestNow('2026-03-20 10:00:00 UTC');
+
+    post_template(['name' => ' Thanks ', 'text' => 'Thank you for visiting {location}.'])->assertSessionHasNoErrors();
+    $id = app(ReplyTemplates::class)->all()[0]['id'];
+    $record = ReplyAcknowledgementRecord::query()->sole()->getAttributes();
+
+    expect(saved_templates())->toBe([['name' => 'Thanks', 'text' => 'Thank you for visiting {location}.']])
+        ->and($record)->toMatchArray(['location' => 'reply-template', 'review_id' => (string) $id, 'acknowledged_by' => 'reviewer', 'reply_hash' => hash('sha256', 'Thank you for visiting {location}.')])
+        ->and(ReplyTemplateRecord::query()->sole()->getAttributes()['updated_by'])->toBe('reviewer');
+});
+
+test('a template is changed, and deleted', function (): void {
+    reviewer(PAGE_EDITOR);
+    post_template(['name' => 'Thanks', 'text' => 'Thank you.']);
+    $id = app(ReplyTemplates::class)->all()[0]['id'];
+
+    post_template(['id' => $id, 'name' => 'Sorry', 'text' => 'We are sorry.'])->assertSessionHasNoErrors();
+    expect(saved_templates())->toBe([['name' => 'Sorry', 'text' => 'We are sorry.']]);
+
+    post_template(['id' => $id], 'delete');
+    expect(saved_templates())->toBe([]);
+
+    post_template(['id' => $id, 'name' => 'Late', 'text' => 'Too late.'])->assertSessionHasErrors(['template' => 'That template was deleted while you were editing it.']);
+    expect(saved_templates())->toBe([]);
+});
+
+test('templates are listed by name', function (): void {
+    reviewer(PAGE_EDITOR);
+    post_template(['name' => 'B', 'text' => 'Second']);
+    post_template(['name' => 'A', 'text' => 'First']);
+
+    $props = Values::arr(Values::arr($this->get(Values::str(cp_route('listings-management.reviews.templates')), ['X-Inertia' => 'true'])->assertOk()->json())['props']);
+
+    expect(array_column(Values::arr($props['templates']), 'name'))->toBe(['A', 'B'])
+        ->and($props['placeholders'])->toBe(['{location}', '{provider}'])
+        ->and($props['maxBytes'])->toBe(ReviewReplies::MAX_BYTES)
+        ->and($props['saveUrl'])->toBe(cp_route('listings-management.reviews.templates.save'))
+        ->and($props['deleteUrl'])->toBe(cp_route('listings-management.reviews.templates.delete'))
+        ->and($props['reviewsUrl'])->toBe(cp_route('listings-management.reviews'));
+});
+
+test('a template that may not be saved says why, and saves nothing', function (string $name, string $text, string $why): void {
+    reviewer(PAGE_EDITOR);
+
+    post_template(['name' => $name, 'text' => $text])->assertSessionHasErrors(['template' => $why]);
+
+    expect(saved_templates())->toBe([])->and(ReplyAcknowledgementRecord::query()->count())->toBe(0);
+})->with([
+    'no name' => [' ', 'Thank you', 'Give the template a name of up to 255 characters.'],
+    'a long name' => [str_repeat('n', 256), 'Thank you', 'Give the template a name of up to 255 characters.'],
+    'no text' => ['Thanks', ' ', 'The template has no text.'],
+    'too long' => ['Thanks', str_repeat('t', 4097), 'The template is 4097 bytes, over the 4096-byte limit Google sets on a reply.'],
+    'a placeholder nothing fills' => ['Thanks', 'Dear {patient}, {location}', '{patient} is not a placeholder. Use {location} or {provider}.'],
+]);
+
+test('a name and a text at their limits are saved', function (): void {
+    reviewer(PAGE_EDITOR);
+
+    post_template(['name' => str_repeat('é', 255), 'text' => str_repeat('t', 4096)])->assertSessionHasNoErrors();
+
+    expect(saved_templates())->toHaveCount(1);
+});
+
+test('a template is not saved without the checklist', function (): void {
+    reviewer(PAGE_EDITOR);
+
+    post_template(['name' => 'Thanks', 'text' => 'Thank you', 'checklist' => []])->assertSessionHasErrors('checklist');
+
+    expect(saved_templates())->toBe([]);
+});
+
+test('writing replies does not let a user change templates', function (): void {
+    reviewer(PAGE_REPLIER);
+
+    $this->getJson(Values::str(cp_route('listings-management.reviews.templates')))->assertForbidden();
+    $this->postJson(Values::str(cp_route('listings-management.reviews.templates.save')), ['name' => 'Thanks', 'text' => 'Thank you'])->assertForbidden();
+    $this->postJson(Values::str(cp_route('listings-management.reviews.templates.delete')), ['id' => 1])->assertForbidden();
+
+    expect(saved_templates())->toBe([]);
+});
+
+test('the reviews page offers templates to those who write replies, and their page to those who change them', function (array $permissions, int $offered, bool $managed): void {
+    app(ReplyTemplates::class)->save(null, 'Thanks', 'Thank you', 'someone', new DateTimeImmutable('2026-03-20'));
+    reviewer($permissions);
+
+    $props = reviewsProps();
+
+    expect($props['templates'])->toHaveCount($offered)
+        ->and($props['templatesUrl'])->toBe($managed ? cp_route('listings-management.reviews.templates') : null);
+})->with([
+    'a reader' => [PAGE_READER, 0, false],
+    'a writer' => [PAGE_REPLIER, 1, false],
+    'an editor' => [PAGE_EDITOR, 0, true],
+]);
+
+test('a row names the entries a template is filled with', function (): void {
+    onPage('r1', ['providerEntryId' => 'ann']);
+    reviewer(PAGE_REPLIER);
+    titled(['west' => 'West Clinic', 'ann' => 'Ann Example']);
+
+    expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['names'])->toBe(['location' => 'West Clinic', 'provider' => 'Ann Example']);
+});
+
+test('a review with no provider names none', function (): void {
+    onPage('r1');
+    reviewer(PAGE_REPLIER);
+    titled(['west' => 'West Clinic']);
+
+    expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['names'])->toBe(['location' => 'West Clinic', 'provider' => null]);
+});
+
+test('a reply that still holds a placeholder is not sent', function (): void {
+    onPage('r1');
+    reviewer(PAGE_REPLIER);
+    $transport = googleAnswers();
+
+    act('reply', ['comment' => 'Thank you, {provider}', 'checklist' => array_keys(app(ReplyGuardrail::class)->checklist())])
+        ->assertSessionHasErrors(['reply' => 'The reply still holds the placeholder {provider}. Replace it with the name, or take it out.']);
+
+    expect(written($transport))->toBe([]);
+});
+
+test('a draft that still holds a placeholder is kept but not submitted', function (): void {
+    approvalOn();
+    onPage('r1');
+    reviewer(['view reviews', 'create review replies']);
+
+    act('draft', ['comment' => 'Thank you, {provider}', 'version' => 0])->assertSessionHasNoErrors();
+    act('submit', ['version' => 1, 'checklist' => array_keys(app(ReplyGuardrail::class)->checklist())])
+        ->assertSessionHasErrors(['reply' => 'The reply still holds the placeholder {provider}. Replace it with the name, or take it out.']);
+
+    expect(app(ReplyApproval::class)->find('locations/2', 'r1')?->state)->toBe(ReplyState::Draft);
 });

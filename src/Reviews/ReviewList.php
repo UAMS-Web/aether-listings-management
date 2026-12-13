@@ -176,6 +176,8 @@ final class ReviewList
                 'createdAt' => $review->createdAt->format('Y-m-d'),
                 'locationTitle' => $review->locationEntryId === null ? null : $this->title($review->locationEntryId),
                 'providerTitle' => $review->providerEntryId === null ? null : $this->title($review->providerEntryId),
+                // The names a reply template is filled with: an entry's title, never its id
+                'names' => ['location' => $this->name($review->locationEntryId), 'provider' => $this->name($review->providerEntryId)],
                 'reply' => $review->replyComment === null ? null : [
                     'comment' => $review->replyComment,
                     'state' => $review->replyState,
@@ -188,6 +190,20 @@ final class ReviewList
         }
 
         return $rows;
+    }
+
+    /**
+     * An entry's title where it has one.
+     */
+    private function name(?string $id): ?string
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        $title = $this->title($id);
+
+        return $title === $id ? null : $title;
     }
 
     /**

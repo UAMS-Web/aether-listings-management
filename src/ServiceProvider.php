@@ -38,6 +38,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
 use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReplyTemplatesController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
@@ -232,6 +233,9 @@ class ServiceProvider extends AddonServiceProvider
                 Route::post('reviews/approve', [ReviewsController::class, 'approveDraft'])->name('reviews.approve');
                 Route::post('reviews/reject', [ReviewsController::class, 'rejectDraft'])->name('reviews.reject');
                 Route::post('reviews/send', [ReviewsController::class, 'sendDraft'])->name('reviews.send');
+                Route::get('reviews/templates', [ReplyTemplatesController::class, 'index'])->name('reviews.templates');
+                Route::post('reviews/templates', [ReplyTemplatesController::class, 'save'])->name('reviews.templates.save');
+                Route::post('reviews/templates/delete', [ReplyTemplatesController::class, 'delete'])->name('reviews.templates.delete');
             });
         });
 
