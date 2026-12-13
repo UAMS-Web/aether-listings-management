@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Head, router } from '@statamic/cms/inertia'
 import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
 
@@ -17,6 +17,13 @@ const bytes = (text) => new TextEncoder().encode(text ?? '').length
 const items = computed(() => Object.entries(props.guardrail.checklist))
 const problems = computed(() => [props.errors?.template, props.errors?.checklist].filter(Boolean))
 const ready = computed(() => editing.value !== null && editing.value.name.trim() !== '' && editing.value.text.trim() !== '' && bytes(editing.value.text) <= props.maxBytes && items.value.every(([item]) => editing.value.checklist.includes(item)))
+
+// A template deleted while it was being edited is saved as a new one
+watch(() => props.templates, (templates) => {
+    if (editing.value && editing.value.id !== null && !templates.some((template) => template.id === editing.value.id)) {
+        editing.value.id = null
+    }
+})
 
 // The button that was pressed goes away, so focus moves to what replaced it
 const focus = (selector) => nextTick(() => document.querySelector(selector)?.focus())

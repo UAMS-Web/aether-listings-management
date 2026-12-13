@@ -39,6 +39,13 @@ final class ReplyTemplates
      */
     public function all(): array
     {
+        // A site that upgraded and has not migrated yet keeps its reviews page, with no templates
+        $record = new ReplyTemplateRecord;
+
+        if (! $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable())) {
+            return [];
+        }
+
         $templates = [];
 
         foreach (ReplyTemplateRecord::query()->orderBy('name')->orderBy('id')->get() as $record) {
@@ -71,7 +78,8 @@ final class ReplyTemplates
             return sprintf('The template is %d bytes, over the %d-byte limit Google sets on a reply.', strlen($text), ReviewReplies::MAX_BYTES);
         }
 
-        preg_match_all(self::PLACEHOLDER, $text, $found);
+        // Any braces, so that a mistyped placeholder such as `{provider name}` is caught here
+        preg_match_all('/\{[^{}]*\}/', $text, $found);
         $unknown = array_diff($found[0], self::PLACEHOLDERS);
 
         return $unknown === [] ? null : sprintf('%s is not a placeholder. Use %s.', implode(', ', $unknown), implode(' or ', self::PLACEHOLDERS));

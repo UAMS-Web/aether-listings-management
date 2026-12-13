@@ -1426,7 +1426,7 @@ test('a template is changed, and deleted', function (): void {
     post_template(['id' => $id], 'delete');
     expect(saved_templates())->toBe([]);
 
-    post_template(['id' => $id, 'name' => 'Late', 'text' => 'Too late.'])->assertSessionHasErrors(['template' => 'That template was deleted while you were editing it.']);
+    post_template(['id' => $id, 'name' => 'Late', 'text' => 'Too late.'])->assertSessionHasErrors(['template' => 'That template was deleted while you were editing it. Save again to keep this as a new one.']);
     expect(saved_templates())->toBe([]);
 });
 
@@ -1457,6 +1457,7 @@ test('a template that may not be saved says why, and saves nothing', function (s
     'no text' => ['Thanks', ' ', 'The template has no text.'],
     'too long' => ['Thanks', str_repeat('t', 4097), 'The template is 4097 bytes, over the 4096-byte limit Google sets on a reply.'],
     'a placeholder nothing fills' => ['Thanks', 'Dear {patient}, {location}', '{patient} is not a placeholder. Use {location} or {provider}.'],
+    'a mistyped placeholder' => ['Thanks', 'See {provider name}.', '{provider name} is not a placeholder. Use {location} or {provider}.'],
 ]);
 
 test('a name and a text at their limits are saved', function (): void {
@@ -1536,4 +1537,20 @@ test('a draft that still holds a placeholder is kept but not submitted', functio
         ->assertSessionHasErrors(['reply' => 'The reply still holds the placeholder {provider}. Replace it with the name, or take it out.']);
 
     expect(app(ReplyApproval::class)->find('locations/2', 'r1')?->state)->toBe(ReplyState::Draft);
+});
+
+test('a site that has not migrated for templates keeps its reviews page', function (): void {
+    onPage('r1');
+    reviewer(PAGE_REPLIER);
+    Schema::drop('listings_reply_templates');
+
+    expect(reviewsProps()['templates'])->toBe([])->and(listed())->toBe(['r1']);
+});
+
+test('the templates page is not linked where the policy would refuse it', function (): void {
+    reviewer(PAGE_EDITOR);
+    app()->offsetUnset(EntryScope::class);
+
+    expect(reviewsProps()['templatesUrl'])->toBeNull();
+    $this->getJson(Values::str(cp_route('listings-management.reviews.templates')))->assertForbidden();
 });

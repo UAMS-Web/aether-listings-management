@@ -371,6 +371,22 @@ describe('reply templates on the reviews page', () => {
         expect(send(wrapper).attributes('disabled')).toBeUndefined();
     });
 
+    it('fills a template into a draft where replies are approved', async () => {
+        const wrapper = page({
+            templates,
+            maxBytes: 500,
+            approval: true,
+            draftUrl: '/reviews/draft',
+            can: { reply: true, draft: true },
+            list: { rows: [row({ names: { location: 'West Clinic', provider: 'Ann Example' }, draft: null })], total: 1, page: 1, pages: 1 },
+        });
+        await button(wrapper, 'Write a draft').trigger('click');
+
+        await wrapper.get('form[aria-label="Draft"] select[data-template]').setValue('7');
+
+        expect(wrapper.get('form[aria-label="Draft"] textarea').element.value).toBe('Thank you for visiting West Clinic and Ann Example.');
+    });
+
     it('offers no list where there is no template, and links the templates page to those who may change them', () => {
         expect(page().find('select[data-template]').exists()).toBe(false);
         expect(page().find('a').exists()).toBe(false);

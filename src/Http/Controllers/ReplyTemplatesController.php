@@ -64,7 +64,7 @@ final class ReplyTemplatesController extends CpController
         $id = $templates->save($request->filled('id') ? $request->integer('id') : null, $name, $text, $by, $at);
 
         if ($id === null) {
-            return back()->withErrors(['template' => 'That template was deleted while you were editing it.']);
+            return back()->withErrors(['template' => 'That template was deleted while you were editing it. Save again to keep this as a new one.']);
         }
 
         $guardrail->recordTemplate($id, $by, $text, $at);

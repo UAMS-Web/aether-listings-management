@@ -61,6 +61,16 @@ describe('the reply templates page', () => {
         expect(visits.at(-1).data).toMatchObject({ id: 7, text: 'Thanks again.' });
     });
 
+    it('saves a template deleted while being edited as a new one', async () => {
+        const wrapper = page();
+        await button(wrapper, 'Edit').trigger('click');
+        await wrapper.setProps({ templates: [] });
+        await wrapper.get('input[type="checkbox"]').setValue(true);
+        await wrapper.get('form').trigger('submit');
+
+        expect(visits.at(-1).data).toMatchObject({ id: null, name: 'Thanks', text: 'Thank you.' });
+    });
+
     it('asks before deleting', async () => {
         const wrapper = page();
         await button(wrapper, 'Delete').trigger('click');

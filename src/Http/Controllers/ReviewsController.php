@@ -41,7 +41,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
@@ -72,7 +72,7 @@ final class ReviewsController extends CpController
             'maxBytes' => ReviewReplies::MAX_BYTES,
             // Offered to those who write replies; changing them is its own page and permission
             'templates' => $may('create review replies') ? $templates->all() : [],
-            'templatesUrl' => $may('manage review reply templates') ? cp_route('listings-management.reviews.templates') : null,
+            'templatesUrl' => $policy->manageTemplates($user)->allowed() ? cp_route('listings-management.reviews.templates') : null,
             'url' => cp_route('listings-management.reviews'),
             'replyUrl' => cp_route('listings-management.reviews.reply'),
             'deleteUrl' => cp_route('listings-management.reviews.delete-reply'),
