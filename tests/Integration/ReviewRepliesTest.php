@@ -785,6 +785,28 @@ it('checks the user who asked again before a queued retry sends', function (arra
     'no longer able to send' => [['view reviews', 'create review replies'], 0, true],
 ]);
 
+it('holds a queued change to the permissions its kind takes, with approval on or off', function (bool $approval, ReplyAction $action, array $permissions, bool $refused): void {
+    config()->set('aether-listings-management.reviews.approval', $approval);
+    $log = Log::spy();
+    [$replies, , $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    retrySender('sender', array_values(array_filter($permissions, is_string(...))));
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+
+    retryReply(new RetryReviewReply($action, REPLY_REVIEW, 'Thank you', 2, 'sender', $request), $replies);
+
+    $refusal = 'A queued review reply '.$action->value.' was not sent, because the user who asked is no longer allowed to reply to it: '.REPLY_REVIEW;
+
+    if ($refused) {
+        $log->shouldHaveReceived('warning')->with($refusal)->once();
+    } else {
+        $log->shouldNotHaveReceived('warning', [$refusal]);
+    }
+})->with([
+    'a delete by a sender, with approval on' => [true, ReplyAction::Delete, ['view reviews', 'send review replies'], true],
+    'a post by a sender, with approval off' => [false, ReplyAction::Post, ['view reviews', 'send review replies'], true],
+]);
+
 it('drops a queued reply whose user no longer exists', function (): void {
     Log::spy();
     [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));

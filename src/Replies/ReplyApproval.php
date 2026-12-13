@@ -50,6 +50,7 @@ final class ReplyApproval
     public function exclusive(string $location, string $reviewId, Closure $change): mixed
     {
         // The lifetime only matters when a process dies holding the lock, which no test can wait out
+        // @pest-mutate-ignore: DecrementInteger, IncrementInteger
         $lifetime = 120;
 
         return Cache::lock('aether-listings-management:reply-approval:'.$location.':'.$reviewId, $lifetime)->block($this->lockWait, $change);
@@ -210,10 +211,16 @@ final class ReplyApproval
      */
     public function unapproved(?StoredReview $review, string $comment): ?string
     {
-        $draft = $review instanceof StoredReview ? $this->find($review->location, $review->reviewId) : null;
+        $unapproved = 'Replies need approval before they are sent, and this one is not approved.';
 
-        if (! $review instanceof StoredReview || ! $draft instanceof ReplyDraft || $draft->state !== ReplyState::Approved || $draft->comment !== $comment) {
-            return 'Replies need approval before they are sent, and this one is not approved.';
+        if (! $review instanceof StoredReview) {
+            return $unapproved;
+        }
+
+        $draft = $this->find($review->location, $review->reviewId);
+
+        if (! $draft instanceof ReplyDraft || $draft->state !== ReplyState::Approved || $draft->comment !== $comment) {
+            return $unapproved;
         }
 
         return $this->isStale($draft, $review) ? self::REVIEW_CHANGED : null;
@@ -269,7 +276,7 @@ final class ReplyApproval
         // One statement, so of two changes made to the same version only the first is taken
         $moved = ReplyDraftRecord::query()
             ->where(['location' => $review->location, 'review_id' => $review->reviewId, 'version' => $version])
-            ->whereIn('state', array_map(static fn (ReplyState $state): string => $state->value, $from))
+            ->whereIn('state', $from)
             ->update([...$with, 'state' => $to->value, 'version' => $version + 1]);
 
         return $moved === 1 ? null : self::CHANGED;

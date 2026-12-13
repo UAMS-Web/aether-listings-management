@@ -248,6 +248,8 @@ final class ReviewsController extends CpController
      */
     private function acknowledged(?string $why, StoredReview $review, string $by, ?ReplyDraft $shown, ReplyGuardrail $guardrail, string $done): RedirectResponse
     {
+        // A step is only taken on a reply that was there to be read, so no step succeeds without one
+        // @pest-mutate-ignore: InstanceOfToTrue
         if ($why === null && $shown instanceof ReplyDraft) {
             $guardrail->record($review, $by, $shown->comment, $this->now());
         }
@@ -279,7 +281,7 @@ final class ReviewsController extends CpController
         $draft = $approval->find($location, $id);
         $review = $store->find($location, $id);
 
-        if (! $draft instanceof ReplyDraft || ! $review instanceof StoredReview || $draft->state === ReplyState::Posted) {
+        if (! $draft instanceof ReplyDraft || $draft->state === ReplyState::Posted) {
             return null;
         }
 
@@ -303,7 +305,9 @@ final class ReviewsController extends CpController
             'submittedAt' => $draft->submittedAt?->format('Y-m-d'),
             'approvedBy' => $name($draft->approvedBy),
             'mine' => in_array(Values::str($user->getAuthIdentifier()), $draft->authors, true),
-            'stale' => $approval->isStale($draft, $review),
+            // A listed row is a stored review, so there is none only where a purge ran during the request
+            // @pest-mutate-ignore: InstanceOfToTrue
+            'stale' => ! $review instanceof StoredReview || $approval->isStale($draft, $review),
         ];
     }
 

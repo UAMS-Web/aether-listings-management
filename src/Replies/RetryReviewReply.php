@@ -132,11 +132,8 @@ final class RetryReviewReply implements ShouldQueue
             return true;
         }
 
+        // A user who is gone is nobody, whom the policy refuses
         $user = User::find($this->by);
-
-        if ($user === null) {
-            return false;
-        }
 
         // With approval on, sending an approved reply does not take the permission to write one
         return $this->action === ReplyAction::Post && new ReplyApproval()->required()
