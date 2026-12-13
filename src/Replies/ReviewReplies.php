@@ -153,11 +153,16 @@ final readonly class ReviewReplies
      * @param  ?string  $by  The user who asked, carried to a queued retry so it can check them again.
      * @param  ?int  $request  The number a queued retry was asked with; null for a new change, which is numbered here.
      */
-    // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
-    // tests that omit the argument read the default.
-    // @pest-mutate-ignore: TrueToFalse
-    public function delete(string $review, int $attempt = 1, bool $queue = true, ?string $by = null, ?int $request = null): ReplyResult
-    {
+    public function delete(
+        string $review,
+        int $attempt = 1,
+        // Coverage records no hit on a parameter default's own line, so this mutant reads as uncovered although the
+        // tests that omit the argument read the default.
+        // @pest-mutate-ignore: TrueToFalse
+        bool $queue = true,
+        ?string $by = null,
+        ?int $request = null,
+    ): ReplyResult {
         $parts = self::parts($review);
 
         if ($parts === null) {
