@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
@@ -55,7 +56,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
 
@@ -1331,4 +1332,45 @@ test('a reply held for one review is no reply to another of the same listing', f
     draft_row(['review_id' => 'r2']);
 
     expect(app(ReplyApproval::class)->find('locations/2', 'r1'))->toBeNull();
+});
+
+test('a send that was not approved is refused and logged', function (): void {
+    approvalOn();
+    onPage('r1');
+    googleAnswers();
+    written_by_another(ReplyState::Approved);
+    $log = Log::spy();
+
+    $result = app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Other words');
+
+    $log->shouldHaveReceived('warning')->once()->with('A reply post for accounts/1/locations/2/reviews/r1 was not sent: '.$result->message);
+});
+
+test('an approved reply Google rejects returns to draft, and one it takes is posted', function (string $google, ReplyState $left): void {
+    approvalOn();
+    onPage('r1');
+    googleAnswers(new HttpResponse(200, json_encode(['comment' => 'Thank you', 'reviewReplyState' => $google], JSON_THROW_ON_ERROR)));
+    written_by_another(ReplyState::Approved);
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
+
+    expect(held())->toBe($left);
+})->with([['REJECTED', ReplyState::Draft], ['APPROVED', ReplyState::Posted]]);
+
+test('a draft over the limit Google sets is not saved', function (): void {
+    onPage('r1');
+
+    $why = new ReplyApproval()->save(stored_review(), str_repeat('t', 4097), 0, 'writer');
+
+    expect($why)->toBe('The reply is 4097 bytes, over the 4096-byte limit Google sets.')->and(held())->toBeNull();
+});
+
+test('a submitted reply is not approved once its review has changed', function (): void {
+    onPage('r1');
+    written_by_another();
+    onPage('r1', ['comment' => 'Rude staff', 'updatedAt' => new DateTimeImmutable('2026-03-02 12:00:00 UTC')]);
+
+    $why = new ReplyApproval()->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-21'));
+
+    expect($why)->toContain('The review changed')->and(held())->toBe(ReplyState::Submitted);
 });

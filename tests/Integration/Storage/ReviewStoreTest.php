@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\InMemoryReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -288,3 +290,46 @@ it('lists each stored review of a location once, in order, and no other location
 
     expect($store->ids('locations/1'))->toBe(['b']);
 })->with('review stores');
+
+/** A reply held for a review, as the approval path writes one. */
+function heldReply(string $location, string $id): void
+{
+    ReplyDraftRecord::query()->create(['location' => $location, 'review_id' => $id, 'comment' => 'Thank you', 'state' => 'draft', 'authors' => '["writer"]', 'written_by' => 'writer', 'review_hash' => str_repeat('a', 64), 'version' => 1]);
+}
+
+/**
+ * @return list<string>
+ */
+function heldReplies(): array
+{
+    $held = [];
+
+    foreach (ReplyDraftRecord::query()->orderBy('id')->get() as $row) {
+        $held[] = Values::str($row->getAttributes()['location']).' '.Values::str($row->getAttributes()['review_id']);
+    }
+
+    return $held;
+}
+
+it('deletes the reply held for the review it deletes, and no other', function (): void {
+    $store = reviewStore(DatabaseReviewStore::class, new FixedRetention);
+    heldReply('locations/1', 'r1');
+    heldReply('locations/1', 'r2');
+    heldReply('locations/2', 'r1');
+
+    $store->delete('locations/1', 'r1');
+
+    expect(heldReplies())->toBe(['locations/1 r2', 'locations/2 r1']);
+});
+
+it('purges a held reply with the last version of its review, and keeps the rest', function (): void {
+    $store = reviewStore(DatabaseReviewStore::class, new FixedRetention);
+    $store->save(review('old'), at('2026-01-01'));
+    $store->save(review('new'), at('2026-02-20'));
+    heldReply('locations/1', 'old');
+    heldReply('locations/1', 'new');
+
+    $store->purge(at('2026-03-01'));
+
+    expect(heldReplies())->toBe(['locations/1 new']);
+});
