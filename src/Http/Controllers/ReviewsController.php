@@ -342,6 +342,8 @@ final class ReviewsController extends CpController
         $everyone = [];
 
         foreach ($may ? User::all() : [] as $one) {
+            // Statamic keeps only its own users; the collection's type does not say so
+            // @pest-mutate-ignore: InstanceOfToTrue
             if ($one instanceof StatamicUser) {
                 $everyone[] = $one;
             }
