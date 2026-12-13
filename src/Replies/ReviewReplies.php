@@ -113,7 +113,7 @@ final readonly class ReviewReplies
             $version = $draft instanceof ReplyDraft && $draft->comment === $comment ? $draft->version : null;
         }
 
-        $result = $this->ordered(ReplyAction::Post, $parts, $review, $request, function (int $number) use ($parts, $review, $comment, $attempt, $queue, $by, $version): ReplyResult {
+        $result = $this->ordered(ReplyAction::Post, $parts, $review, $request, $attempt, function (int $number) use ($parts, $review, $comment, $attempt, $queue, $by, $version): ReplyResult {
             $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
 
             if ($blocked instanceof ReplyResult) {
@@ -139,14 +139,19 @@ final readonly class ReviewReplies
                     return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number, $version);
                 }
 
-                // Read before the reply is kept, to say whether it replaced one
-                $replaced = $approved ? ReplyState::Approved->value : $this->replaced($parts);
+                // Recorded before the read-back, which can be slow: Google has the reply whatever happens next
+                $this->history->recordSent($parts['location'], $parts['id'], $comment, $approved ? ReplyState::Approved->value : $this->replaced($parts), ReplyState::Posted->value, $by, $version);
                 $reply = $this->readBack($parts, $sent);
-                // Recorded first: Google has the reply whether or not it can be kept here
-                $this->history->recordSent($parts['location'], $parts['id'], $comment, $replaced, $reply->state === 'REJECTED' ? ReplyHistory::REJECTED : ReplyState::Posted->value, $by, $version);
-                $stored = $this->keep($parts, $reply);
 
-                if ($approved) {
+                if ($reply->state === 'REJECTED') {
+                    $this->history->recordSent($parts['location'], $parts['id'], $comment, ReplyState::Posted->value, ReplyHistory::REJECTED, $by, $version);
+                }
+
+                // A read-back that outlasts the lock can let a later change through, whose outcome stands
+                $latest = $this->requests->isCurrent($review, $number);
+                $stored = $latest && $this->keep($parts, $reply);
+
+                if ($approved && $latest) {
                     $reply->state === 'REJECTED'
                         ? $this->approval->returned($parts['location'], $parts['id'], $comment)
                         : $this->approval->posted($parts['location'], $parts['id'], $comment);
@@ -195,7 +200,7 @@ final readonly class ReviewReplies
             return self::invalid(ReplyAction::Delete, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
         }
 
-        $result = $this->ordered(ReplyAction::Delete, $parts, $review, $request, function (int $number) use ($parts, $review, $attempt, $queue, $by): ReplyResult {
+        $result = $this->ordered(ReplyAction::Delete, $parts, $review, $request, $attempt, function (int $number) use ($parts, $review, $attempt, $queue, $by): ReplyResult {
             $blocked = $this->blocked(ReplyAction::Delete, $parts['account'], $review);
 
             if ($blocked instanceof ReplyResult) {
@@ -263,29 +268,29 @@ final readonly class ReviewReplies
     /**
      * Run one attempt as the latest change to the review's reply, one attempt at a time.
      *
-     * A new change takes the next number as it is asked for, before it waits its turn, so changes keep
-     * the order they were accepted in whichever gets the lock first. A queued retry keeps its own. An
-     * attempt a later change has replaced is not sent, nor is a retry for a review no longer stored, so
-     * old wording is never put over a newer reply and a deleted reply is not brought back. Attempts on
-     * one review take turns, so the number is read and the send follows with no other between them.
+     * A new change takes a number when its turn comes, so a change that never gets one replaces nothing. A
+     * queued retry keeps its own. A retry a later change has replaced is not sent, nor is one for a review
+     * no longer stored, so old wording is never put over a newer reply and a deleted reply is not brought
+     * back. Attempts on one review take turns, so the number is read and the send follows with no other
+     * between them. A queued retry that gets no turn is tried again.
      *
      * @param  array{account: string, location: string, id: string}  $parts
+     * @param  int  $try  Which try this is.
      * @param  Closure(int): ReplyResult  $attempt  Sends the change, given its number.
      */
-    private function ordered(ReplyAction $action, array $parts, string $review, ?int $request, Closure $attempt): ReplyResult
+    private function ordered(ReplyAction $action, array $parts, string $review, ?int $request, int $try, Closure $attempt): ReplyResult
     {
-        $number = $request ?? $this->requests->begin($review);
-
         try {
             // The lock's lifetime only matters when a process dies holding it, which no test can wait out
             // @pest-mutate-ignore: DecrementInteger, IncrementInteger
             $lifetime = 120;
 
             /** @var ReplyResult $result */
-            $result = Cache::lock(ReplyRequests::lockKey($review), $lifetime)->block($this->lockWait, function () use ($action, $parts, $review, $request, $number, $attempt): ReplyResult {
-                // A retry whose counter is gone is stale; a change being made now is not
-                if ($request === null ? $this->requests->isReplaced($review, $number) : ! $this->requests->isCurrent($review, $request)) {
-                    return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the '.($request === null ? '' : 'queued ').$action->value.', so it was not sent.');
+            $result = Cache::lock(ReplyRequests::lockKey($review), $lifetime)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
+                $number = $request ?? $this->requests->begin($review);
+
+                if ($request !== null && ! $this->requests->isCurrent($review, $request)) {
+                    return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
                 }
 
                 if ($request !== null && ! $this->store->find($parts['location'], $parts['id']) instanceof StoredReview) {
@@ -297,7 +302,8 @@ final readonly class ReviewReplies
 
             return $result;
         } catch (LockTimeoutException) {
-            return new ReplyResult($action, ReplyStatus::Unavailable, 'Another change to this reply is being sent. Try again in a moment.');
+            // Only a queued retry names the seconds to its next try
+            return new ReplyResult($action, ReplyStatus::Busy, 'Another change to this reply is being sent. Try again in a moment.', retryIn: $request === null ? null : self::backoff($try));
         }
     }
 
@@ -312,6 +318,8 @@ final readonly class ReviewReplies
             ReplyStatus::Superseded => ReplyHistory::SUPERSEDED,
             ReplyStatus::Gone, ReplyStatus::Blocked => ReplyHistory::CANCELED,
             ReplyStatus::Refused, ReplyStatus::Unverified, ReplyStatus::Unavailable => ReplyHistory::FAILED,
+            // A retry waiting for another turn has no outcome yet
+            ReplyStatus::Busy => $result->retryIn === null ? ReplyHistory::CANCELED : null,
             default => null,
         };
 

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -708,18 +707,26 @@ it('numbers each change to a review reply, and hands the number to its queued re
     [$replies] = replies(refusingReply(429, 'Too many requests'));
 
     $replies->post(REPLY_REVIEW, 'First', by: 'sender');
+    $first = queuedRetry();
     $replies->delete(REPLY_REVIEW, by: 'sender');
+    $second = Queue::pushed(RetryReviewReply::class)->last();
 
-    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Post && $job->request === 1 && $job->by === 'sender');
-    Queue::assertPushed(RetryReviewReply::class, fn (RetryReviewReply $job): bool => $job->action === ReplyAction::Delete && $job->request === 2 && $job->by === 'sender');
+    if (! $second instanceof RetryReviewReply) {
+        throw new RuntimeException('No second retry was queued.');
+    }
+
+    expect([$first->action, $first->by, $second->action, $second->by])->toBe([ReplyAction::Post, 'sender', ReplyAction::Delete, 'sender'])
+        ->and($first->request)->toBeInt()
+        ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, (int) $second->request))->toBeTrue()
+        ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, (int) $first->request))->toBeFalse();
 });
 
 it('sends a queued retry that is still the latest change', function (): void {
     Queue::fake();
     [$replies, $transport] = replies(answeringReply(repliedList('PENDING')));
-    app(ReplyRequests::class)->begin(REPLY_REVIEW);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
 
-    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, null, 1), $replies);
+    retryReply(new RetryReviewReply(ReplyAction::Post, REPLY_REVIEW, 'Thank you', 2, null, $request), $replies);
 
     expect($transport->writes())->toHaveCount(1)
         ->and($transport->writes()[0]['body'])->toBe('{"comment":"Thank you"}');
@@ -832,7 +839,7 @@ it('does not run two changes to one review at once, and says so', function (): v
     $result = $impatient->post(REPLY_REVIEW, 'Thank you');
     $lock->release();
 
-    expect($result->status)->toBe(ReplyStatus::Unavailable)
+    expect($result->status)->toBe(ReplyStatus::Busy)
         ->and($result->message)->toBe('Another change to this reply is being sent. Try again in a moment.')
         ->and($transport->requests)->toBe([])
         ->and($replies->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Sent);
@@ -979,55 +986,82 @@ it('records a retry that a later change replaced as superseded, not sent', funct
         ->and($rows[0]['comment'])->toBe('Old words');
 })->with(['post', 'delete']);
 
-it('keeps the order changes were asked in, whichever takes its turn first', function (): void {
+it('runs a retry queued before the version was carried', function (): void {
+    [$replies, $transport, $store] = replies(answeringReply(repliedList('APPROVED')));
+    app()->instance(ReviewStore::class, $store);
+    $request = app(ReplyRequests::class)->begin(REPLY_REVIEW);
+    $job = new ReflectionClass(RetryReviewReply::class)->newInstanceWithoutConstructor();
+    $job->__unserialize(['action' => ReplyAction::Post, 'review' => REPLY_REVIEW, 'comment' => 'Thank you', 'attempt' => 2, 'by' => null, 'request' => $request]);
+
+    retryReply($job, $replies);
+
+    expect($transport->writes())->toHaveCount(1);
+});
+
+it('never gives a number twice, so a cleared cache leaves every waiting retry stale', function (): void {
+    $requests = new ReplyRequests;
+    $first = $requests->begin(REPLY_REVIEW);
+    Cache::flush();
+
+    expect($requests->isCurrent(REPLY_REVIEW, $first))->toBeFalse()
+        ->and($requests->begin(REPLY_REVIEW))->not->toBe($first)
+        ->and($requests->isCurrent(REPLY_REVIEW, $first))->toBeFalse();
+});
+
+it('reads a number a store gives back as text', function (): void {
+    Cache::put('listings-management:reply-request:'.sha1(REPLY_REVIEW), '2');
+
+    expect(new ReplyRequests()->isCurrent(REPLY_REVIEW, 2))->toBeTrue()
+        ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, 1))->toBeFalse();
+});
+
+it('lets a change that never gets its turn replace nothing', function (): void {
     migrateReviews();
-    [$replies, $transport] = replies(answeringReply(repliedList('APPROVED')));
-    $store = Cache::store();
+    Queue::fake();
+    [$replies, $transport, $store] = replies(refusingReply(429, 'Slow down'));
+    $replies->post(REPLY_REVIEW, 'Old words');
+    $job = queuedRetry();
+    $impatient = new ReviewReplies(new V4ReviewsGateway(new Gateways()->client($transport), new Gateways()->budget()), $store, new WriteGate(replySilos('live')), lockWait: 0);
+    $lock = Cache::lock(ReplyRequests::lockKey(REPLY_REVIEW), 120);
+    $lock->get();
 
-    $locks = $store->getStore();
+    $new = $impatient->post(REPLY_REVIEW, 'New words', by: 'ann');
+    retryReply($job, $impatient);
+    $lock->release();
 
-    if (! $locks instanceof LockProvider) {
-        throw new RuntimeException('The test cache store takes no locks.');
-    }
+    expect($new->status)->toBe(ReplyStatus::Busy)
+        ->and($new->retryIn)->toBeNull()
+        ->and(outcomes())->toBe(['canceled (-) ann'])
+        // The retry that found the lock taken waits for another turn, and is still the change to make
+        ->and(Queue::pushed(RetryReviewReply::class))->toHaveCount(2)
+        ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, (int) $job->request))->toBeTrue();
+});
 
-    // A later change is asked for while this one waits its turn
-    Cache::shouldReceive('add')->andReturnUsing($store->add(...));
-    Cache::shouldReceive('increment')->andReturnUsing($store->increment(...));
-    Cache::shouldReceive('get')->andReturnUsing($store->get(...));
-    Cache::shouldReceive('lock')->andReturnUsing(static function (string $name, int $seconds) use ($locks): mixed {
+it('records the send before reading it back, and leaves a later change its outcome', function (): void {
+    migrateReviews();
+    $seen = [];
+    [$replies, , $store] = replies(static function (string $method, string $url) use (&$seen): ?HttpResponse {
+        if ($method === 'PUT') {
+            return FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']);
+        }
+
+        if ($method !== 'GET' || ! str_contains($url, '/reviews')) {
+            return null;
+        }
+
+        // What is recorded while the read is still out, after which a later change takes its turn
+        $seen = outcomes();
         new ReplyRequests()->begin(REPLY_REVIEW);
 
-        return $locks->lock($name, $seconds);
+        return repliedList('REJECTED');
     });
 
     $result = $replies->post(REPLY_REVIEW, 'Thank you');
 
-    expect($result->status)->toBe(ReplyStatus::Superseded)
-        ->and($result->message)->toBe('A later change to this reply replaced the post, so it was not sent.')
-        ->and($transport->writes())->toBe([])
-        ->and(outcomes())->toBe(['superseded (-) -']);
-});
-
-it('tells a later change from a counter it cannot read', function (): void {
-    $requests = new ReplyRequests;
-
-    expect($requests->isReplaced(REPLY_REVIEW, 1))->toBeFalse();
-
-    $first = $requests->begin(REPLY_REVIEW);
-
-    expect($requests->isReplaced(REPLY_REVIEW, $first))->toBeFalse();
-
-    $second = $requests->begin(REPLY_REVIEW);
-
-    expect($requests->isReplaced(REPLY_REVIEW, $first))->toBeTrue()
-        ->and($requests->isReplaced(REPLY_REVIEW, $second))->toBeFalse();
-});
-
-it('reads a counter a store gives back as text', function (): void {
-    Cache::put('listings-management:reply-request:'.sha1(REPLY_REVIEW), '2');
-
-    expect(new ReplyRequests()->isCurrent(REPLY_REVIEW, 2))->toBeTrue()
-        ->and(new ReplyRequests()->isReplaced(REPLY_REVIEW, 1))->toBeTrue();
+    expect($seen)->toBe(['posted (-) -'])
+        ->and(outcomes())->toBe(['posted (-) -', 'rejected (-) -'])
+        ->and($result->stored)->toBeFalse()
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBeNull();
 });
 
 it('records what became of a change Google did not make', function (int $status, bool $stored, string $expected): void {

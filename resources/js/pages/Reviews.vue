@@ -177,7 +177,7 @@ const steps_taken = {
     deleted: 'Deleted from Google',
     superseded: 'Not sent, replaced by a later change,',
     canceled: 'Not sent, canceled,',
-    failed: 'Not taken by Google, asked',
+    failed: 'Not confirmed by Google, asked',
 }
 
 const stages = {

@@ -1681,7 +1681,7 @@ test('a reply Google rejects is recorded as rejected', function (): void {
 
     app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
 
-    expect(steps_of())->toBe(['none>rejected nobody: Thank you']);
+    expect(steps_of())->toBe(['none>posted nobody: Thank you', 'posted>rejected nobody: Thank you']);
 });
 
 test('a reply Google took is not reported as failed where its row cannot be written', function (): void {

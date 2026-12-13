@@ -38,7 +38,7 @@ final class RetryReviewReply implements ShouldQueue
      * @param  ?int  $request  The number the change was given when it was asked for.
      * @param  ?int  $version  The saved reply's version that was approved, where approval is on.
      */
-    public function __construct(public readonly ReplyAction $action, public readonly string $review, public readonly string $comment, public readonly int $attempt, public readonly ?string $by = null, public readonly ?int $request = null, public ?int $version = null) {}
+    public function __construct(public readonly ReplyAction $action, public readonly string $review, public readonly string $comment, public readonly int $attempt, public readonly ?string $by = null, public readonly ?int $request = null, public readonly ?int $version = null) {}
 
     /**
      * Whether the configured connection holds a job to run later.
@@ -93,13 +93,13 @@ final class RetryReviewReply implements ShouldQueue
     {
         if (! $this->senderStillAllowed($policy, $store)) {
             Log::warning('A queued review reply '.$this->action->value.' was not sent, because the user who asked is no longer allowed to reply to it: '.$this->review);
-            self::cancel($this->action, $this->review, $this->comment, $this->by, $this->version);
+            self::cancel($this->action, $this->review, $this->comment, $this->by, $this->approvedVersion());
 
             return;
         }
 
         $result = $this->action === ReplyAction::Post
-            ? $replies->post($this->review, $this->comment, $this->attempt, false, $this->by, $this->request, $this->version)
+            ? $replies->post($this->review, $this->comment, $this->attempt, false, $this->by, $this->request, $this->approvedVersion())
             : $replies->delete($this->review, $this->attempt, false, $this->by, $this->request);
 
         if (in_array($result->status, [ReplyStatus::Superseded, ReplyStatus::Gone], true)) {
@@ -108,8 +108,19 @@ final class RetryReviewReply implements ShouldQueue
 
         // Only a rate-limited attempt names a wait
         if ($result->retryIn !== null) {
-            self::again($this->action, $this->review, $this->comment, $this->attempt + 1, $result->retryIn, $this->by, $this->request, $this->version);
+            self::again($this->action, $this->review, $this->comment, $this->attempt + 1, $result->retryIn, $this->by, $this->request, $this->approvedVersion());
         }
+    }
+
+    /**
+     * The approved version the job carries. A job queued before it carried one is read back without the
+     * property set at all, so it is not read directly.
+     */
+    private function approvedVersion(): ?int
+    {
+        $version = get_object_vars($this)['version'] ?? null;
+
+        return is_int($version) ? $version : null;
     }
 
     /**
