@@ -1417,6 +1417,10 @@ test('a template is saved with the checklist, which is recorded against it', fun
 
 test('a template is changed, and deleted', function (): void {
     reviewer(PAGE_EDITOR);
+    Toast::shouldReceive('toArray')->andReturn([]);
+    Toast::shouldReceive('clear');
+    Toast::shouldReceive('success')->twice()->with('Template saved.');
+    Toast::shouldReceive('success')->once()->with('Template deleted.');
     post_template(['name' => 'Thanks', 'text' => 'Thank you.']);
     $id = app(ReplyTemplates::class)->all()[0]['id'];
 
@@ -1442,7 +1446,33 @@ test('templates are listed by name', function (): void {
         ->and($props['maxBytes'])->toBe(ReviewReplies::MAX_BYTES)
         ->and($props['saveUrl'])->toBe(cp_route('listings-management.reviews.templates.save'))
         ->and($props['deleteUrl'])->toBe(cp_route('listings-management.reviews.templates.delete'))
-        ->and($props['reviewsUrl'])->toBe(cp_route('listings-management.reviews'));
+        ->and($props['reviewsUrl'])->toBe(cp_route('listings-management.reviews'))
+        ->and($props['guardrail'])->toBe(['warning' => app(ReplyGuardrail::class)->warning(), 'checklist' => app(ReplyGuardrail::class)->checklist()]);
+});
+
+// The route turns a visitor away first, so the controller is asked directly
+test('the templates controller refuses a request with no user', function (): void {
+    try {
+        app()->call([app(ReplyTemplatesController::class), 'index']);
+    } catch (HttpException $httpException) {
+        expect($httpException->getStatusCode())->toBe(403);
+
+        return;
+    }
+
+    test()->fail('No user was let in.');
+});
+
+// A request arrives trimmed, so the class is asked directly
+test('a template trims what it is given', function (): void {
+    $templates = app(ReplyTemplates::class);
+
+    expect($templates->refusal(' ', 'Thank you'))->toBe('Give the template a name of up to 255 characters.')
+        ->and($templates->refusal('Thanks', " \n "))->toBe('The template has no text.');
+
+    $id = $templates->save(null, ' Thanks ', 'Thank you', 'someone', new DateTimeImmutable('2026-03-20'));
+
+    expect($templates->all())->toBe([['id' => $id, 'name' => 'Thanks', 'text' => 'Thank you']]);
 });
 
 test('a template that may not be saved says why, and saves nothing', function (string $name, string $text, string $why): void {

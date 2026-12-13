@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * One reusable reply template.
+ *
+ * @property int $id
  */
 #[Unguarded]
 #[Table(name: 'listings_reply_templates')]

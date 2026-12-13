@@ -49,10 +49,8 @@ final class ReplyTemplates
         $templates = [];
 
         foreach (ReplyTemplateRecord::query()->orderBy('name')->orderBy('id')->get() as $record) {
-            $id = $record->getAttribute('id');
-
             $templates[] = [
-                'id' => is_numeric($id) ? (int) $id : 0,
+                'id' => $record->id,
                 'name' => Values::str($record->getAttribute('name')),
                 'text' => Values::str($record->getAttribute('text')),
             ];
@@ -97,9 +95,8 @@ final class ReplyTemplates
         }
 
         $record->fill(['name' => trim($name), 'text' => $text, 'updated_by' => $by, 'updated_at' => Timestamps::column($at)])->save();
-        $saved = $record->getKey();
 
-        return is_numeric($saved) ? (int) $saved : null;
+        return $record->id;
     }
 
     public function delete(int $id): void
