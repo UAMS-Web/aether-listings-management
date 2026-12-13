@@ -858,3 +858,14 @@ it('names the missing review, not the permissions, when the user who asked is se
     $log->shouldHaveReceived('warning')->with('The review is no longer stored, because it expired or Google removed it, so the queued post was not sent. '.REPLY_REVIEW)->once();
     $log->shouldNotHaveReceived('warning', ['A queued review reply post was not sent, because the user who asked is no longer allowed to reply to it: '.REPLY_REVIEW]);
 });
+
+it('sends a reply in one step while the approval lock is held, which it does not take', function (): void {
+    [$replies] = replies(answeringReply(repliedList('PENDING')));
+    $lock = Cache::lock('aether-listings-management:reply-approval:locations/2:r1', 120);
+    $lock->get();
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+    $lock->release();
+
+    expect($result->status)->toBe(ReplyStatus::Sent);
+});

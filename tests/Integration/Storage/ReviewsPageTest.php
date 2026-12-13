@@ -1326,3 +1326,9 @@ test('a queued retry of an approved reply takes only the permission to send', fu
 
     expect(written($transport))->toHaveCount(1);
 });
+
+test('a reply held for one review is no reply to another of the same listing', function (): void {
+    draft_row(['review_id' => 'r2']);
+
+    expect(app(ReplyApproval::class)->find('locations/2', 'r1'))->toBeNull();
+});
