@@ -10,6 +10,7 @@
 
 - [Going live for a brand](Going-live-for-a-brand.md)
 - [Living with the daily create limit](Living-with-the-daily-create-limit.md)
+- [Review notification setup](Review-notification-setup.md)
 
 **Troubleshooting**
 
