@@ -39,7 +39,7 @@ it('adds the limit toggle, on by default, and the day count, shown while it is o
         throw new RuntimeException('The blueprint is missing a retention field.');
     }
 
-    expect($fields->keys()->all())->toBe(['limit_retention', 'retention_days'])
+    expect($fields->keys()->all())->toBe(['limit_retention', 'retention_days', 'reply_history_days'])
         ->and($toggle->type())->toBe('toggle')
         ->and($toggle->defaultValue())->toBeTrue()
         ->and($days->type())->toBe('integer')
@@ -51,6 +51,20 @@ it('adds the limit toggle, on by default, and the day count, shown while it is o
         ->and($days->get('display'))->toBe('Days to keep')
         ->and($days->get('instructions'))->toBe('Counted from the day a copy was first stored.')
         ->and(data_get(RetentionSettings::blueprint(), 'tabs.main.sections.0.display'))->toBe('Google data retention');
+
+    // Kept for good until someone says otherwise
+    $history = $fields->get('reply_history_days');
+
+    if (! $history instanceof Field) {
+        throw new RuntimeException('The blueprint is missing the history field.');
+    }
+
+    expect($history->type())->toBe('integer')
+        ->and($history->defaultValue())->toBeNull()
+        ->and($history->get('validate'))->toBe(['nullable', 'integer', 'min:1'])
+        ->and($history->get('display'))->toBe('Days to keep reply history')
+        ->and($history->get('instructions'))->toContain('Leave empty to keep it for good')
+        ->and(data_get(RetentionSettings::blueprint(), 'tabs.main.sections.1.display'))->toBe('Reply history');
 });
 
 it('is the policy the stores are given', function (): void {

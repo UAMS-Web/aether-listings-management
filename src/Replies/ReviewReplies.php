@@ -67,6 +67,7 @@ final readonly class ReviewReplies
         private ReplyRequests $requests = new ReplyRequests,
         private int $lockWait = self::LOCK_WAIT_SECONDS,
         private ReplyApproval $approval = new ReplyApproval,
+        private ReplyHistory $history = new ReplyHistory,
     ) {}
 
     /**
@@ -131,8 +132,11 @@ final readonly class ReviewReplies
                     return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
                 }
 
+                // Read before the reply is kept, to say whether it replaced one
+                $replaced = $approved ? ReplyState::Approved->value : $this->replaced($parts);
                 $reply = $this->readBack($parts, $sent);
                 $stored = $this->keep($parts, $reply);
+                $this->history->recordSent($parts['location'], $parts['id'], $comment, $replaced, $reply->state === 'REJECTED' ? ReplyHistory::REJECTED : ReplyState::Posted->value, $by);
 
                 if ($approved) {
                     $reply->state === 'REJECTED'
@@ -194,7 +198,9 @@ final readonly class ReviewReplies
                 return $this->failed(ReplyAction::Delete, $apiException, $parts, $review, '', $attempt, $queue, $by, $number);
             }
 
+            $deleted = $this->store->find($parts['location'], $parts['id'])?->replyComment;
             $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
+            $this->history->recordSent($parts['location'], $parts['id'], $deleted, ReplyState::Posted->value, ReplyHistory::DELETED, $by);
 
             return new ReplyResult(ReplyAction::Delete, ReplyStatus::Deleted, 'Google deleted the reply.', null, true);
         });
@@ -230,6 +236,16 @@ final readonly class ReviewReplies
         }
 
         return ['account' => $match[1], 'location' => $match[2], 'id' => $match[3]];
+    }
+
+    /**
+     * The state of the reply the stored review holds, or null where it holds none.
+     *
+     * @param  array{account: string, location: string, id: string}  $parts
+     */
+    private function replaced(array $parts): ?string
+    {
+        return $this->store->find($parts['location'], $parts['id'])?->replyComment === null ? null : ReplyState::Posted->value;
     }
 
     /**

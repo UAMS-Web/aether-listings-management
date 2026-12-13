@@ -393,3 +393,34 @@ describe('reply templates on the reviews page', () => {
         expect(page({ templatesUrl: '/reviews/templates' }).get('a').attributes('href')).toBe('/reviews/templates');
     });
 });
+
+describe('the history of a reply', () => {
+    const step = (from, to, extra = {}) => ({ from, to, by: 'Ann', at: '2026-03-20 10:00', comment: 'Thank you', ...extra });
+    const shown = (history) => page({ list: { rows: [row({ history })], total: 1, page: 1, pages: 1 } });
+
+    it.each([
+        [null, 'draft', 'Saved as a draft'],
+        ['draft', 'draft', 'Saved as a draft'],
+        ['draft', 'submitted', 'Submitted for approval'],
+        ['submitted', 'draft', 'Returned to draft'],
+        ['approved', 'draft', 'Returned to draft'],
+        ['submitted', 'approved', 'Approved'],
+        ['approved', 'posted', 'Sent to Google'],
+        [null, 'rejected', 'Sent, then rejected by Google'],
+        ['posted', 'deleted', 'Deleted from Google'],
+    ])('describes the step from %s to %s', (from, to, words) => {
+        expect(shown([step(from, to)]).get('[data-history] li').text()).toContain(`${words} by Ann on 2026-03-20 10:00 UTC.`);
+    });
+
+    it('lists the steps in order with their text as text, and names nobody where nobody asked', () => {
+        const wrapper = shown([step(null, 'draft', { comment: '<b>bold</b>' }), step('draft', 'posted', { by: null, comment: null })]);
+
+        expect(wrapper.get('summary').text()).toBe('Reply history (2)');
+        expect(wrapper.find('b').exists()).toBe(false);
+        expect(wrapper.findAll('[data-history] li')[1].text()).toBe('Sent to Google on 2026-03-20 10:00 UTC.');
+    });
+
+    it('shows no history on a review with none', () => {
+        expect(page().find('[data-history]').exists()).toBe(false);
+    });
+});
