@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
@@ -683,6 +684,16 @@ function approvalOn(): void
 }
 
 /**
+ * @phpstan-assert StoredReview $review
+ */
+function assert_stored(?StoredReview $review): void
+{
+    if (! $review instanceof StoredReview) {
+        throw new RuntimeException('Store the review `r1` before writing a reply to it.');
+    }
+}
+
+/**
  * A reply to `r1` that another user wrote, taken as far as this state.
  */
 function written_by_another(ReplyState $state = ReplyState::Submitted): void
@@ -690,11 +701,9 @@ function written_by_another(ReplyState $state = ReplyState::Submitted): void
     $approval = new ReplyApproval;
     $review = app(ReviewStore::class)->find('locations/2', 'r1');
 
-    if (! $review instanceof StoredReview) {
-        throw new RuntimeException('Store the review `r1` before writing a reply to it.');
-    }
+    assert_stored($review);
 
-    $approval->save($review, 'Thank you', 'writer');
+    $approval->save($review, 'Thank you', 0, 'writer');
 
     if ($state !== ReplyState::Draft) {
         $approval->submit($review, 1, 'writer', new DateTimeImmutable('2026-03-20'));
@@ -804,7 +813,7 @@ test('nobody approves a reply they wrote any of, a super user included', functio
         $user->makeSuper();
     }
 
-    act('draft', ['comment' => 'Thank you kindly'])->assertSessionHasNoErrors();
+    act('draft', ['comment' => 'Thank you kindly', 'version' => 1])->assertSessionHasNoErrors();
     act('submit', step(2))->assertSessionHasNoErrors();
     act('approve', step(3))->assertSessionHasErrors('reply');
 
@@ -835,7 +844,7 @@ test('a returned reply is edited and submitted again', function (): void {
     act('reject', ['version' => 2])->assertSessionHasNoErrors();
     expect(held())->toBe(ReplyState::Draft);
 
-    act('draft', ['comment' => 'Thank you again'])->assertSessionHasNoErrors();
+    act('draft', ['comment' => 'Thank you again', 'version' => 3])->assertSessionHasNoErrors();
     act('submit', step(4))->assertSessionHasNoErrors();
 
     expect(held())->toBe(ReplyState::Submitted);
@@ -891,6 +900,63 @@ test('the page shows an unsent reply to those who work on replies', function ():
     $draft = Values::arr(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['draft']);
 
     expect($draft)->toMatchArray(['state' => 'submitted', 'comment' => 'Thank you', 'version' => 2, 'mine' => false, 'stale' => false, 'submittedAt' => '2026-03-20']);
+});
+
+test('an edit made from an earlier version of the draft is refused', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    reviewer(PAGE_REPLIER);
+
+    act('draft', ['comment' => 'Stale words', 'version' => 1])->assertSessionHasErrors('reply');
+
+    expect(held())->toBe(ReplyState::Approved);
+});
+
+test('the writers of a posted reply cannot approve an edit of it', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    new ReplyApproval()->posted('locations/2', 'r1', 'Thank you');
+    onPage('r1', ['replyComment' => 'Thank you', 'replyUpdatedAt' => new DateTimeImmutable('2026-03-20')]);
+    $review = app(ReviewStore::class)->find('locations/2', 'r1');
+    assert_stored($review);
+
+    new ReplyApproval()->save($review, 'Thank you!', 0, 'editor');
+
+    expect(new ReplyApproval()->find('locations/2', 'r1')?->authors)->toBe(['writer', 'editor']);
+});
+
+test('an approval lapses when a reply reaches the review another way', function (): void {
+    approvalOn();
+    onPage('r1');
+    $transport = googleAnswers();
+    written_by_another(ReplyState::Approved);
+    onPage('r1', ['replyComment' => 'Sent with approval off', 'replyUpdatedAt' => new DateTimeImmutable('2026-03-20')]);
+
+    expect(app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you')->status)->toBe(ReplyStatus::Blocked)
+        ->and(written($transport))->toBe([]);
+});
+
+test('a reply being sent cannot be returned to draft', function (): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another(ReplyState::Approved);
+    $review = app(ReviewStore::class)->find('locations/2', 'r1');
+    assert_stored($review);
+
+    $why = new ReplyApproval()->exclusive('locations/2', 'r1', static fn (): ?string => new ReplyApproval(0)->reject($review, 3));
+
+    expect($why)->toContain('Another change')->and(held())->toBe(ReplyState::Approved);
+});
+
+test('a site without the drafts table still purges its stored reviews', function (): void {
+    onPage('r1');
+    Schema::drop('listings_reply_drafts');
+
+    app(ReviewStore::class)->delete('locations/2', 'r1');
+
+    expect(app(ReviewStore::class)->find('locations/2', 'r1'))->toBeNull();
 });
 
 test('an unsent reply is deleted with its review', function (): void {

@@ -82,7 +82,7 @@ describe('the reviews page with approval on', () => {
         await wrapper.get('form[aria-label="Draft"] textarea').setValue('Thanks');
         await wrapper.get('form[aria-label="Draft"]').trigger('submit');
 
-        expect(visits.at(-1)).toMatchObject({ url: '/reviews/draft', data: { comment: 'Thanks' } });
+        expect(visits.at(-1)).toMatchObject({ url: '/reviews/draft', data: { comment: 'Thanks', version: 0 } });
     });
 
     it.each([

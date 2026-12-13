@@ -116,7 +116,7 @@ final class ReviewsController extends CpController
         [$user, $review] = $this->onApprovalPath($request, $store, $approval);
         $policy->draftReply($user, $review)->authorize();
 
-        return $this->moved($approval->save($review, Values::str($request->input('comment')), Values::str($user->getAuthIdentifier())), 'Draft saved.');
+        return $this->moved($approval->save($review, Values::str($request->input('comment')), $request->integer('version'), Values::str($user->getAuthIdentifier())), 'Draft saved.');
     }
 
     public function submitDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval): RedirectResponse
@@ -126,9 +126,11 @@ final class ReviewsController extends CpController
         $this->confirmed($request, $guardrail);
 
         $by = Values::str($user->getAuthIdentifier());
+        // Read before the step, so what is recorded is the text of the version the person confirmed
+        $shown = $approval->find($review->location, $review->reviewId);
         $why = $approval->submit($review, $request->integer('version'), $by, $this->now());
 
-        return $this->acknowledged($why, $review, $by, $guardrail, $approval, 'Reply submitted for approval.');
+        return $this->acknowledged($why, $review, $by, $shown, $guardrail, 'Reply submitted for approval.');
     }
 
     public function approveDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval): RedirectResponse
@@ -138,9 +140,10 @@ final class ReviewsController extends CpController
         $this->confirmed($request, $guardrail);
 
         $by = Values::str($user->getAuthIdentifier());
+        $shown = $approval->find($review->location, $review->reviewId);
         $why = $approval->approve($review, $request->integer('version'), $by, $this->now());
 
-        return $this->acknowledged($why, $review, $by, $guardrail, $approval, 'Reply approved.');
+        return $this->acknowledged($why, $review, $by, $shown, $guardrail, 'Reply approved.');
     }
 
     public function rejectDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyApproval $approval): RedirectResponse
@@ -243,12 +246,10 @@ final class ReviewsController extends CpController
     /**
      * Answer a step that took a confirmed checklist, recording the confirmation where the step was taken.
      */
-    private function acknowledged(?string $why, StoredReview $review, string $by, ReplyGuardrail $guardrail, ReplyApproval $approval, string $done): RedirectResponse
+    private function acknowledged(?string $why, StoredReview $review, string $by, ?ReplyDraft $shown, ReplyGuardrail $guardrail, string $done): RedirectResponse
     {
-        $draft = $why === null ? $approval->find($review->location, $review->reviewId) : null;
-
-        if ($draft instanceof ReplyDraft) {
-            $guardrail->record($review, $by, $draft->comment, $this->now());
+        if ($why === null && $shown instanceof ReplyDraft) {
+            $guardrail->record($review, $by, $shown->comment, $this->now());
         }
 
         return $this->moved($why, $done);

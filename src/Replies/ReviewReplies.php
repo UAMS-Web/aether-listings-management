@@ -108,39 +108,45 @@ final readonly class ReviewReplies
 
             // Asked here, so a queued retry and a caller with no page in front of it are held to it too
             $approved = $this->approval->required();
+            $send = function () use ($parts, $review, $comment, $attempt, $queue, $by, $number, $approved): ReplyResult {
+                if ($approved) {
+                    $why = $this->approval->unapproved($this->store->find($parts['location'], $parts['id']), $comment);
 
-            if ($approved) {
-                $why = $this->approval->unapproved($this->store->find($parts['location'], $parts['id']), $comment);
+                    if ($why !== null) {
+                        Log::warning('A reply post for '.$review.' was not sent: '.$why);
 
-                if ($why !== null) {
-                    return new ReplyResult(ReplyAction::Post, ReplyStatus::Blocked, $why);
+                        return new ReplyResult(ReplyAction::Post, ReplyStatus::Blocked, $why);
+                    }
                 }
-            }
 
-            try {
-                $sent = $this->reviews->updateReply($review, $comment);
-            } catch (ApiException $apiException) {
-                return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
-            }
+                try {
+                    $sent = $this->reviews->updateReply($review, $comment);
+                } catch (ApiException $apiException) {
+                    return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number);
+                }
 
-            $reply = $this->readBack($parts, $sent);
-            $stored = $this->keep($parts, $reply);
+                $reply = $this->readBack($parts, $sent);
+                $stored = $this->keep($parts, $reply);
 
-            if ($approved) {
-                $reply->state === 'REJECTED'
-                    ? $this->approval->returned($parts['location'], $parts['id'], $comment)
-                    : $this->approval->posted($parts['location'], $parts['id'], $comment);
-            }
+                if ($approved) {
+                    $reply->state === 'REJECTED'
+                        ? $this->approval->returned($parts['location'], $parts['id'], $comment)
+                        : $this->approval->posted($parts['location'], $parts['id'], $comment);
+                }
 
-            if ($reply->state === 'REJECTED') {
-                $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
+                if ($reply->state === 'REJECTED') {
+                    $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;
 
-                return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
-            }
+                    return new ReplyResult(ReplyAction::Post, ReplyStatus::Rejected, 'Google took the reply, then rejected it: '.$why.'.', $reply, $stored);
+                }
 
-            $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
+                $pending = $reply->state === 'PENDING' ? ' It is waiting for Google to review it.' : '';
 
-            return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+                return new ReplyResult(ReplyAction::Post, ReplyStatus::Sent, 'Google took the reply.'.$pending, $reply, $stored);
+            };
+
+            // Held from the check to the record of it, so the reply is not returned or edited while it goes
+            return $approved ? $this->approval->exclusive($parts['location'], $parts['id'], $send) : $send();
         });
     }
 

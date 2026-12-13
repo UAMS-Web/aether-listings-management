@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
 
+use Closure;
 use DateTimeImmutable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
@@ -25,6 +28,32 @@ final class ReplyApproval
 
     /** The refusal of a reply written for wording the review no longer has. */
     private const string REVIEW_CHANGED = 'The review changed after this reply was written. Read the review, then edit the reply.';
+
+    /** The refusal of a change to a reply that is being sent, or changed by someone else. */
+    private const string BUSY = 'Another change to this reply is being made. Try again in a moment.';
+
+    /**
+     * @param  int  $lockWait  The seconds a change waits for another change to the same reply to finish.
+     */
+    public function __construct(private readonly int $lockWait = ReviewReplies::LOCK_WAIT_SECONDS) {}
+
+    /**
+     * Run a change to one review's reply while no other change to it, or send of it, can run.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $change
+     * @return TResult
+     *
+     * @throws LockTimeoutException Where another change held the reply for the whole wait.
+     */
+    public function exclusive(string $location, string $reviewId, Closure $change): mixed
+    {
+        // The lifetime only matters when a process dies holding the lock, which no test can wait out
+        $lifetime = 120;
+
+        return Cache::lock('aether-listings-management:reply-approval:'.$location.':'.$reviewId, $lifetime)->block($this->lockWait, $change);
+    }
 
     /**
      * Whether replies take the approval path.
@@ -63,7 +92,7 @@ final class ReplyApproval
     }
 
     /**
-     * Whether the review says something other than it did when the reply was written.
+     * Whether the review, or the reply it carries, is other than it was when this reply was written.
      */
     public function isStale(ReplyDraft $draft, StoredReview $review): bool
     {
@@ -73,7 +102,7 @@ final class ReplyApproval
     /**
      * Write or edit the reply, which returns it to draft. Text saved unchanged changes nothing.
      */
-    public function save(StoredReview $review, string $comment, string $by): ?string
+    public function save(StoredReview $review, string $comment, int $version, string $by): ?string
     {
         if (trim($comment) === '') {
             return 'The reply has no text.';
@@ -83,9 +112,21 @@ final class ReplyApproval
             return sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), ReviewReplies::MAX_BYTES);
         }
 
+        return $this->changing($review, fn (): ?string => $this->write($review, $comment, $version, $by));
+    }
+
+    private function write(StoredReview $review, string $comment, int $version, string $by): ?string
+    {
         $held = $this->find($review->location, $review->reviewId);
-        // A reply Google took starts the next one with no earlier writers
         $open = $held instanceof ReplyDraft && $held->state !== ReplyState::Posted ? $held : null;
+
+        // Zero says the person was shown no unsent reply
+        if (($open->version ?? 0) !== $version) {
+            return self::CHANGED;
+        }
+
+        // A reply still on the review is what the next one is edited from, so its writers stay its writers
+        $carried = $open ?? ($held instanceof ReplyDraft && $held->comment === $review->replyComment ? $held : null);
 
         if ($open instanceof ReplyDraft && $open->comment === $comment && ! $this->isStale($open, $review)) {
             return null;
@@ -94,7 +135,7 @@ final class ReplyApproval
         ReplyDraftRecord::query()->updateOrCreate(['location' => $review->location, 'review_id' => $review->reviewId], [
             'comment' => $comment,
             'state' => ReplyState::Draft->value,
-            'authors' => json_encode(array_values(array_unique([...($open->authors ?? []), $by])), JSON_THROW_ON_ERROR),
+            'authors' => json_encode(array_values(array_unique([...($carried->authors ?? []), $by])), JSON_THROW_ON_ERROR),
             'written_by' => $by,
             'submitted_by' => null,
             'submitted_at' => null,
@@ -112,6 +153,11 @@ final class ReplyApproval
      */
     public function submit(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
     {
+        return $this->changing($review, fn (): ?string => $this->ask($review, $version, $by, $at));
+    }
+
+    private function ask(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
+    {
         $draft = $this->find($review->location, $review->reviewId);
 
         if ($draft instanceof ReplyDraft && $this->isStale($draft, $review)) {
@@ -125,6 +171,11 @@ final class ReplyApproval
      * Approve a submitted reply, which nobody who wrote any of it may do.
      */
     public function approve(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
+    {
+        return $this->changing($review, fn (): ?string => $this->grant($review, $version, $by, $at));
+    }
+
+    private function grant(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
     {
         $draft = $this->find($review->location, $review->reviewId);
 
@@ -146,12 +197,12 @@ final class ReplyApproval
      */
     public function reject(StoredReview $review, int $version): ?string
     {
-        return $this->move($review, $version, [ReplyState::Submitted, ReplyState::Approved], ReplyState::Draft, [
+        return $this->changing($review, fn (): ?string => $this->move($review, $version, [ReplyState::Submitted, ReplyState::Approved], ReplyState::Draft, [
             'submitted_by' => null,
             'submitted_at' => null,
             'approved_by' => null,
             'approved_at' => null,
-        ]);
+        ]));
     }
 
     /**
@@ -184,6 +235,18 @@ final class ReplyApproval
         $this->sent($location, $reviewId, $comment, ReplyState::Draft);
     }
 
+    /**
+     * @param  Closure(): ?string  $change
+     */
+    private function changing(StoredReview $review, Closure $change): ?string
+    {
+        try {
+            return $this->exclusive($review->location, $review->reviewId, $change);
+        } catch (LockTimeoutException) {
+            return self::BUSY;
+        }
+    }
+
     private function sent(string $location, string $reviewId, string $comment, ReplyState $to): void
     {
         $draft = $this->find($location, $reviewId);
@@ -214,6 +277,7 @@ final class ReplyApproval
 
     private function hash(StoredReview $review): string
     {
-        return hash('sha256', $review->rating."\n".$review->comment);
+        // The reply on the review is part of it: one posted or removed since makes an approval out of date
+        return hash('sha256', json_encode([$review->rating, $review->comment, $review->replyComment], JSON_THROW_ON_ERROR));
     }
 }

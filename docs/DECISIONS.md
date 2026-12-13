@@ -224,7 +224,7 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 
 ## 2026-12-12: An approval covers one reply to one wording of a review (UAMS-Web/aether-listings-management#160)
 
-**Decision.** With the approval switch on, nobody approves a reply after writing any part of it, not only the last edit. An approval, and a send, are refused where the review's rating or text has changed since the reply was written. An unsent reply is deleted with its review. The send is held to the approved text inside the reply service, so a queued retry and any other caller meet the same check. Deleting a sent reply is unchanged by the switch.
+**Decision.** With the approval switch on, nobody approves a reply after writing any part of it, not only the last edit. The writers of a posted reply stay writers of an edit made while it is still on the review. An approval, and a send, are refused where the review's rating or text, or the reply it carries, has changed since the reply was written. An unsent reply is deleted with its review. The send is held to the approved text inside the reply service, so a queued retry and any other caller meet the same check. Deleting a sent reply is unchanged by the switch.
 
 **Why.** A second person is the point of the workflow (#151), and a reply approved for one review text can be wrong for another.
 

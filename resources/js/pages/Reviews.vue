@@ -55,7 +55,7 @@ const focus = (selector) => nextTick(() => document.querySelector(selector)?.foc
 function start(row) {
     open.value = key(row)
     step.value = null
-    drafts[key(row)] = { comment: row.draft?.comment ?? row.reply?.comment ?? '', checklist: [] }
+    drafts[key(row)] = { comment: row.draft?.comment ?? row.reply?.comment ?? '', version: row.draft?.version ?? 0, checklist: [] }
     focus('[data-reply-text]')
 }
 
@@ -124,7 +124,7 @@ function ask(row, name) {
 }
 
 const take = (row) => post(row, steps[step.value.name].url(), { version: row.draft.version, checklist: [...ticked.value] }, () => (step.value = null))
-const saveDraft = (row) => post(row, props.draftUrl, { comment: drafts[key(row)].comment }, () => (open.value = ''))
+const saveDraft = (row) => post(row, props.draftUrl, { comment: drafts[key(row)].comment, version: drafts[key(row)].version }, () => (open.value = ''))
 const sendBack = (row) => post(row, props.rejectUrl, { version: row.draft.version }, () => (step.value = null))
 const writable = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes
 
