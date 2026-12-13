@@ -99,6 +99,12 @@ final readonly class ReviewReplies
             return self::invalid(ReplyAction::Post, sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), self::MAX_BYTES));
         }
 
+        $unfilled = ReplyTemplates::unfilled($comment);
+
+        if ($unfilled !== null) {
+            return self::invalid(ReplyAction::Post, $unfilled);
+        }
+
         return $this->ordered(ReplyAction::Post, $parts, $review, $request, function (int $number) use ($parts, $review, $comment, $attempt, $queue, $by): ReplyResult {
             $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
 

@@ -3,6 +3,7 @@
 import ListingSyncWidget from './components/ListingSyncWidget.vue'
 import Activity from './pages/Activity.vue'
 import Performance from './pages/Performance.vue'
+import ReplyTemplates from './pages/ReplyTemplates.vue'
 import Reviews from './pages/Reviews.vue'
 import Settings from './pages/Settings.vue'
 
@@ -12,4 +13,5 @@ Statamic.booting(() => {
     Statamic.$inertia.register('listings-management::Activity', Activity)
     Statamic.$inertia.register('listings-management::Performance', Performance)
     Statamic.$inertia.register('listings-management::Reviews', Reviews)
+    Statamic.$inertia.register('listings-management::ReplyTemplates', ReplyTemplates)
 })

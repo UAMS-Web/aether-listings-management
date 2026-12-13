@@ -26,6 +26,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyResult;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
@@ -40,7 +41,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
@@ -69,6 +70,9 @@ final class ReviewsController extends CpController
             ],
             'guardrail' => ['warning' => $guardrail->warning(), 'checklist' => $guardrail->checklist()],
             'maxBytes' => ReviewReplies::MAX_BYTES,
+            // Offered to those who write replies; changing them is its own page and permission
+            'templates' => $may('create review replies') ? $templates->all() : [],
+            'templatesUrl' => $policy->manageTemplates($user)->allowed() ? cp_route('listings-management.reviews.templates') : null,
             'url' => cp_route('listings-management.reviews'),
             'replyUrl' => cp_route('listings-management.reviews.reply'),
             'deleteUrl' => cp_route('listings-management.reviews.delete-reply'),

@@ -165,6 +165,13 @@ final class ReplyApproval
             return self::REVIEW_CHANGED;
         }
 
+        // Nobody is asked to approve text that could not be sent
+        $unfilled = $draft instanceof ReplyDraft ? ReplyTemplates::unfilled($draft->comment) : null;
+
+        if ($unfilled !== null) {
+            return $unfilled;
+        }
+
         return $this->move($review, $version, [ReplyState::Draft], ReplyState::Submitted, ['submitted_by' => $by, 'submitted_at' => Timestamps::column($at)]);
     }
 

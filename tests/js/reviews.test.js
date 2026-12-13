@@ -328,3 +328,68 @@ describe('the reviews page', () => {
         expect(results.violations.map((violation) => violation.id)).toEqual([]);
     });
 });
+
+describe('reply templates on the reviews page', () => {
+    const templates = [{ id: 7, name: 'Thanks', text: 'Thank you for visiting {location} and {provider}.' }];
+    const writing = async (names) => {
+        const wrapper = page({ templates, maxBytes: 500, list: { rows: [row({ names })], total: 1, page: 1, pages: 1 } });
+        await button(wrapper, 'Write a reply').trigger('click');
+
+        return wrapper;
+    };
+    const text = (wrapper) => wrapper.get('form[aria-label="Reply"] textarea').element.value;
+
+    it('fills a template with the names on the review', async () => {
+        const wrapper = await writing({ location: 'West Clinic', provider: 'Ann Example' });
+
+        await wrapper.get('select[data-template]').setValue('7');
+
+        expect(text(wrapper)).toBe('Thank you for visiting West Clinic and Ann Example.');
+    });
+
+    it('adds a template after what is already written', async () => {
+        const wrapper = await writing({ location: 'West Clinic', provider: 'Ann Example' });
+        await wrapper.get('form[aria-label="Reply"] textarea').setValue('Hello.');
+
+        await wrapper.get('select[data-template]').setValue('7');
+
+        expect(text(wrapper)).toBe('Hello.\nThank you for visiting West Clinic and Ann Example.');
+    });
+
+    it('will not send while a placeholder is unfilled', async () => {
+        const wrapper = await writing({ location: 'West Clinic', provider: null });
+
+        await wrapper.get('select[data-template]').setValue('7');
+        await confirm(wrapper);
+
+        expect(text(wrapper)).toContain('{provider}');
+        expect(wrapper.text()).toContain('Replace {provider} before this reply is sent.');
+        expect(send(wrapper).attributes('disabled')).toBeDefined();
+
+        await wrapper.get('form[aria-label="Reply"] textarea').setValue('Thank you.');
+
+        expect(send(wrapper).attributes('disabled')).toBeUndefined();
+    });
+
+    it('fills a template into a draft where replies are approved', async () => {
+        const wrapper = page({
+            templates,
+            maxBytes: 500,
+            approval: true,
+            draftUrl: '/reviews/draft',
+            can: { reply: true, draft: true },
+            list: { rows: [row({ names: { location: 'West Clinic', provider: 'Ann Example' }, draft: null })], total: 1, page: 1, pages: 1 },
+        });
+        await button(wrapper, 'Write a draft').trigger('click');
+
+        await wrapper.get('form[aria-label="Draft"] select[data-template]').setValue('7');
+
+        expect(wrapper.get('form[aria-label="Draft"] textarea').element.value).toBe('Thank you for visiting West Clinic and Ann Example.');
+    });
+
+    it('offers no list where there is no template, and links the templates page to those who may change them', () => {
+        expect(page().find('select[data-template]').exists()).toBe(false);
+        expect(page().find('a').exists()).toBe(false);
+        expect(page({ templatesUrl: '/reviews/templates' }).get('a').attributes('href')).toBe('/reviews/templates');
+    });
+});

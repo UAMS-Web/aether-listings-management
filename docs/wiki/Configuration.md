@@ -87,6 +87,10 @@ A binding of the site's own replaces each. Two more bindings are optional:
 
 With `reviews.approval` on, a reply is no longer written and sent in one step. It is saved as a draft, submitted, approved by someone who wrote none of it, then sent. An approver can return it to draft. Each of submit, approve and send takes the reply checklist. Editing the text, or a change to the review itself, means it has to be approved again. Writing and submitting take `create review replies`, approving and returning take `approve review replies`, and sending takes `send review replies`, each only for a review in the user's scope. The switch is one for the whole add-on, and it needs `php artisan migrate` once after upgrading.
 
+### Reply templates
+
+A template is reusable reply text with a name, kept by the add-on and shared by every listing. Anyone writing a reply can insert one into the form and edit it before it goes on. `{location}` and `{provider}` are filled with the titles of the review's location and provider entries; one with no name to fill it stays in the text, and a reply that still holds a word in braces is not sent or submitted for approval. Holders of `manage review reply templates` add, edit and delete templates from **Reply templates** on the reviews page. Saving a template takes the reply checklist, and it needs `php artisan migrate` once after upgrading.
+
 Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
 
 | Permission | Allows |
@@ -107,8 +111,6 @@ A permission says what a user may do. Which listings it applies to is the user's
 - **With no scope bound, only super users see anything.** Others are told that scoping is not configured.
 - A review tied to no entry is visible only to users who are not limited.
 - Setting `access.unscoped` makes the permission alone govern. **This is an exposure to choose deliberately**: review text can describe care, and everyone holding `view reviews` then sees all of it. It is for a site with no organization model.
-
-The add-on has no review or statistics screens yet; the permissions and the scope are what those screens are held to.
 
 ## Importing existing reviews
 

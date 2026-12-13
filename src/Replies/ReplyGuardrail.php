@@ -16,6 +16,9 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
  */
 final class ReplyGuardrail
 {
+    /** The location recorded for a template, where a review's record names its listing. */
+    public const string TEMPLATE = 'reply-template';
+
     /**
      * The warning shown above the reply form.
      */
@@ -67,9 +70,23 @@ final class ReplyGuardrail
      */
     public function record(StoredReview $review, string $by, string $comment, DateTimeImmutable $at): void
     {
+        $this->keep($review->location, $review->reviewId, $by, $comment, $at);
+    }
+
+    /**
+     * Record that a person acknowledged the checklist when saving a reply template. The record names
+     * the template in place of a review, under a location no listing can have.
+     */
+    public function recordTemplate(int $template, string $by, string $text, DateTimeImmutable $at): void
+    {
+        $this->keep(self::TEMPLATE, (string) $template, $by, $text, $at);
+    }
+
+    private function keep(string $location, string $reviewId, string $by, string $comment, DateTimeImmutable $at): void
+    {
         ReplyAcknowledgementRecord::query()->create([
-            'location' => $review->location,
-            'review_id' => $review->reviewId,
+            'location' => $location,
+            'review_id' => $reviewId,
             'acknowledged_by' => $by,
             'acknowledged_at' => Timestamps::column($at),
             'reply_hash' => hash('sha256', $comment),

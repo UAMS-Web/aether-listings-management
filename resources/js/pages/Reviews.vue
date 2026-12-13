@@ -6,7 +6,7 @@ import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
 // Some Control Panel components render their props as HTML, so anything a reviewer, Google or an entry
 // wrote is only ever put in a template here, which escapes it
 
-const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl'])
+const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl', 'templates', 'templatesUrl'])
 
 // A dropdown takes no option with an empty value, so every one has its own
 const EVERY = '*'
@@ -67,7 +67,25 @@ function askToDelete(row) {
 const names = (row) => `${row.rating} of 5 stars from ${row.reviewer ?? 'an anonymous reviewer'}`
 const where = (row) => [row.providerTitle, row.locationTitle, row.createdAt].filter(Boolean).join(' · ')
 
-const ready = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes && items.value.every(([item]) => draft.checklist.includes(item))
+// A word in braces is a placeholder a template left unfilled, and such a reply is not sent
+const unfilled = (text) => (text ?? '').match(/\{[A-Za-z_]+\}/)?.[0]
+
+const ready = (draft) => draft.comment.trim() !== '' && !unfilled(draft.comment) && bytes(draft.comment) <= props.maxBytes && items.value.every(([item]) => draft.checklist.includes(item))
+
+// A placeholder with no name to fill it stays, for the writer to see and replace
+function insert(row, event) {
+    const template = (props.templates ?? []).find((one) => String(one.id) === event.target.value)
+    event.target.value = ''
+
+    if (!template) {
+        return
+    }
+
+    const filled = template.text.replace(/\{(location|provider)\}/g, (placeholder, name) => row.names?.[name] ?? placeholder)
+    const written = drafts[key(row)].comment
+    drafts[key(row)].comment = written.trim() === '' ? filled : `${written}\n${filled}`
+    focus('[data-reply-text]')
+}
 
 function post(row, url, data, done = () => {}) {
     busy.value = true
@@ -152,7 +170,9 @@ const state = (reply) => {
 <template>
     <Head title="Listing reviews" />
 
-    <Header title="Listing reviews" icon="mail" />
+    <Header title="Listing reviews" icon="mail">
+        <Button v-if="templatesUrl" text="Reply templates" :href="templatesUrl" />
+    </Header>
 
     <Alert v-if="unconfigured" variant="error" text="Review scoping is not configured on this site, so only super users can see reviews." />
 
@@ -261,11 +281,19 @@ const state = (reply) => {
 
             <form v-if="approval && can.draft && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Draft" @submit.prevent="saveDraft(row)">
                 <Alert variant="warning">{{ guardrail.warning }}</Alert>
+                <label v-if="templates?.length" class="mt-2 flex flex-col text-sm">
+                    Insert a template
+                    <select class="rounded border px-2 py-1" data-template @change="insert(row, $event)">
+                        <option value="">Choose a template</option>
+                        <option v-for="template in templates" :key="template.id" :value="String(template.id)">{{ template.name }}</option>
+                    </select>
+                </label>
                 <label class="mt-2 flex flex-col text-sm">
                     Your reply
                     <textarea v-model="drafts[key(row)].comment" data-reply-text rows="4" class="rounded border px-2 py-1"></textarea>
                 </label>
                 <p class="text-sm" :role="bytes(drafts[key(row)].comment) > maxBytes ? 'alert' : undefined">{{ bytes(drafts[key(row)].comment) }} of {{ maxBytes }} bytes used.</p>
+                <p v-if="unfilled(drafts[key(row)].comment)" class="text-sm" role="alert">Replace {{ unfilled(drafts[key(row)].comment) }} before this reply is sent.</p>
                 <div class="mt-2 flex gap-2">
                     <Button type="submit" variant="primary" text="Save draft" :disabled="busy || !writable(drafts[key(row)])" />
                     <Button text="Cancel" :disabled="busy" @click="open = ''" />
@@ -282,11 +310,19 @@ const state = (reply) => {
 
             <form v-if="!approval && can.reply && row.canReply && open === key(row) && drafts[key(row)]" class="mt-3" aria-label="Reply" @submit.prevent="send(row)">
                 <Alert variant="warning">{{ guardrail.warning }}</Alert>
+                <label v-if="templates?.length" class="mt-2 flex flex-col text-sm">
+                    Insert a template
+                    <select class="rounded border px-2 py-1" data-template @change="insert(row, $event)">
+                        <option value="">Choose a template</option>
+                        <option v-for="template in templates" :key="template.id" :value="String(template.id)">{{ template.name }}</option>
+                    </select>
+                </label>
                 <label class="mt-2 flex flex-col text-sm">
                     Your reply
                     <textarea v-model="drafts[key(row)].comment" data-reply-text rows="4" class="rounded border px-2 py-1"></textarea>
                 </label>
                 <p class="text-sm" :role="bytes(drafts[key(row)].comment) > maxBytes ? 'alert' : undefined">{{ bytes(drafts[key(row)].comment) }} of {{ maxBytes }} bytes used.</p>
+                <p v-if="unfilled(drafts[key(row)].comment)" class="text-sm" role="alert">Replace {{ unfilled(drafts[key(row)].comment) }} before this reply is sent.</p>
                 <fieldset class="mt-2">
                     <legend class="text-sm font-semibold">Confirm before sending</legend>
                     <label v-for="[item, text] in items" :key="item" class="flex items-center gap-2 text-sm">
