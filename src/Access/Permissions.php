@@ -15,7 +15,7 @@ final class Permissions
     public const string MANAGE_SYNC = 'manage listing sync';
 
     /**
-     * The review permissions and their labels, `view reviews` first and the six it nests after it.
+     * The review permissions and their labels, `view reviews` first and the seven it nests after it.
      *
      * @return array<string, string>
      */
@@ -29,6 +29,7 @@ final class Permissions
             'acknowledge reviews' => 'Mark reviews as acknowledged',
             'flag reviews as needing a reply' => 'Flag reviews as needing a reply',
             'manage review reply templates' => 'Manage reply templates',
+            'assign reviews' => 'Assign reviews and approvals',
         ];
     }
 

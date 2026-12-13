@@ -16,6 +16,7 @@ use Illuminate\Testing\TestResponse;
 use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
+use Statamic\Auth\UserCollection;
 use Statamic\CP\Navigation\Nav as Navigation;
 use Statamic\CP\Navigation\NavItem;
 use Statamic\Entries\Entry;
@@ -35,6 +36,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReplyTemplatesController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewAssignmentsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
@@ -46,12 +48,14 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
+use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewAssignments;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyAcknowledgementRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyTemplateRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -63,7 +67,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReplyHistory::class, ReplyTemplates::class, ReplyTemplatesController::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReplyHistory::class, ReplyTemplates::class, ReplyTemplatesController::class, ReviewAssignmentsController::class, ReviewAssignments::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
 
@@ -349,6 +353,7 @@ test('a row carries the review, its reply and its state', function (): void {
         'acknowledged' => false,
         'needsReply' => false,
         'canReply' => false,
+        'assignment' => ['assignee' => null, 'assigneeId' => null, 'approver' => null, 'approverId' => null],
     ])->and(Values::arr($rows[1])['reviewer'])->toBeNull()
         ->and(Values::arr($rows[1])['comment'])->toBeNull()
         ->and(Values::arr($rows[1])['providerTitle'])->toBeNull()
@@ -504,9 +509,9 @@ test('the page holds the filters it was asked for', function (): void {
     reviewer(PAGE_READER);
 
     expect(reviewsProps('location=a&provider=b&rating=2&reply=none&from=2026-03-01&to=2026-03-02&acknowledged=yes&needs_reply=no')['filters'])->toBe([
-        'location' => 'a', 'provider' => 'b', 'rating' => '2', 'reply' => 'none', 'from' => '2026-03-01', 'to' => '2026-03-02', 'acknowledged' => 'yes', 'needs_reply' => 'no',
+        'location' => 'a', 'provider' => 'b', 'rating' => '2', 'reply' => 'none', 'from' => '2026-03-01', 'to' => '2026-03-02', 'acknowledged' => 'yes', 'needs_reply' => 'no', 'queue' => '', 'waiting' => '', 'approver' => '',
     ])->and(reviewsProps('rating=0&reply=all&acknowledged=maybe')['filters'])->toBe([
-        'location' => '', 'provider' => '', 'rating' => '', 'reply' => '', 'from' => '', 'to' => '', 'acknowledged' => '', 'needs_reply' => '',
+        'location' => '', 'provider' => '', 'rating' => '', 'reply' => '', 'from' => '', 'to' => '', 'acknowledged' => '', 'needs_reply' => '', 'queue' => '', 'waiting' => '', 'approver' => '',
     ]);
 });
 
@@ -1787,4 +1792,273 @@ test('a row keeps the rest of itself beside its history, with a user named', fun
 
     expect($row['reviewId'])->toBe('r1')
         ->and(Values::arr(Values::arr($row['history'])[0])['by'])->toBe('Ann Reader');
+});
+
+/** A lead who assigns, two writers, an approver, one who reads and one scoped elsewhere. */
+const TEAM = [
+    'lead' => [['view reviews', 'assign reviews'], null],
+    'writer' => [['view reviews', 'create review replies'], ['west']],
+    'far' => [['view reviews', 'create review replies', 'approve review replies'], ['east']],
+    'other' => [['view reviews', 'approve review replies'], ['west']],
+    'both' => [['view reviews', 'create review replies', 'approve review replies'], ['west']],
+    'reader' => [['view reviews'], ['west']],
+];
+
+/**
+ * Keep these users, each with a role of its own, and sign one in.
+ *
+ * @param  array<string, array{list<string>, ?list<string>}>  $members  Permissions and entries by user id.
+ */
+function team(string $signedIn, array $members = TEAM): void
+{
+    $users = [];
+    $roles = [];
+
+    foreach ($members as $id => [$permissions]) {
+        $role = new FileRole;
+        $role->handle($id);
+        $role->permissions(['access cp', ...$permissions]);
+        $roles[$id] = $role;
+    }
+
+    Role::shouldReceive('find')->andReturnUsing(static fn (string $handle): mixed => $roles[$handle] ?? null);
+
+    foreach (array_keys($members) as $id) {
+        $user = User::make();
+
+        if (! $user instanceof FileUser) {
+            throw new RuntimeException('The test application does not keep its users in files.');
+        }
+
+        $user->id($id);
+        $user->email($id.'@example.com');
+        $user->set('name', ucfirst($id));
+        $user->assignRole($id);
+        $users[$id] = $user;
+    }
+
+    app()->instance('listings.test.team', $users);
+
+    // One mock a test: a second call only changes who it finds
+    if (! User::getFacadeRoot() instanceof MockInterface) {
+        $facade = Mockery::mock(User::getFacadeRoot())->makePartial();
+        $facade->shouldReceive('all')->andReturnUsing(static fn (): UserCollection => UserCollection::make(array_values(kept_team())));
+        $facade->shouldReceive('find')->andReturnUsing(static fn (string $id): ?FileUser => kept_team()[$id] ?? null);
+        User::swap($facade);
+    }
+
+    app()->instance(EntryScope::class, new InMemoryEntryScope(array_map(static fn (array $member): ?array => $member[1], $members)));
+    test()->actingAs($users[$signedIn]);
+}
+
+/**
+ * @return array<array-key, FileUser>
+ */
+function kept_team(): array
+{
+    return array_filter(Values::arr(app('listings.test.team')), static fn (mixed $user): bool => $user instanceof FileUser);
+}
+
+/**
+ * The first listed row's assignment.
+ *
+ * @return array<array-key, mixed>
+ */
+function assignment(): array
+{
+    return Values::arr(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['assignment']);
+}
+
+/**
+ * The ids the page offers for one of the two choices.
+ *
+ * @return list<mixed>
+ */
+function offered(string $choice): array
+{
+    return array_column(Values::arr(assignment()[$choice] ?? null), 'value');
+}
+
+test('a review is assigned, shows its assignee, and returns to the shared queue', function (): void {
+    Date::setTestNow('2026-03-20 10:00:00 UTC');
+    onPage('r1');
+    team('lead');
+    Toast::shouldReceive('toArray')->andReturn([]);
+    Toast::shouldReceive('clear');
+    Toast::shouldReceive('success')->once()->with('Review assigned.');
+    Toast::shouldReceive('success')->once()->with('Review returned to the shared queue.');
+
+    expect(offered('assignees'))->toBe(['writer', 'both'])
+        ->and(listed('queue=unassigned'))->toBe(['r1']);
+
+    act('assign', ['user' => 'writer'])->assertSessionHasNoErrors();
+
+    expect(assignment())->toMatchArray(['assignee' => 'Writer', 'assigneeId' => 'writer'])
+        ->and(Values::arr(assignment()['assignees'])[0])->toBe(['value' => 'writer', 'label' => 'Writer'])
+        ->and(listed('queue=unassigned'))->toBe([])
+        ->and(listed())->toBe(['r1'])
+        ->and(ReviewAssignmentRecord::query()->sole()->getAttributes())->toMatchArray(['assigned_by' => 'lead', 'assigned_at' => '2026-03-20 10:00:00.000000']);
+
+    act('assign', ['user' => ''])->assertSessionHasNoErrors();
+
+    expect(assignment()['assignee'])->toBeNull()->and(listed('queue=unassigned'))->toBe(['r1']);
+});
+
+test('a review is assigned only to someone who can reply to it', function (string $who): void {
+    onPage('r1', ['locationEntryId' => 'west']);
+    team('lead');
+
+    act('assign', ['user' => $who])->assertSessionHasErrors('assignment');
+
+    expect(ReviewAssignmentRecord::query()->count())->toBe(0);
+})->with(['out of scope' => 'far', 'a reader' => 'reader', 'nobody known' => 'gone']);
+
+test('a person who may not assign is refused and offered no choices', function (string $who): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another();
+    team($who);
+
+    refused('assign', ['user' => 'writer']);
+    refused('assign-approver', ['user' => 'other']);
+
+    expect(ReviewAssignmentRecord::query()->count())->toBe(0)
+        ->and(array_keys(assignment()))->toBe(['assignee', 'assigneeId', 'approver', 'approverId']);
+})->with(['reader', 'writer']);
+
+test('nobody assigns a review outside their scope or one that is not stored', function (): void {
+    onPage('r1', ['locationEntryId' => 'north']);
+    team('lead', [...TEAM, 'lead' => [['view reviews', 'assign reviews'], ['west']]]);
+
+    refused('assign', ['user' => '']);
+    refused('assign', ['user' => ''], 'gone');
+});
+
+test('approval is asked only of someone who may approve the reply and wrote none of it', function (): void {
+    approvalOn();
+    onPage('r1');
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'both');
+    $approval->submit(stored_review(), 1, 'both', new DateTimeImmutable('2026-03-20'));
+    team('lead');
+    Toast::shouldReceive('toArray')->andReturn([]);
+    Toast::shouldReceive('clear');
+    Toast::shouldReceive('success')->once()->with('Approval assigned.');
+    Toast::shouldReceive('success')->once()->with('Approval returned to the shared queue.');
+
+    expect(offered('approvers'))->toBe(['other']);
+
+    foreach (['both', 'far', 'reader', 'gone'] as $who) {
+        act('assign-approver', ['user' => $who])->assertSessionHasErrors('assignment');
+    }
+
+    expect(ReviewAssignmentRecord::query()->count())->toBe(0);
+
+    act('assign-approver', ['user' => 'other'])->assertSessionHasNoErrors();
+    expect(assignment())->toMatchArray(['approver' => 'Other', 'approverId' => 'other', 'assignee' => null]);
+
+    act('assign-approver', ['user' => ''])->assertSessionHasNoErrors();
+    expect(assignment()['approver'])->toBeNull();
+});
+
+test('approval is not asked for a reply that is not waiting for it', function (ReplyState $state): void {
+    approvalOn();
+    onPage('r1');
+    written_by_another($state);
+    team('lead');
+
+    act('assign-approver', ['user' => 'other'])->assertSessionHasErrors('assignment');
+
+    expect(assignment())->not->toHaveKey('approvers');
+})->with([ReplyState::Draft, ReplyState::Approved]);
+
+test('there is no asking for approval with approval off', function (): void {
+    onPage('r1');
+    team('lead');
+    app(ReviewAssignments::class)->assignApprover(stored_review(), 'other', 'lead', new DateTimeImmutable('2026-03-20'));
+
+    $this->postJson(Values::str(cp_route('listings-management.reviews.assign-approver')), ['location' => 'locations/2', 'review' => 'r1', 'user' => 'other'])->assertNotFound();
+
+    expect(assignment())->toMatchArray(['approver' => null, 'approverId' => null])->not->toHaveKey('approvers');
+});
+
+test('a user sees their own assignments, and none once their scope is lost', function (): void {
+    approvalOn();
+    foreach (['mine', 'theirs', 'asked', 'unasked'] as $id) {
+        onPage($id);
+    }
+
+    $assignments = app(ReviewAssignments::class);
+    $at = new DateTimeImmutable('2026-03-20');
+    $find = static fn (string $id): StoredReview => stored_review($id);
+    $assignments->assign($find('mine'), 'both', 'lead', $at);
+    $assignments->assign($find('theirs'), 'writer', 'lead', $at);
+    // Asked to approve a reply that is waiting, and one that is no longer
+    $assignments->assignApprover($find('asked'), 'both', 'lead', $at);
+    $assignments->assignApprover($find('unasked'), 'both', 'lead', $at);
+    draft_row(['review_id' => 'asked', 'state' => ReplyState::Submitted->value]);
+    draft_row(['review_id' => 'unasked', 'state' => ReplyState::Draft->value]);
+
+    team('both');
+    expect(listed('queue=mine'))->toEqualCanonicalizing(['mine', 'asked']);
+
+    team('both', [...TEAM, 'both' => [['view reviews', 'create review replies'], ['east']]]);
+    expect(listed('queue=mine'))->toBe([])->and(listed())->toBe([]);
+});
+
+test('the approval queue lists the submitted replies the user may approve', function (): void {
+    Date::setTestNow('2026-03-20 10:00:00 UTC');
+    approvalOn();
+
+    foreach (['waiting', 'fresh', 'own', 'draft', 'none'] as $id) {
+        onPage($id);
+    }
+
+    onPage('elsewhere', ['locationEntryId' => 'east']);
+    draft_row(['review_id' => 'waiting', 'state' => ReplyState::Submitted->value, 'submitted_at' => '2026-03-17 10:00:00.000000']);
+    draft_row(['review_id' => 'fresh', 'state' => ReplyState::Submitted->value, 'submitted_at' => '2026-03-20 09:00:00.000000']);
+    draft_row(['review_id' => 'own', 'state' => ReplyState::Submitted->value, 'authors' => '["other"]']);
+    draft_row(['review_id' => 'draft', 'state' => ReplyState::Draft->value]);
+    draft_row(['review_id' => 'elsewhere', 'state' => ReplyState::Submitted->value]);
+    $assignments = app(ReviewAssignments::class);
+    $assignments->assignApprover(stored_review('waiting'), 'other', 'lead', new DateTimeImmutable('2026-03-20'));
+
+    team('other');
+
+    expect(listed('queue=approval'))->toEqualCanonicalizing(['waiting', 'fresh'])
+        ->and(listed('queue=approval&waiting=1'))->toBe(['waiting'])
+        ->and(listed('queue=approval&waiting=3'))->toBe(['waiting'])
+        ->and(listed('queue=approval&waiting=7'))->toBe([])
+        ->and(listed('queue=approval&approver=me'))->toBe(['waiting'])
+        ->and(listed('queue=approval&approver=other'))->toBe(['waiting'])
+        ->and(listed('queue=approval&approver=unassigned'))->toBe(['fresh'])
+        // The filters of the approval queue narrow nothing outside it
+        ->and(listed('waiting=7&approver=me'))->toHaveCount(5);
+
+    team('reader');
+    expect(listed('queue=approval'))->toBe([]);
+});
+
+test('a site that has not migrated for assignments lists every review and offers none', function (string $queue): void {
+    onPage('r1');
+    team('lead');
+    Schema::drop('listings_review_assignments');
+
+    $props = reviewsProps('queue='.$queue);
+
+    expect($props['assignable'])->toBeFalse()
+        ->and(listed('queue='.$queue))->toBe(['r1'])
+        ->and(Values::arr(Values::arr(Values::arr($props['list'])['rows'])[0]))->not->toHaveKey('assignment');
+})->with(['mine', 'unassigned', 'approval']);
+
+test('the page says where an assignment goes and who is looking', function (): void {
+    team('lead');
+    $props = reviewsProps();
+
+    expect($props)->toMatchArray([
+        'assignable' => true,
+        'me' => 'lead',
+        'assignUrl' => cp_route('listings-management.reviews.assign'),
+        'assignApproverUrl' => cp_route('listings-management.reviews.assign-approver'),
+    ]);
 });

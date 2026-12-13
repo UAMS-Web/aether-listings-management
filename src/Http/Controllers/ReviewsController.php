@@ -29,6 +29,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
+use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewAssignments;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -42,7 +43,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy, ReplyHistory $history): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy, ReplyHistory $history, ReviewAssignments $assignments): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
@@ -62,7 +63,18 @@ final class ReviewsController extends CpController
             $list['rows'] = array_map(fn (array $row): array => [...$row, 'draft' => $this->draft($row, $user, $approval, $store)], $list['rows']);
         }
 
+        // A site that has not migrated for assignments shows none, and offers none
+        $assignable = $list !== null && $assignments->kept();
+
+        if ($assignable) {
+            $list['rows'] = $this->withAssignments($list['rows'], $user, $policy, $assignments, $approval, $store);
+        }
+
         return Inertia::render('listings-management::Reviews', [
+            'assignable' => $assignable,
+            'me' => Values::str($user->getAuthIdentifier()),
+            'assignUrl' => cp_route('listings-management.reviews.assign'),
+            'assignApproverUrl' => cp_route('listings-management.reviews.assign-approver'),
             'unconfigured' => $unconfigured,
             'list' => $list,
             'options' => $unconfigured ? null : $reviews->options($user),
@@ -310,6 +322,48 @@ final class ReviewsController extends CpController
             // @pest-mutate-ignore: InstanceOfToTrue
             'stale' => ! $review instanceof StoredReview || $approval->isStale($draft, $review),
         ];
+    }
+
+    /**
+     * The listed rows with who they are assigned to, and for those the user may assign, to whom.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withAssignments(array $rows, StatamicUser $user, ReviewPolicy $policy, ReviewAssignments $assignments, ReplyApproval $approval, ReviewStore $store): array
+    {
+        $gated = $approval->required();
+        $may = $user->isSuper() || $user->hasPermission('assign reviews') === true;
+        // Read once for the page, not once a row
+        $writers = $may ? $assignments->holders('create review replies') : [];
+        $approvers = $may && $gated ? $assignments->holders('approve review replies') : [];
+        $choice = fn (StatamicUser $one): array => ['value' => Values::str($one->getAuthIdentifier()), 'label' => $this->userName(Values::str($one->getAuthIdentifier()))];
+
+        return array_map(function (array $row) use ($user, $policy, $assignments, $approval, $store, $gated, $may, $writers, $approvers, $choice): array {
+            $location = Values::str($row['location'] ?? null);
+            $id = Values::str($row['reviewId'] ?? null);
+            $held = $assignments->of($location, $id);
+            $row['assignment'] = [
+                'assignee' => $this->userName($held['assignee']),
+                'assigneeId' => $held['assignee'],
+                'approver' => $gated ? $this->userName($held['approver']) : null,
+                'approverId' => $gated ? $held['approver'] : null,
+            ];
+            $review = $may ? $store->find($location, $id) : null;
+
+            if (! $review instanceof StoredReview || ! $policy->assign($user, $review)->allowed()) {
+                return $row;
+            }
+
+            $row['assignment']['assignees'] = array_values(array_map($choice, array_filter($writers, static fn (StatamicUser $one): bool => $assignments->mayAnswer($one, $review))));
+            $draft = $gated ? $approval->find($location, $id) : null;
+
+            if ($draft instanceof ReplyDraft && $draft->state === ReplyState::Submitted) {
+                $row['assignment']['approvers'] = array_values(array_map($choice, array_filter($approvers, static fn (StatamicUser $one): bool => $assignments->mayApprove($one, $review, $draft))));
+            }
+
+            return $row;
+        }, $rows);
     }
 
     /**

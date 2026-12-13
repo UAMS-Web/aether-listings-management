@@ -79,6 +79,14 @@ final readonly class ReviewPolicy
     }
 
     /**
+     * Assign a review, or its reply's approval, to someone.
+     */
+    public function assign(mixed $user, StoredReview $review): Response
+    {
+        return $this->decide($user, ['view reviews', 'assign reviews'], $review);
+    }
+
+    /**
      * Mark a review as looked at.
      */
     public function acknowledge(mixed $user, StoredReview $review): Response

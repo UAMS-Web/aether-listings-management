@@ -14,6 +14,7 @@ use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewQuery;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
@@ -46,7 +47,7 @@ final class ReviewList
      */
     public function page(User $user, ReviewFilters $filters, int $page): array
     {
-        $at = fn (int $number): LengthAwarePaginator => $this->narrow($this->query->visibleTo($user), $filters)
+        $at = fn (int $number): LengthAwarePaginator => $this->queued($this->narrow($this->query->visibleTo($user), $filters), $user, $filters)
             ->orderByDesc('review_created_at')
             ->orderByDesc('id')
             ->paginate(self::PER_PAGE, ['*'], 'page', $number);
@@ -132,6 +133,74 @@ final class ReviewList
         }
 
         return $reviews;
+    }
+
+    /**
+     * The queue asked for. A queue only ever narrows what the user may see.
+     *
+     * @param  Builder<ReviewVersionRecord>  $reviews
+     * @return Builder<ReviewVersionRecord>
+     */
+    private function queued(Builder $reviews, User $user, ReviewFilters $filters): Builder
+    {
+        // A site that has not migrated for assignments lists every review
+        if ($filters->queue === null || ! $reviews->getModel()->getConnection()->getSchemaBuilder()->hasTable('listings_review_assignments')) {
+            return $reviews;
+        }
+
+        $me = Values::str($user->getAuthIdentifier());
+
+        if ($filters->queue === 'unassigned') {
+            return $reviews->whereNotExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->whereNotNull('listings_review_assignments.assignee'));
+        }
+
+        if ($filters->queue === 'mine') {
+            return $reviews->where(static function (Builder $either) use ($me): void {
+                $either->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.assignee', $me))
+                    // An approval asked of the user is theirs only while the reply waits for one
+                    ->orWhere(static function (Builder $approval) use ($me): void {
+                        $approval->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.approver', $me))
+                            ->whereExists(static fn (QueryBuilder $draft): QueryBuilder => self::submitted($draft));
+                    });
+            });
+        }
+
+        if (! $user->isSuper() && ! $user->hasPermission('approve review replies')) {
+            return $reviews->whereRaw('1 = 0');
+        }
+
+        $before = $filters->waiting === null ? null : Timestamps::column(now()->toDateTimeImmutable()->modify('-'.$filters->waiting.' days'));
+
+        $reviews->whereExists(static fn (QueryBuilder $draft) => self::submitted($draft)
+            // Nobody approves what they wrote, so it is not in their queue
+            ->whereNot(static fn (QueryBuilder $wrote) => $wrote->whereJsonContains('listings_reply_drafts.authors', $me))
+            ->when($before !== null, static fn (QueryBuilder $waited) => $waited->where('listings_reply_drafts.submitted_at', '<=', $before)));
+
+        if ($filters->approver === 'unassigned') {
+            $reviews->whereNotExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->whereNotNull('listings_review_assignments.approver'));
+        } elseif ($filters->approver !== null) {
+            $approver = $filters->approver === 'me' ? $me : $filters->approver;
+            $reviews->whereExists(static fn (QueryBuilder $assignment) => self::assignment($assignment)->where('listings_review_assignments.approver', $approver));
+        }
+
+        return $reviews;
+    }
+
+    private static function assignment(QueryBuilder $assignment): QueryBuilder
+    {
+        return $assignment->selectRaw('1')
+            ->from('listings_review_assignments')
+            ->whereColumn('listings_review_assignments.location', 'listings_review_versions.location')
+            ->whereColumn('listings_review_assignments.review_id', 'listings_review_versions.review_id');
+    }
+
+    private static function submitted(QueryBuilder $draft): QueryBuilder
+    {
+        return $draft->selectRaw('1')
+            ->from('listings_reply_drafts')
+            ->whereColumn('listings_reply_drafts.location', 'listings_review_versions.location')
+            ->whereColumn('listings_reply_drafts.review_id', 'listings_review_versions.review_id')
+            ->where('listings_reply_drafts.state', ReplyState::Submitted->value);
     }
 
     private static function state(QueryBuilder $state): QueryBuilder

@@ -23,7 +23,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/AccessTest.php
  */
-const EVERY_REVIEW_PERMISSION = ['view reviews', 'create review replies', 'approve review replies', 'send review replies', 'acknowledge reviews', 'flag reviews as needing a reply', 'manage review reply templates'];
+const EVERY_REVIEW_PERMISSION = ['view reviews', 'create review replies', 'approve review replies', 'send review replies', 'acknowledge reviews', 'flag reviews as needing a reply', 'manage review reply templates', 'assign reviews'];
 
 /**
  * A user who is no super user, holding only these permissions, from roles held in memory.
@@ -110,7 +110,7 @@ beforeEach(function (): void {
     }
 });
 
-it('registers six review actions under view reviews, and statistics beside them, in one group', function (): void {
+it('registers seven review actions under view reviews, and statistics beside them, in one group', function (): void {
     Permission::boot();
     $groups = [];
     $nested = [];

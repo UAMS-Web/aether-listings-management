@@ -6,7 +6,7 @@ import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
 // Some Control Panel components render their props as HTML, so anything a reviewer, Google or an entry
 // wrote is only ever put in a template here, which escapes it
 
-const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl', 'templates', 'templatesUrl'])
+const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl', 'templates', 'templatesUrl', 'assignable', 'me', 'assignUrl', 'assignApproverUrl'])
 
 // A dropdown takes no option with an empty value, so every one has its own
 const EVERY = '*'
@@ -28,6 +28,24 @@ const need = every('Needing a reply or not', [
     { value: 'no', label: 'Needs no reply' },
 ])
 
+const queues = computed(() => every('Every review', [
+    { value: 'mine', label: 'Assigned to me' },
+    { value: 'unassigned', label: 'Not assigned' },
+    ...(props.approval && props.can.approve ? [{ value: 'approval', label: 'Waiting for approval' }] : []),
+]))
+const waits = every('Any time waiting', [
+    { value: '1', label: 'Waiting 1 day or more' },
+    { value: '3', label: 'Waiting 3 days or more' },
+    { value: '7', label: 'Waiting 7 days or more' },
+])
+const approvalOwners = every('Anyone or no one', [
+    { value: 'me', label: 'Asked of me' },
+    { value: 'unassigned', label: 'Asked of nobody' },
+])
+
+// The person chosen keeps their place in the list even where they can no longer be chosen
+const choices = (list, id, name) => (id && !list.some((one) => one.value === id) ? [{ value: id, label: `${name} (no longer eligible)` }, ...list] : list)
+
 function visit(change) {
     const next = { ...props.filters, ...change }
     const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== '' && value !== null && value !== undefined))
@@ -37,6 +55,8 @@ function visit(change) {
 
 // A filter change starts again at the first page
 const choose = (key, value) => visit({ [key]: value === EVERY ? '' : value })
+// Leaving the approval queue leaves its own filters behind
+const chooseQueue = (value) => visit({ queue: value === EVERY ? '' : value, waiting: '', approver: '' })
 
 // What is being written, by review: its text and the statements ticked
 const drafts = reactive({})
@@ -163,7 +183,7 @@ const stages = {
     approved: 'Approved, not sent yet.',
 }
 
-const problems = computed(() => [props.errors?.reply, props.errors?.checklist].filter(Boolean))
+const problems = computed(() => [props.errors?.reply, props.errors?.checklist, props.errors?.assignment].filter(Boolean))
 
 const state = (reply) => {
     if (reply.state === 'PENDING') {
@@ -189,6 +209,26 @@ const state = (reply) => {
 
     <template v-if="list">
         <form class="mb-4 flex flex-wrap items-end gap-3" aria-label="Filters" @submit.prevent>
+            <label v-if="assignable" class="flex flex-col text-sm">
+                Queue
+                <select class="rounded border px-2 py-1" name="queue" :value="filters.queue || EVERY" @change="chooseQueue($event.target.value)">
+                    <option v-for="option in queues" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+            </label>
+            <template v-if="assignable && filters.queue === 'approval'">
+                <label class="flex flex-col text-sm">
+                    Time waiting
+                    <select class="rounded border px-2 py-1" name="waiting" :value="filters.waiting || EVERY" @change="choose('waiting', $event.target.value)">
+                        <option v-for="option in waits" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                </label>
+                <label class="flex flex-col text-sm">
+                    Approval asked of
+                    <select class="rounded border px-2 py-1" name="approver" :value="filters.approver || EVERY" @change="choose('approver', $event.target.value)">
+                        <option v-for="option in approvalOwners" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                </label>
+            </template>
             <label class="flex flex-col text-sm">
                 Location
                 <select class="rounded border px-2 py-1" name="location" :value="filters.location || EVERY" @change="choose('location', $event.target.value)">
@@ -242,6 +282,24 @@ const state = (reply) => {
             <p class="mb-2 text-sm">{{ where(row) }}</p>
             <p style="white-space: pre-line">{{ row.comment ?? 'A rating with no text.' }}</p>
             <p class="mt-2 text-sm">{{ row.acknowledged ? 'Acknowledged.' : 'Not acknowledged.' }} {{ row.needsReply ? 'Needs a reply.' : 'Needs no reply.' }}</p>
+
+            <div v-if="row.assignment" class="mt-2 flex flex-wrap items-end gap-3 text-sm" data-assignment>
+                <p>{{ row.assignment.assignee ? `Assigned to ${row.assignment.assignee}.` : 'Not assigned.' }}<template v-if="row.assignment.approver"> Approval asked of {{ row.assignment.approver }}.</template></p>
+                <label v-if="row.assignment.assignees" class="flex flex-col">
+                    Assign to
+                    <select class="rounded border px-2 py-1" name="assignee" :value="row.assignment.assigneeId ?? ''" :disabled="busy" @change="post(row, assignUrl, { user: $event.target.value })">
+                        <option value="">Nobody</option>
+                        <option v-for="one in choices(row.assignment.assignees, row.assignment.assigneeId, row.assignment.assignee)" :key="one.value" :value="one.value">{{ one.label }}</option>
+                    </select>
+                </label>
+                <label v-if="row.assignment.approvers" class="flex flex-col">
+                    Ask to approve
+                    <select class="rounded border px-2 py-1" name="approver" :value="row.assignment.approverId ?? ''" :disabled="busy" @change="post(row, assignApproverUrl, { user: $event.target.value })">
+                        <option value="">Nobody in particular</option>
+                        <option v-for="one in choices(row.assignment.approvers, row.assignment.approverId, row.assignment.approver)" :key="one.value" :value="one.value">{{ one.label }}</option>
+                    </select>
+                </label>
+            </div>
 
             <div v-if="row.reply" class="mt-2 rounded-lg border p-4">
                 <p class="text-sm font-semibold">Reply. {{ state(row.reply) }}</p>
