@@ -134,6 +134,13 @@ final class RetryReviewReply implements ShouldQueue
 
         $user = User::find($this->by);
 
-        return $user !== null && $policy->replyDirectly($user, $review)->allowed();
+        if ($user === null) {
+            return false;
+        }
+
+        // With approval on, sending an approved reply does not take the permission to write one
+        return $this->action === ReplyAction::Post && new ReplyApproval()->required()
+            ? $policy->sendReply($user, $review)->allowed()
+            : $policy->replyDirectly($user, $review)->allowed();
     }
 }

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewStateRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 
@@ -218,6 +219,7 @@ final class DatabaseReviewStore implements ReviewStore
     {
         ReviewVersionRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
         ReviewStateRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+        ReplyDraftRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -264,6 +266,15 @@ final class DatabaseReviewStore implements ReviewStore
                 })
                 ->delete();
         }, self::ATTEMPTS);
+
+        // An unsent reply is about a review, so it goes when the last version of the review does
+        ReplyDraftRecord::query()
+            ->whereNotExists(function (Builder $versions): void {
+                $versions->from('listings_review_versions')
+                    ->whereColumn('listings_review_versions.location', 'listings_reply_drafts.location')
+                    ->whereColumn('listings_review_versions.review_id', 'listings_reply_drafts.review_id');
+            })
+            ->delete();
 
         return $count;
     }

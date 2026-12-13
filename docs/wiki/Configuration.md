@@ -28,6 +28,7 @@ No credential or account group identifier belongs in the file shipped with the a
 | `sync.per_minute` | positive whole number | `4` | The maximum number of jobs the queue-all action schedules per minute. |
 | `state_path` | directory | `storage/statamic/listings-management` | Persistent storage for saved modes and the activity log. |
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
+| `reviews.approval` | boolean | `BUSINESS_PROFILE_REVIEWS_APPROVAL`, else `false` | Makes every reply take the [approval path](#reply-approval). |
 | `reviews.queue.connection`, `reviews.queue.name` | connection and queue names | `BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION` and `BUSINESS_PROFILE_REVIEWS_QUEUE`, else the application's defaults | Where a rate-limited review reply waits to be sent again. |
 | `performance.enabled` | boolean | `BUSINESS_PROFILE_PERFORMANCE_ENABLED`, else `false` | Switches on daily metric storage. See [Data retention](#data-retention). |
 
@@ -81,6 +82,10 @@ A binding of the site's own replaces each. Two more bindings are optional:
 - `Listings\SpecialHoursSource` gives a location's holiday hours and temporary changes, merged with any closures that apply to it. It receives the entry and what its mapped special hours field holds. **With none bound, no special hours are written**, and what Google holds is left as it is.
 
 ## Review and statistics access
+
+### Reply approval
+
+With `reviews.approval` on, a reply is no longer written and sent in one step. It is saved as a draft, submitted, approved by someone who wrote none of it, then sent. An approver can return it to draft. Each of submit, approve and send takes the reply checklist. Editing the text, or a change to the review itself, means it has to be approved again. Writing and submitting take `create review replies`, approving and returning take `approve review replies`, and sending takes `send review replies`, each only for a review in the user's scope. The switch is one for the whole add-on, and it needs `php artisan migrate` once after upgrading.
 
 Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
 

@@ -29,6 +29,8 @@ return [
     */
     'reviews' => [
         'enabled' => env('BUSINESS_PROFILE_REVIEWS_ENABLED', false),
+        // With this on, a reply is drafted, submitted and approved by someone else before it is sent
+        'approval' => env('BUSINESS_PROFILE_REVIEWS_APPROVAL', false),
         // Where a rate-limited reply waits to be sent again; null takes the default connection and queue
         'queue' => [
             'connection' => env('BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION'),

@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Statamic\Auth\User as AuthUser;
 use Statamic\Contracts\Auth\User as StatamicUser;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\User;
@@ -19,8 +20,11 @@ use UAMSWeb\Aether\People\ListingsManagement\Access\Access;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyDraft;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyResult;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
@@ -36,22 +40,32 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
         $unconfigured = $access->isUnconfigured($user);
         $may = static fn (string $permission): bool => $user->isSuper() || $user->hasPermission($permission) === true;
 
+        $list = $unconfigured ? null : $reviews->page($user, $filters, (int) Values::str($request->query('page')));
+        $gated = $approval->required();
+
+        // An unsent reply is shown to those who work on replies, not to everyone who reads reviews
+        if ($list !== null && $gated && ($may('create review replies') || $may('approve review replies') || $may('send review replies'))) {
+            $list['rows'] = array_map(fn (array $row): array => [...$row, 'draft' => $this->draft($row, $user, $approval, $store)], $list['rows']);
+        }
+
         return Inertia::render('listings-management::Reviews', [
             'unconfigured' => $unconfigured,
-            'list' => $unconfigured ? null : $reviews->page($user, $filters, (int) Values::str($request->query('page'))),
+            'list' => $list,
             'options' => $unconfigured ? null : $reviews->options($user),
             'filters' => $filters->toArray(),
             'can' => [
                 'reply' => $may('create review replies') && $may('send review replies'),
                 'acknowledge' => $may('acknowledge reviews'),
                 'flag' => $may('flag reviews as needing a reply'),
+                // The steps of the approval path, which are not there with approval off
+                ...($gated ? ['draft' => $may('create review replies'), 'approve' => $may('approve review replies'), 'send' => $may('send review replies')] : []),
             ],
             'guardrail' => ['warning' => $guardrail->warning(), 'checklist' => $guardrail->checklist()],
             'maxBytes' => ReviewReplies::MAX_BYTES,
@@ -60,6 +74,12 @@ final class ReviewsController extends CpController
             'deleteUrl' => cp_route('listings-management.reviews.delete-reply'),
             'acknowledgeUrl' => cp_route('listings-management.reviews.acknowledge'),
             'flagUrl' => cp_route('listings-management.reviews.flag'),
+            'approval' => $gated,
+            'draftUrl' => cp_route('listings-management.reviews.draft'),
+            'submitUrl' => cp_route('listings-management.reviews.submit'),
+            'approveUrl' => cp_route('listings-management.reviews.approve'),
+            'rejectUrl' => cp_route('listings-management.reviews.reject'),
+            'sendUrl' => cp_route('listings-management.reviews.send'),
         ]);
     }
 
@@ -69,9 +89,9 @@ final class ReviewsController extends CpController
         $review = $this->review($request, $store);
         $policy->replyDirectly($user, $review)->authorize();
 
-        if (! $guardrail->isComplete($request->input('checklist'))) {
-            throw ValidationException::withMessages(['checklist' => 'Confirm every statement in the checklist before sending.']);
-        }
+        // With approval on there is no sending a reply in one step
+        abort_if(new ReplyApproval()->required(), 403);
+        $this->confirmed($request, $guardrail);
 
         $comment = Values::str($request->input('comment'));
         $name = $this->name($review, $accounts);
@@ -89,6 +109,67 @@ final class ReviewsController extends CpController
         $policy->replyDirectly($user, $review)->authorize();
 
         return $this->answer($replies->delete($this->name($review, $accounts), by: Values::str($user->getAuthIdentifier())));
+    }
+
+    public function saveDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyApproval $approval): RedirectResponse
+    {
+        [$user, $review] = $this->onApprovalPath($request, $store, $approval);
+        $policy->draftReply($user, $review)->authorize();
+
+        return $this->moved($approval->save($review, Values::str($request->input('comment')), Values::str($user->getAuthIdentifier())), 'Draft saved.');
+    }
+
+    public function submitDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval): RedirectResponse
+    {
+        [$user, $review] = $this->onApprovalPath($request, $store, $approval);
+        $policy->draftReply($user, $review)->authorize();
+        $this->confirmed($request, $guardrail);
+
+        $by = Values::str($user->getAuthIdentifier());
+        $why = $approval->submit($review, $request->integer('version'), $by, $this->now());
+
+        return $this->acknowledged($why, $review, $by, $guardrail, $approval, 'Reply submitted for approval.');
+    }
+
+    public function approveDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval): RedirectResponse
+    {
+        [$user, $review] = $this->onApprovalPath($request, $store, $approval);
+        $policy->approveReply($user, $review)->authorize();
+        $this->confirmed($request, $guardrail);
+
+        $by = Values::str($user->getAuthIdentifier());
+        $why = $approval->approve($review, $request->integer('version'), $by, $this->now());
+
+        return $this->acknowledged($why, $review, $by, $guardrail, $approval, 'Reply approved.');
+    }
+
+    public function rejectDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyApproval $approval): RedirectResponse
+    {
+        [$user, $review] = $this->onApprovalPath($request, $store, $approval);
+        $policy->approveReply($user, $review)->authorize();
+
+        return $this->moved($approval->reject($review, $request->integer('version')), 'Reply returned to draft.');
+    }
+
+    public function sendDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval, ListingAccounts $accounts, ReviewReplies $replies): RedirectResponse
+    {
+        [$user, $review] = $this->onApprovalPath($request, $store, $approval);
+        $policy->sendReply($user, $review)->authorize();
+        $this->confirmed($request, $guardrail);
+
+        $draft = $approval->find($review->location, $review->reviewId);
+
+        // The text sent is the one held as approved, never one that came with the request
+        if (! $draft instanceof ReplyDraft || $draft->version !== $request->integer('version') || $draft->state !== ReplyState::Approved) {
+            return back()->withErrors(['reply' => ReplyApproval::CHANGED]);
+        }
+
+        $name = $this->name($review, $accounts);
+        $by = Values::str($user->getAuthIdentifier());
+
+        $guardrail->record($review, $by, $draft->comment, $this->now());
+
+        return $this->answer($replies->post($name, $draft->comment, by: $by));
     }
 
     public function acknowledge(Request $request, ReviewStore $store, ReviewPolicy $policy): RedirectResponse
@@ -136,6 +217,93 @@ final class ReviewsController extends CpController
         abort_if(! $review instanceof StoredReview, 403);
 
         return $review;
+    }
+
+    /**
+     * The user and the review of a step on the approval path, which is not there with approval off.
+     *
+     * @return array{StatamicUser, StoredReview}
+     */
+    private function onApprovalPath(Request $request, ReviewStore $store, ReplyApproval $approval): array
+    {
+        $user = $this->user();
+
+        abort_unless($approval->required(), 404);
+
+        return [$user, $this->review($request, $store)];
+    }
+
+    private function confirmed(Request $request, ReplyGuardrail $guardrail): void
+    {
+        if (! $guardrail->isComplete($request->input('checklist'))) {
+            throw ValidationException::withMessages(['checklist' => 'Confirm every statement in the checklist before sending.']);
+        }
+    }
+
+    /**
+     * Answer a step that took a confirmed checklist, recording the confirmation where the step was taken.
+     */
+    private function acknowledged(?string $why, StoredReview $review, string $by, ReplyGuardrail $guardrail, ReplyApproval $approval, string $done): RedirectResponse
+    {
+        $draft = $why === null ? $approval->find($review->location, $review->reviewId) : null;
+
+        if ($draft instanceof ReplyDraft) {
+            $guardrail->record($review, $by, $draft->comment, $this->now());
+        }
+
+        return $this->moved($why, $done);
+    }
+
+    private function moved(?string $why, string $done): RedirectResponse
+    {
+        if ($why !== null) {
+            return back()->withErrors(['reply' => $why]);
+        }
+
+        Toast::success($done);
+
+        return back();
+    }
+
+    /**
+     * The unsent reply of a listed review as the page shows it, or null where there is none.
+     *
+     * @param  array<string, mixed>  $row
+     * @return ?array<string, mixed>
+     */
+    private function draft(array $row, StatamicUser $user, ReplyApproval $approval, ReviewStore $store): ?array
+    {
+        $location = Values::str($row['location'] ?? null);
+        $id = Values::str($row['reviewId'] ?? null);
+        $draft = $approval->find($location, $id);
+        $review = $store->find($location, $id);
+
+        if (! $draft instanceof ReplyDraft || ! $review instanceof StoredReview || $draft->state === ReplyState::Posted) {
+            return null;
+        }
+
+        $name = static function (?string $id): ?string {
+            if ($id === null) {
+                return null;
+            }
+
+            $found = User::find($id);
+
+            // A user who is gone, or one of another kind, is named by id
+            return $found instanceof AuthUser ? Values::str($found->name()) : $id;
+        };
+
+        return [
+            'state' => $draft->state->value,
+            'comment' => $draft->comment,
+            'version' => $draft->version,
+            'writtenBy' => $name($draft->writtenBy),
+            'submittedBy' => $name($draft->submittedBy),
+            'submittedAt' => $draft->submittedAt?->format('Y-m-d'),
+            'approvedBy' => $name($draft->approvedBy),
+            'mine' => in_array(Values::str($user->getAuthIdentifier()), $draft->authors, true),
+            'stale' => $approval->isStale($draft, $review),
+        ];
     }
 
     private function name(StoredReview $review, ListingAccounts $accounts): string

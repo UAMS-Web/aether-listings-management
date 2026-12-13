@@ -58,6 +58,7 @@ final readonly class ReviewReplies
      * @param  WriteGate  $gate  Says whether the account may be written to from this host, asked before every send.
      * @param  ReplyRequests  $requests  Orders the changes asked of one review's reply.
      * @param  int  $lockWait  The seconds a change waits for another change to the same review's reply to finish.
+     * @param  ReplyApproval  $approval  Says whether a reply needs approval, asked before every send.
      */
     public function __construct(
         private ReviewsGateway $reviews,
@@ -65,6 +66,7 @@ final readonly class ReviewReplies
         private WriteGate $gate,
         private ReplyRequests $requests = new ReplyRequests,
         private int $lockWait = self::LOCK_WAIT_SECONDS,
+        private ReplyApproval $approval = new ReplyApproval,
     ) {}
 
     /**
@@ -104,6 +106,17 @@ final readonly class ReviewReplies
                 return $blocked;
             }
 
+            // Asked here, so a queued retry and a caller with no page in front of it are held to it too
+            $approved = $this->approval->required();
+
+            if ($approved) {
+                $why = $this->approval->unapproved($this->store->find($parts['location'], $parts['id']), $comment);
+
+                if ($why !== null) {
+                    return new ReplyResult(ReplyAction::Post, ReplyStatus::Blocked, $why);
+                }
+            }
+
             try {
                 $sent = $this->reviews->updateReply($review, $comment);
             } catch (ApiException $apiException) {
@@ -112,6 +125,12 @@ final readonly class ReviewReplies
 
             $reply = $this->readBack($parts, $sent);
             $stored = $this->keep($parts, $reply);
+
+            if ($approved) {
+                $reply->state === 'REJECTED'
+                    ? $this->approval->returned($parts['location'], $parts['id'], $comment)
+                    : $this->approval->posted($parts['location'], $parts['id'], $comment);
+            }
 
             if ($reply->state === 'REJECTED') {
                 $why = $reply->policyViolation === null ? 'no policy was named' : 'the policy violation is '.$reply->policyViolation;

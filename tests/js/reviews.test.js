@@ -59,6 +59,84 @@ beforeEach(() => {
     document.body.innerHTML = '';
 });
 
+const draft = (overrides = {}) => ({ state: 'submitted', comment: 'Thanks', version: 2, writtenBy: 'Ann', submittedBy: 'Ann', submittedAt: '2026-03-20', approvedBy: null, mine: false, stale: false, ...overrides });
+
+const gated = (drafted, can = {}) =>
+    page({
+        approval: true,
+        draftUrl: '/reviews/draft',
+        submitUrl: '/reviews/submit',
+        approveUrl: '/reviews/approve',
+        rejectUrl: '/reviews/reject',
+        sendUrl: '/reviews/send',
+        can: { reply: true, acknowledge: true, flag: true, draft: true, approve: true, send: true, ...can },
+        list: { rows: [row({ draft: drafted })], total: 1, page: 1, pages: 1 },
+    });
+
+describe('the reviews page with approval on', () => {
+    it('offers no reply in one step, and saves a draft without the checklist', async () => {
+        const wrapper = gated(null);
+
+        expect(button(wrapper, 'Write a reply')).toBeUndefined();
+        await button(wrapper, 'Write a draft').trigger('click');
+        await wrapper.get('form[aria-label="Draft"] textarea').setValue('Thanks');
+        await wrapper.get('form[aria-label="Draft"]').trigger('submit');
+
+        expect(visits.at(-1)).toMatchObject({ url: '/reviews/draft', data: { comment: 'Thanks' } });
+    });
+
+    it.each([
+        ['draft', 'Submit for approval', '/reviews/submit'],
+        ['submitted', 'Approve this reply', '/reviews/approve'],
+        ['approved', 'Send to Google', '/reviews/send'],
+    ])('takes a %s reply on with the checklist confirmed and the version shown', async (state, label, url) => {
+        const wrapper = gated(draft({ state }));
+
+        await button(wrapper, label).trigger('click');
+        const form = wrapper.get('form[data-step]');
+        expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+
+        for (const box of form.findAll('input[type="checkbox"]')) {
+            await box.setValue(true);
+        }
+
+        await form.trigger('submit');
+
+        expect(visits.at(-1)).toMatchObject({ url, data: { version: 2, checklist: ['no_patient', 'no_health_information'] } });
+    });
+
+    it('offers a writer no approval of their own reply', () => {
+        const wrapper = gated(draft({ mine: true }));
+
+        expect(button(wrapper, 'Approve this reply')).toBeUndefined();
+        expect(wrapper.text()).toContain('someone else has to approve it');
+    });
+
+    it('returns a submitted reply to draft', async () => {
+        const wrapper = gated(draft());
+
+        await button(wrapper, 'Return to draft').trigger('click');
+
+        expect(visits.at(-1)).toMatchObject({ url: '/reviews/reject', data: { version: 2 } });
+    });
+
+    it('offers no step for a reply the review has moved past', () => {
+        const wrapper = gated(draft({ state: 'approved', stale: true }));
+
+        expect(button(wrapper, 'Send to Google')).toBeUndefined();
+        expect(wrapper.text()).toContain('The review changed');
+    });
+
+    it('has no accessibility violations', async () => {
+        const wrapper = gated(draft());
+        await button(wrapper, 'Approve this reply').trigger('click');
+
+        const results = await axe.run(wrapper.element.parentElement, { rules: { region: { enabled: false } } });
+
+        expect(results.violations).toEqual([]);
+    });
+});
+
 describe('the reviews page', () => {
     it('shows the reviewer, the rating, the text and where the review belongs', () => {
         const text = page({ list: { rows: [row({ providerTitle: 'Ann' })], total: 1, page: 1, pages: 1 } }).text();

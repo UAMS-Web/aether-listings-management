@@ -1,0 +1,219 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
+
+use DateTimeImmutable;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
+
+/**
+ * The approval path of a reply: draft, submitted, approved, posted, with a return to draft.
+ *
+ * One switch turns it on for the whole add-on. With it on, only an approved reply is sent to Google, and
+ * nobody approves a reply they wrote any of. Who may make each change is `ReviewPolicy`'s to say; this
+ * class says which changes there are. Each change names the version the person was shown and is refused
+ * where the reply has changed since. Every method that changes something answers null, or why it did not.
+ */
+final class ReplyApproval
+{
+    /** The refusal of a change to a reply that is not the one the person was shown. */
+    public const string CHANGED = 'The reply changed while you were reading it. Read it again, then try again.';
+
+    /** The refusal of a reply written for wording the review no longer has. */
+    private const string REVIEW_CHANGED = 'The review changed after this reply was written. Read the review, then edit the reply.';
+
+    /**
+     * Whether replies take the approval path.
+     */
+    public function required(): bool
+    {
+        return filter_var(config('aether-listings-management.reviews.approval'), FILTER_VALIDATE_BOOL);
+    }
+
+    /**
+     * The reply held for a review, or null where none was written.
+     */
+    public function find(string $location, string $reviewId): ?ReplyDraft
+    {
+        $row = ReplyDraftRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->first()?->getAttributes();
+
+        if ($row === null) {
+            return null;
+        }
+
+        $text = static fn (mixed $value): ?string => $value === null ? null : Values::str($value);
+        $version = $row['version'] ?? null;
+
+        return new ReplyDraft(
+            ReplyState::from(Values::str($row['state'] ?? null)),
+            Values::str($row['comment'] ?? null),
+            array_values(array_filter(Values::arr(json_decode(Values::str($row['authors'] ?? null), true)), is_string(...))),
+            Values::str($row['written_by'] ?? null),
+            $text($row['submitted_by'] ?? null),
+            Timestamps::read($row['submitted_at'] ?? null),
+            $text($row['approved_by'] ?? null),
+            Timestamps::read($row['approved_at'] ?? null),
+            Values::str($row['review_hash'] ?? null),
+            is_numeric($version) ? (int) $version : 0,
+        );
+    }
+
+    /**
+     * Whether the review says something other than it did when the reply was written.
+     */
+    public function isStale(ReplyDraft $draft, StoredReview $review): bool
+    {
+        return $draft->reviewHash !== $this->hash($review);
+    }
+
+    /**
+     * Write or edit the reply, which returns it to draft. Text saved unchanged changes nothing.
+     */
+    public function save(StoredReview $review, string $comment, string $by): ?string
+    {
+        if (trim($comment) === '') {
+            return 'The reply has no text.';
+        }
+
+        if (strlen($comment) > ReviewReplies::MAX_BYTES) {
+            return sprintf('The reply is %d bytes, over the %d-byte limit Google sets.', strlen($comment), ReviewReplies::MAX_BYTES);
+        }
+
+        $held = $this->find($review->location, $review->reviewId);
+        // A reply Google took starts the next one with no earlier writers
+        $open = $held instanceof ReplyDraft && $held->state !== ReplyState::Posted ? $held : null;
+
+        if ($open instanceof ReplyDraft && $open->comment === $comment && ! $this->isStale($open, $review)) {
+            return null;
+        }
+
+        ReplyDraftRecord::query()->updateOrCreate(['location' => $review->location, 'review_id' => $review->reviewId], [
+            'comment' => $comment,
+            'state' => ReplyState::Draft->value,
+            'authors' => json_encode(array_values(array_unique([...($open->authors ?? []), $by])), JSON_THROW_ON_ERROR),
+            'written_by' => $by,
+            'submitted_by' => null,
+            'submitted_at' => null,
+            'approved_by' => null,
+            'approved_at' => null,
+            'review_hash' => $this->hash($review),
+            'version' => ($held->version ?? 0) + 1,
+        ]);
+
+        return null;
+    }
+
+    /**
+     * Ask for approval of a draft.
+     */
+    public function submit(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
+    {
+        $draft = $this->find($review->location, $review->reviewId);
+
+        if ($draft instanceof ReplyDraft && $this->isStale($draft, $review)) {
+            return self::REVIEW_CHANGED;
+        }
+
+        return $this->move($review, $version, [ReplyState::Draft], ReplyState::Submitted, ['submitted_by' => $by, 'submitted_at' => Timestamps::column($at)]);
+    }
+
+    /**
+     * Approve a submitted reply, which nobody who wrote any of it may do.
+     */
+    public function approve(StoredReview $review, int $version, string $by, DateTimeImmutable $at): ?string
+    {
+        $draft = $this->find($review->location, $review->reviewId);
+
+        if ($draft instanceof ReplyDraft) {
+            if (in_array($by, $draft->authors, true)) {
+                return 'You wrote this reply, so someone else has to approve it.';
+            }
+
+            if ($this->isStale($draft, $review)) {
+                return self::REVIEW_CHANGED;
+            }
+        }
+
+        return $this->move($review, $version, [ReplyState::Submitted], ReplyState::Approved, ['approved_by' => $by, 'approved_at' => Timestamps::column($at)]);
+    }
+
+    /**
+     * Return a submitted or approved reply to draft.
+     */
+    public function reject(StoredReview $review, int $version): ?string
+    {
+        return $this->move($review, $version, [ReplyState::Submitted, ReplyState::Approved], ReplyState::Draft, [
+            'submitted_by' => null,
+            'submitted_at' => null,
+            'approved_by' => null,
+            'approved_at' => null,
+        ]);
+    }
+
+    /**
+     * Why this text may not be sent to Google for this review, or null where it is the approved reply.
+     */
+    public function unapproved(?StoredReview $review, string $comment): ?string
+    {
+        $draft = $review instanceof StoredReview ? $this->find($review->location, $review->reviewId) : null;
+
+        if (! $review instanceof StoredReview || ! $draft instanceof ReplyDraft || $draft->state !== ReplyState::Approved || $draft->comment !== $comment) {
+            return 'Replies need approval before they are sent, and this one is not approved.';
+        }
+
+        return $this->isStale($draft, $review) ? self::REVIEW_CHANGED : null;
+    }
+
+    /**
+     * Record that Google took the approved reply. A reply edited while it was being sent stays as it is.
+     */
+    public function posted(string $location, string $reviewId, string $comment): void
+    {
+        $this->sent($location, $reviewId, $comment, ReplyState::Posted);
+    }
+
+    /**
+     * Return a reply Google took and then rejected to draft, so it can be rewritten and approved again.
+     */
+    public function returned(string $location, string $reviewId, string $comment): void
+    {
+        $this->sent($location, $reviewId, $comment, ReplyState::Draft);
+    }
+
+    private function sent(string $location, string $reviewId, string $comment, ReplyState $to): void
+    {
+        $draft = $this->find($location, $reviewId);
+
+        if (! $draft instanceof ReplyDraft || $draft->comment !== $comment) {
+            return;
+        }
+
+        ReplyDraftRecord::query()
+            ->where(['location' => $location, 'review_id' => $reviewId, 'version' => $draft->version, 'state' => ReplyState::Approved->value])
+            ->update(['state' => $to->value, 'version' => $draft->version + 1]);
+    }
+
+    /**
+     * @param  non-empty-list<ReplyState>  $from
+     * @param  array<string, ?string>  $with
+     */
+    private function move(StoredReview $review, int $version, array $from, ReplyState $to, array $with): ?string
+    {
+        // One statement, so of two changes made to the same version only the first is taken
+        $moved = ReplyDraftRecord::query()
+            ->where(['location' => $review->location, 'review_id' => $review->reviewId, 'version' => $version])
+            ->whereIn('state', array_map(static fn (ReplyState $state): string => $state->value, $from))
+            ->update([...$with, 'state' => $to->value, 'version' => $version + 1]);
+
+        return $moved === 1 ? null : self::CHANGED;
+    }
+
+    private function hash(StoredReview $review): string
+    {
+        return hash('sha256', $review->rating."\n".$review->comment);
+    }
+}
