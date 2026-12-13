@@ -55,6 +55,20 @@ final class RetentionSettings implements RetentionPolicy
                                 ],
                             ],
                         ],
+                        [
+                            'display' => 'Reply history',
+                            'fields' => [
+                                [
+                                    'handle' => 'reply_history_days',
+                                    'field' => [
+                                        'type' => 'integer',
+                                        'display' => 'Days to keep reply history',
+                                        'instructions' => 'Who drafted, approved and sent each review reply, with the text. Leave empty to keep it for good.',
+                                        'validate' => ['nullable', 'integer', 'min:1'],
+                                    ],
+                                ],
+                            ],
+                        ],
                     ],
                 ],
             ],

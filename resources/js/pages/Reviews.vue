@@ -146,6 +146,17 @@ const saveDraft = (row) => post(row, props.draftUrl, { comment: drafts[key(row)]
 const sendBack = (row) => post(row, props.rejectUrl, { version: row.draft.version }, () => (step.value = null))
 const writable = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes
 
+// What a step did, by the state it left the reply in
+const steps_taken = {
+    draft: 'Saved as a draft',
+    submitted: 'Submitted for approval',
+    approved: 'Approved',
+    posted: 'Sent to Google',
+    rejected: 'Sent, then rejected by Google',
+    returned: 'Returned to draft',
+    deleted: 'Deleted from Google',
+}
+
 const stages = {
     draft: 'Draft.',
     submitted: 'Waiting for approval.',
@@ -244,6 +255,16 @@ const state = (reply) => {
                 <p v-if="row.draft.stale" class="text-sm">The review changed after this reply was written. Edit the reply before it goes further.</p>
                 <p v-if="can.approve && row.draft.mine && row.draft.state === 'submitted'" class="text-sm">You wrote this reply, so someone else has to approve it.</p>
             </div>
+
+            <details v-if="row.history?.length" class="mt-2 text-sm" data-history>
+                <summary>Reply history ({{ row.history.length }})</summary>
+                <ol class="mt-1">
+                    <li v-for="(entry, index) in row.history" :key="index" class="mt-1">
+                        <p>{{ steps_taken[entry.to] }}<template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
+                        <p v-if="entry.comment" style="white-space: pre-line">{{ entry.comment }}</p>
+                    </li>
+                </ol>
+            </details>
 
             <template v-if="acted === key(row)">
                 <Alert v-for="problem in problems" :key="problem" variant="error">{{ problem }}</Alert>

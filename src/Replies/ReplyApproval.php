@@ -133,6 +133,19 @@ final class ReplyApproval
             return null;
         }
 
+        // The step and its audit row are written together, or neither is
+        new ReplyDraftRecord()->getConnection()->transaction(function () use ($review, $comment, $by, $held, $carried): void {
+            $this->store($review, $comment, $by, $held, $carried);
+            // A sent reply no longer on the review was deleted, so this draft follows the deletion
+            $from = $held?->state === ReplyState::Posted && $review->replyComment === null ? ReplyHistory::DELETED : $held?->state->value;
+            new ReplyHistory()->record($review->location, $review->reviewId, $comment, $from, ReplyState::Draft->value, $by);
+        });
+
+        return null;
+    }
+
+    private function store(StoredReview $review, string $comment, string $by, ?ReplyDraft $held, ?ReplyDraft $carried): void
+    {
         ReplyDraftRecord::query()->updateOrCreate(['location' => $review->location, 'review_id' => $review->reviewId], [
             'comment' => $comment,
             'state' => ReplyState::Draft->value,
@@ -145,8 +158,6 @@ final class ReplyApproval
             'review_hash' => $this->hash($review),
             'version' => ($held->version ?? 0) + 1,
         ]);
-
-        return null;
     }
 
     /**
@@ -172,7 +183,7 @@ final class ReplyApproval
             return $unfilled;
         }
 
-        return $this->move($review, $version, [ReplyState::Draft], ReplyState::Submitted, ['submitted_by' => $by, 'submitted_at' => Timestamps::column($at)]);
+        return $this->move($review, $version, [ReplyState::Draft], ReplyState::Submitted, $by, ['submitted_by' => $by, 'submitted_at' => Timestamps::column($at)]);
     }
 
     /**
@@ -197,15 +208,15 @@ final class ReplyApproval
             }
         }
 
-        return $this->move($review, $version, [ReplyState::Submitted], ReplyState::Approved, ['approved_by' => $by, 'approved_at' => Timestamps::column($at)]);
+        return $this->move($review, $version, [ReplyState::Submitted], ReplyState::Approved, $by, ['approved_by' => $by, 'approved_at' => Timestamps::column($at)]);
     }
 
     /**
      * Return a submitted or approved reply to draft.
      */
-    public function reject(StoredReview $review, int $version): ?string
+    public function reject(StoredReview $review, int $version, string $by): ?string
     {
-        return $this->changing($review, fn (): ?string => $this->move($review, $version, [ReplyState::Submitted, ReplyState::Approved], ReplyState::Draft, [
+        return $this->changing($review, fn (): ?string => $this->move($review, $version, [ReplyState::Submitted, ReplyState::Approved], ReplyState::Draft, $by, [
             'submitted_by' => null,
             'submitted_at' => null,
             'approved_by' => null,
@@ -278,15 +289,35 @@ final class ReplyApproval
      * @param  non-empty-list<ReplyState>  $from
      * @param  array<string, ?string>  $with
      */
-    private function move(StoredReview $review, int $version, array $from, ReplyState $to, array $with): ?string
+    private function move(StoredReview $review, int $version, array $from, ReplyState $to, string $by, array $with): ?string
     {
+        return new ReplyDraftRecord()->getConnection()->transaction(fn (): ?string => $this->step($review, $version, $from, $to, $by, $with));
+    }
+
+    /**
+     * @param  non-empty-list<ReplyState>  $from
+     * @param  array<string, ?string>  $with
+     */
+    private function step(StoredReview $review, int $version, array $from, ReplyState $to, string $by, array $with): ?string
+    {
+        $held = $this->find($review->location, $review->reviewId);
+
         // One statement, so of two changes made to the same version only the first is taken
         $moved = ReplyDraftRecord::query()
             ->where(['location' => $review->location, 'review_id' => $review->reviewId, 'version' => $version])
             ->whereIn('state', $from)
             ->update([...$with, 'state' => $to->value, 'version' => $version + 1]);
 
-        return $moved === 1 ? null : self::CHANGED;
+        // A version that moved was held, so the second test only says so to the reader and the analyzer
+        // @pest-mutate-ignore: InstanceOfToTrue
+        if ($moved !== 1 || ! $held instanceof ReplyDraft) {
+            return self::CHANGED;
+        }
+
+        // Sending a reply back is its own step, told apart from someone saving new text
+        new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to === ReplyState::Draft ? ReplyHistory::RETURNED : $to->value, $by);
+
+        return null;
     }
 
     private function hash(StoredReview $review): string

@@ -91,6 +91,10 @@ With `reviews.approval` on, a reply is no longer written and sent in one step. I
 
 A template is reusable reply text with a name, kept by the add-on and shared by every listing. Anyone writing a reply can insert one into the form and edit it before it goes on. `{location}` and `{provider}` are filled with the titles of the review's location and provider entries; one with no name to fill it stays in the text, and a reply that still holds a word in braces is not sent or submitted for approval. Holders of `manage review reply templates` add, edit and delete templates from **Reply templates** on the reviews page. Saving a template takes the reply checklist, and it needs `php artisan migrate` once after upgrading.
 
+### Reply history
+
+Each step a reply takes adds a row: saved as a draft, submitted, approved, returned to draft, sent, rejected by Google or deleted, with the text at that moment, the user and the time. Rows are never rewritten, hold nothing the reviewer wrote, and stay when the review is deleted. The reviews page shows them on each review to anyone who may see it, drafts included. They are kept for good unless **Days to keep reply history** is set in the add-on's settings; the hourly purge then deletes older rows, whatever the limit on Google's data is. It needs `php artisan migrate` once after upgrading, and a reply sent before that is not recorded. Only steps taken through the add-on are recorded: a reply Google accepts and later rejects, or one changed in Google's own tools, shows its new state on the review and adds no row.
+
 Switching on reviews or performance adds permissions to the role editor, in the group **Google Business Profile**. No role is granted any of them on install, and super users pass every check.
 
 | Permission | Allows |

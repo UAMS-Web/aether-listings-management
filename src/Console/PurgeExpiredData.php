@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace UAMSWeb\Aether\People\ListingsManagement\Console;
 
+use DateTimeImmutable;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseMetricStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
@@ -28,6 +30,8 @@ final class PurgeExpiredData extends Command
 
     private const string METRICS = 'listings_daily_metrics';
 
+    private const string HISTORY = 'listings_reply_history';
+
     /**
      * Whether either storage table exists, whatever the switches say. A host with
      * no database it can reach counts as having none, and its log hears of that
@@ -36,7 +40,7 @@ final class PurgeExpiredData extends Command
     public static function hasStoredData(): bool
     {
         try {
-            return Schema::hasTable(self::REVIEWS) || Schema::hasTable(self::METRICS);
+            return Schema::hasTable(self::REVIEWS) || Schema::hasTable(self::METRICS) || Schema::hasTable(self::HISTORY);
         } catch (Throwable $throwable) {
             if (Cache::add('listings-management:purge-unreachable', $throwable::class, now()->addDay())) {
                 report($throwable);
@@ -46,16 +50,17 @@ final class PurgeExpiredData extends Command
         }
     }
 
-    public function handle(RetentionPolicy $retention): int
+    public function handle(RetentionPolicy $retention, ReplyHistory $history): int
     {
-        if ($retention->days() === null) {
-            $this->info('Retention is not limited; nothing was purged.');
-
-            return self::SUCCESS;
-        }
-
         $now = now()->toDateTimeImmutable();
-        $result = self::SUCCESS;
+        // The reply history has its own limit, whatever the limit on Google's data is
+        $result = $this->purgeHistory($history, $now);
+
+        if ($retention->days() === null) {
+            $this->info('Retention of Google data is not limited; none of it was purged.');
+
+            return $result;
+        }
 
         $stores = [
             'Review versions' => [ReviewStore::class, DatabaseReviewStore::class, self::REVIEWS],
@@ -81,5 +86,21 @@ final class PurgeExpiredData extends Command
         }
 
         return $result;
+    }
+
+    private function purgeHistory(ReplyHistory $history, DateTimeImmutable $now): int
+    {
+        try {
+            if ($history->days() !== null) {
+                $this->info(sprintf('Reply history purged: %d', $history->purge($now)));
+            }
+        } catch (Throwable $throwable) {
+            report($throwable);
+            $this->error(sprintf('Reply history could not be purged: %s', $throwable->getMessage()));
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
     }
 }

@@ -23,6 +23,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyDraft;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyResult;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
@@ -41,7 +42,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  */
 final class ReviewsController extends CpController
 {
-    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy): Response
+    public function index(Request $request, ReviewList $reviews, Access $access, ReplyGuardrail $guardrail, ReplyApproval $approval, ReviewStore $store, ReplyTemplates $templates, ReviewPolicy $policy, ReplyHistory $history): Response
     {
         $user = $this->user();
         $filters = ReviewFilters::fromRequest($request);
@@ -50,6 +51,11 @@ final class ReviewsController extends CpController
 
         $list = $unconfigured ? null : $reviews->page($user, $filters, (int) Values::str($request->query('page')));
         $gated = $approval->required();
+
+        // A row listed is a review this user may see, so its history is theirs to read
+        if ($list !== null) {
+            $list['rows'] = array_map(fn (array $row): array => $this->withHistory($row, $history), $list['rows']);
+        }
 
         // An unsent reply is shown to those who work on replies, not to everyone who reads reviews
         if ($list !== null && $gated && ($may('create review replies') || $may('approve review replies') || $may('send review replies'))) {
@@ -155,7 +161,7 @@ final class ReviewsController extends CpController
         [$user, $review] = $this->onApprovalPath($request, $store, $approval);
         $policy->approveReply($user, $review)->authorize();
 
-        return $this->moved($approval->reject($review, $request->integer('version')), 'Reply returned to draft.');
+        return $this->moved($approval->reject($review, $request->integer('version'), Values::str($user->getAuthIdentifier())), 'Reply returned to draft.');
     }
 
     public function sendDraft(Request $request, ReviewStore $store, ReviewPolicy $policy, ReplyGuardrail $guardrail, ReplyApproval $approval, ListingAccounts $accounts, ReviewReplies $replies): RedirectResponse
@@ -289,16 +295,7 @@ final class ReviewsController extends CpController
             return null;
         }
 
-        $name = static function (?string $id): ?string {
-            if ($id === null) {
-                return null;
-            }
-
-            $found = User::find($id);
-
-            // A user who is gone, or one of another kind, is named by id
-            return $found instanceof AuthUser ? Values::str($found->name()) : $id;
-        };
+        $name = $this->userName(...);
 
         return [
             'state' => $draft->state->value,
@@ -313,6 +310,27 @@ final class ReviewsController extends CpController
             // @pest-mutate-ignore: InstanceOfToTrue
             'stale' => ! $review instanceof StoredReview || $approval->isStale($draft, $review),
         ];
+    }
+
+    /**
+     * A listed row with the steps its reply has taken, where it has taken any.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function withHistory(array $row, ReplyHistory $history): array
+    {
+        $steps = $history->of(Values::str($row['location'] ?? null), Values::str($row['reviewId'] ?? null));
+
+        return $steps === [] ? $row : [...$row, 'history' => array_map(fn (array $step): array => [...$step, 'by' => $this->userName($step['by']), 'at' => substr($step['at'], 0, 16)], $steps)];
+    }
+
+    private function userName(?string $id): ?string
+    {
+        $found = $id === null ? null : User::find($id);
+
+        // A user who is gone, or one of another kind, is named by id
+        return $found instanceof AuthUser ? Values::str($found->name()) : $id;
     }
 
     private function name(StoredReview $review, ListingAccounts $accounts): string

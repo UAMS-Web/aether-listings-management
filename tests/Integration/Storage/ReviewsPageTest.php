@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -37,6 +40,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ListingAccounts;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyAction;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyApproval;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyGuardrail;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
@@ -59,7 +63,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ReviewsPageTest.php
  */
-covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReplyTemplates::class, ReplyTemplatesController::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
+covers(ReviewsController::class, RetryReviewReply::class, ReviewList::class, ReviewFilters::class, ReplyGuardrail::class, ReplyApproval::class, ReplyHistory::class, ReplyTemplates::class, ReplyTemplatesController::class, ReviewReplies::class, ListingAccounts::class, ServiceProvider::class);
 
 const PAGE_READER = ['view reviews'];
 
@@ -957,7 +961,7 @@ test('a reply being sent cannot be returned to draft', function (): void {
     $review = app(ReviewStore::class)->find('locations/2', 'r1');
     assert_stored($review);
 
-    $why = new ReplyApproval()->exclusive('locations/2', 'r1', static fn (): ?string => new ReplyApproval(0)->reject($review, 3));
+    $why = new ReplyApproval()->exclusive('locations/2', 'r1', static fn (): ?string => new ReplyApproval(0)->reject($review, 3, 'other'));
 
     expect($why)->toContain('Another change')->and(held())->toBe(ReplyState::Approved);
 });
@@ -1122,7 +1126,7 @@ test('a submitted or an approved reply is returned to draft with no step left on
     written_by_another($state);
     $approval = new ReplyApproval;
 
-    expect($approval->reject(stored_review(), $version))->toBeNull()
+    expect($approval->reject(stored_review(), $version, 'other'))->toBeNull()
         ->and($approval->find('locations/2', 'r1'))->toMatchObject(['state' => ReplyState::Draft, 'submittedBy' => null, 'submittedAt' => null, 'approvedBy' => null, 'approvedAt' => null]);
 })->with([[ReplyState::Submitted, 2], [ReplyState::Approved, 3]]);
 
@@ -1132,7 +1136,7 @@ test('a step changes the reply of its own review and no other', function (): voi
     draft_row(['review_id' => 'r2']);
     draft_row([]);
 
-    expect(new ReplyApproval()->reject(stored_review(), 3))->toBeNull()
+    expect(new ReplyApproval()->reject(stored_review(), 3, 'other'))->toBeNull()
         ->and(draft_states())->toBe(['approved locations/1 3', 'approved locations/2 3', 'draft locations/2 4']);
 });
 
@@ -1176,11 +1180,11 @@ test('a change waits on the lock of its own review', function (): void {
     $lock = Cache::lock('aether-listings-management:reply-approval:locations/2:r1', 30);
 
     expect($lock->get())->toBeTrue()
-        ->and(new ReplyApproval(0)->reject(stored_review(), 2))->toContain('Another change');
+        ->and(new ReplyApproval(0)->reject(stored_review(), 2, 'other'))->toContain('Another change');
 
     $lock->release();
 
-    expect(new ReplyApproval(0)->reject(stored_review(), 2))->toBeNull();
+    expect(new ReplyApproval(0)->reject(stored_review(), 2, 'other'))->toBeNull();
 });
 
 test('an approved reply is not sent while a change holds it', function (): void {
@@ -1583,4 +1587,204 @@ test('the templates page is not linked where the policy would refuse it', functi
 
     expect(reviewsProps()['templatesUrl'])->toBeNull();
     $this->getJson(Values::str(cp_route('listings-management.reviews.templates')))->assertForbidden();
+});
+
+/**
+ * The rows of one review's history without their times, as `from>to by: text`.
+ *
+ * @return list<string>
+ */
+function steps_of(string $id = 'r1'): array
+{
+    return array_map(
+        static fn (array $row): string => sprintf('%s>%s %s: %s', $row['from'] ?? 'none', $row['to'], $row['by'] ?? 'nobody', $row['comment'] ?? ''),
+        app(ReplyHistory::class)->of('locations/2', $id),
+    );
+}
+
+test('every step on the approval path adds a row, and no row is rewritten', function (): void {
+    Date::setTestNow('2026-03-20 10:00:00 UTC');
+    approvalOn();
+    onPage('r1');
+    googleAnswers();
+    $approval = new ReplyApproval;
+
+    $approval->save(stored_review(), 'First', 0, 'writer');
+    $approval->save(stored_review(), 'First', 1, 'writer');
+    $approval->save(stored_review(), 'Thank you', 1, 'editor');
+    $approval->submit(stored_review(), 2, 'writer', new DateTimeImmutable('2026-03-20'));
+    $approval->reject(stored_review(), 3, 'other');
+    $approval->submit(stored_review(), 4, 'writer', new DateTimeImmutable('2026-03-20'));
+    $approval->approve(stored_review(), 5, 'other', new DateTimeImmutable('2026-03-20'));
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you', by: 'sender');
+
+    expect(steps_of())->toBe([
+        'none>draft writer: First',
+        'draft>draft editor: Thank you',
+        'draft>submitted writer: Thank you',
+        'submitted>returned other: Thank you',
+        'draft>submitted writer: Thank you',
+        'submitted>approved other: Thank you',
+        'approved>posted sender: Thank you',
+    ])->and(app(ReplyHistory::class)->of('locations/2', 'r1')[0]['at'])->toStartWith('2026-03-20 10:00:00');
+});
+
+test('a step that is refused adds no row', function (): void {
+    onPage('r1');
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+
+    $approval->save(stored_review(), 'Other', 0, 'writer');
+    $approval->approve(stored_review(), 1, 'other', new DateTimeImmutable('2026-03-20'));
+
+    expect(steps_of())->toBe(['none>draft writer: Thank you']);
+});
+
+test('a step that cannot be recorded is not taken', function (): void {
+    onPage('r1');
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+    Schema::drop('listings_reply_history');
+
+    expect(fn (): ?string => $approval->submit(stored_review(), 1, 'writer', new DateTimeImmutable('2026-03-20')))->toThrow(QueryException::class)
+        ->and(held())->toBe(ReplyState::Draft)
+        ->and(fn (): ?string => $approval->save(stored_review(), 'Other', 1, 'writer'))->toThrow(QueryException::class)
+        ->and($approval->find('locations/2', 'r1')?->comment)->toBe('Thank you');
+});
+
+test('a reply sent in one step, edited and deleted leaves a row for each', function (): void {
+    onPage('r1');
+    reviewer(PAGE_REPLIER);
+    googleAnswers();
+
+    act('reply', ['comment' => 'Thank you', 'checklist' => ['no_patient', 'no_health_information']])->assertSessionHasNoErrors();
+    act('reply', ['comment' => 'Thank you', 'checklist' => ['no_patient', 'no_health_information']]);
+    act('delete-reply');
+
+    expect(steps_of())->toBe([
+        'none>posted reviewer: Thank you',
+        'posted>posted reviewer: Thank you',
+        'posted>deleted reviewer: Thank you',
+    ]);
+});
+
+test('a reply Google rejects is recorded as rejected', function (): void {
+    onPage('r1');
+    googleAnswers(new HttpResponse(200, json_encode(['comment' => 'Thank you', 'reviewReplyState' => 'REJECTED'], JSON_THROW_ON_ERROR)));
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
+
+    expect(steps_of())->toBe(['none>rejected nobody: Thank you']);
+});
+
+test('a reply Google took is not reported as failed where its row cannot be written', function (): void {
+    Exceptions::fake();
+    onPage('r1');
+    googleAnswers();
+    Schema::drop('listings_reply_history');
+
+    $result = app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
+
+    expect($result->status)->toBe(ReplyStatus::Sent);
+    Exceptions::assertReported(QueryException::class);
+});
+
+test('the history stays when the review is deleted', function (): void {
+    onPage('r1');
+    new ReplyApproval()->save(stored_review(), 'Thank you', 0, 'writer');
+
+    app(ReviewStore::class)->delete('locations/2', 'r1');
+
+    expect(steps_of())->toBe(['none>draft writer: Thank you']);
+});
+
+test('a row on the page carries its history to those who may read the review', function (): void {
+    Date::setTestNow('2026-03-20 10:00:00 UTC');
+    onPage('r1');
+    new ReplyApproval()->save(stored_review(), 'Thank you', 0, 'writer');
+    reviewer(PAGE_READER);
+
+    expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['history'])
+        ->toBe([['comment' => 'Thank you', 'from' => null, 'to' => 'draft', 'by' => 'writer', 'at' => '2026-03-20 10:00']]);
+});
+
+test('a site that has not migrated for the history keeps its reviews page', function (): void {
+    onPage('r1');
+    reviewer(PAGE_READER);
+    Schema::drop('listings_reply_history');
+
+    expect(listed())->toBe(['r1']);
+});
+
+test('the history of a review outside the scope is not on the page', function (): void {
+    onPage('r1');
+    new ReplyApproval()->save(stored_review(), 'Held words', 0, 'writer');
+    reviewer(PAGE_READER, []);
+
+    expect(json_encode(reviewsProps(), JSON_THROW_ON_ERROR))->not->toContain('Held words');
+});
+
+test('a draft written after a reply was deleted follows the deletion', function (): void {
+    // The deletion is confirmed after the time the fake Google gives the reply
+    Date::setTestNow('2026-03-22 10:00:00 UTC');
+    onPage('r1');
+    googleAnswers();
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you', by: 'sender');
+    ReplyDraftRecord::query()->update(['state' => ReplyState::Posted->value]);
+    app(ReviewReplies::class)->delete('accounts/1/locations/2/reviews/r1', by: 'sender');
+
+    $approval->save(stored_review(), 'Again', 0, 'writer');
+
+    expect(array_slice(steps_of(), -1))->toBe(['deleted>draft writer: Again']);
+});
+
+test('a step Google took is recorded even where the reply cannot be kept here', function (string $change): void {
+    onPage('r1', ['replyComment' => 'Thank you']);
+    googleAnswers();
+    DB::statement("create trigger hold_review before update on listings_review_versions begin select raise(abort, 'held'); end");
+
+    $replies = app(ReviewReplies::class);
+    $send = $change === 'post'
+        ? fn () => $replies->post('accounts/1/locations/2/reviews/r1', 'Thank you')
+        : fn () => $replies->delete('accounts/1/locations/2/reviews/r1');
+
+    expect($send)->toThrow(QueryException::class)
+        ->and(app(ReplyHistory::class)->of('locations/2', 'r1'))->toHaveCount(1);
+})->with(['post', 'delete']);
+
+test('the history of a review holds only its own steps', function (): void {
+    $history = app(ReplyHistory::class);
+    $history->record('locations/2', 'r1', 'Ours', null, 'draft', 'writer');
+    $history->record('locations/2', 'r2', 'Another review', null, 'draft', 'writer');
+    $history->record('locations/3', 'r1', 'Another location', null, 'draft', 'writer');
+
+    expect(array_column($history->of('locations/2', 'r1'), 'comment'))->toBe(['Ours']);
+});
+
+test('deleting a reply to a review that is not stored is still recorded', function (): void {
+    googleAnswers();
+
+    app(ReviewReplies::class)->delete('accounts/1/locations/2/reviews/gone', by: 'sender');
+
+    expect(steps_of('gone'))->toBe(['posted>deleted sender: ']);
+});
+
+test('a row keeps the rest of itself beside its history, with a user named', function (): void {
+    onPage('r1');
+    $user = reviewer(PAGE_READER);
+    $user->set('name', 'Ann Reader');
+
+    $users = Mockery::mock(User::getFacadeRoot())->makePartial();
+    $users->shouldReceive('find')->with('reviewer')->andReturn($user);
+    User::swap($users);
+    app(ReplyHistory::class)->record('locations/2', 'r1', 'Thank you', null, 'draft', 'reviewer');
+
+    $row = Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0]);
+
+    expect($row['reviewId'])->toBe('r1')
+        ->and(Values::arr(Values::arr($row['history'])[0])['by'])->toBe('Ann Reader');
 });
