@@ -59,7 +59,7 @@ it('deletes nothing with the limit off', function (): void {
     $this->travelTo('2030-01-01 00:00:00 UTC');
 
     expect(Artisan::call('listings-management:purge'))->toBe(0)
-        ->and(Artisan::output())->toContain('Retention is not limited; nothing was purged.')->not->toContain('Review versions purged: 0');
+        ->and(Artisan::output())->toContain('Retention of Google data is not limited; none of it was purged.')->not->toContain('Review versions purged: 0');
 
     expect(app(ReviewStore::class)->find('locations/1', 'r1'))->not->toBeNull();
 });
@@ -116,7 +116,7 @@ it('purges history older than the days set, and nothing newer', function (mixed 
     $this->travelTo('2026-01-11 00:00:00 UTC');
 
     expect(Artisan::call('listings-management:purge'))->toBe(0)
-        ->and(Artisan::output())->toContain('Reply history purged: 1')->toContain('Retention is not limited')
+        ->and(Artisan::output())->toContain('Reply history purged: 1')->toContain('Retention of Google data is not limited')
         ->and(historyKept())->toBe(['new']);
 })->with([10, '10']);
 

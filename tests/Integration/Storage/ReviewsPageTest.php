@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -1622,7 +1623,7 @@ test('every step on the approval path adds a row, and no row is rewritten', func
         'none>draft writer: First',
         'draft>draft editor: Thank you',
         'draft>submitted writer: Thank you',
-        'submitted>draft other: Thank you',
+        'submitted>returned other: Thank you',
         'draft>submitted writer: Thank you',
         'submitted>approved other: Thank you',
         'approved>posted sender: Thank you',
@@ -1715,3 +1716,42 @@ test('a site that has not migrated for the history keeps its reviews page', func
 
     expect(listed())->toBe(['r1']);
 });
+
+test('the history of a review outside the scope is not on the page', function (): void {
+    onPage('r1');
+    new ReplyApproval()->save(stored_review(), 'Held words', 0, 'writer');
+    reviewer(PAGE_READER, []);
+
+    expect(json_encode(reviewsProps(), JSON_THROW_ON_ERROR))->not->toContain('Held words');
+});
+
+test('a draft written after a reply was deleted follows the deletion', function (): void {
+    // The deletion is confirmed after the time the fake Google gives the reply
+    Date::setTestNow('2026-03-22 10:00:00 UTC');
+    onPage('r1');
+    googleAnswers();
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+
+    app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you', by: 'sender');
+    ReplyDraftRecord::query()->update(['state' => ReplyState::Posted->value]);
+    app(ReviewReplies::class)->delete('accounts/1/locations/2/reviews/r1', by: 'sender');
+
+    $approval->save(stored_review(), 'Again', 0, 'writer');
+
+    expect(array_slice(steps_of(), -1))->toBe(['deleted>draft writer: Again']);
+});
+
+test('a step Google took is recorded even where the reply cannot be kept here', function (string $change): void {
+    onPage('r1', ['replyComment' => 'Thank you']);
+    googleAnswers();
+    DB::statement("create trigger hold_review before update on listings_review_versions begin select raise(abort, 'held'); end");
+
+    $replies = app(ReviewReplies::class);
+    $send = $change === 'post'
+        ? fn () => $replies->post('accounts/1/locations/2/reviews/r1', 'Thank you')
+        : fn () => $replies->delete('accounts/1/locations/2/reviews/r1');
+
+    expect($send)->toThrow(QueryException::class)
+        ->and(app(ReplyHistory::class)->of('locations/2', 'r1'))->toHaveCount(1);
+})->with(['post', 'delete']);

@@ -136,7 +136,9 @@ final class ReplyApproval
         // The step and its audit row are written together, or neither is
         new ReplyDraftRecord()->getConnection()->transaction(function () use ($review, $comment, $by, $held, $carried): void {
             $this->store($review, $comment, $by, $held, $carried);
-            new ReplyHistory()->record($review->location, $review->reviewId, $comment, $held?->state->value, ReplyState::Draft->value, $by);
+            // A sent reply no longer on the review was deleted, so this draft follows the deletion
+            $from = $held?->state === ReplyState::Posted && $review->replyComment === null ? ReplyHistory::DELETED : $held?->state->value;
+            new ReplyHistory()->record($review->location, $review->reviewId, $comment, $from, ReplyState::Draft->value, $by);
         });
 
         return null;
@@ -310,7 +312,8 @@ final class ReplyApproval
             return self::CHANGED;
         }
 
-        new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to->value, $by);
+        // Sending a reply back is its own step, told apart from someone saving new text
+        new ReplyHistory()->record($review->location, $review->reviewId, $held->comment, $held->state->value, $to === ReplyState::Draft ? ReplyHistory::RETURNED : $to->value, $by);
 
         return null;
     }

@@ -22,6 +22,9 @@ final class ReplyHistory
     /** Google took the reply and rejected it. */
     public const string REJECTED = 'rejected';
 
+    /** A submitted or approved reply was sent back to draft. */
+    public const string RETURNED = 'returned';
+
     /** The reply was deleted from Google. */
     public const string DELETED = 'deleted';
 

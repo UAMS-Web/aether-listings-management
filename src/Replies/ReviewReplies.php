@@ -135,8 +135,9 @@ final readonly class ReviewReplies
                 // Read before the reply is kept, to say whether it replaced one
                 $replaced = $approved ? ReplyState::Approved->value : $this->replaced($parts);
                 $reply = $this->readBack($parts, $sent);
-                $stored = $this->keep($parts, $reply);
+                // Recorded first: Google has the reply whether or not it can be kept here
                 $this->history->recordSent($parts['location'], $parts['id'], $comment, $replaced, $reply->state === 'REJECTED' ? ReplyHistory::REJECTED : ReplyState::Posted->value, $by);
+                $stored = $this->keep($parts, $reply);
 
                 if ($approved) {
                     $reply->state === 'REJECTED'
@@ -199,8 +200,8 @@ final readonly class ReviewReplies
             }
 
             $deleted = $this->store->find($parts['location'], $parts['id'])?->replyComment;
-            $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
             $this->history->recordSent($parts['location'], $parts['id'], $deleted, ReplyState::Posted->value, ReplyHistory::DELETED, $by);
+            $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
 
             return new ReplyResult(ReplyAction::Delete, ReplyStatus::Deleted, 'Google deleted the reply.', null, true);
         });

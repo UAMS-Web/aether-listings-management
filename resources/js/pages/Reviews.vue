@@ -153,9 +153,9 @@ const steps_taken = {
     approved: 'Approved',
     posted: 'Sent to Google',
     rejected: 'Sent, then rejected by Google',
+    returned: 'Returned to draft',
     deleted: 'Deleted from Google',
 }
-const described = (entry) => (entry.to === 'draft' && ['submitted', 'approved'].includes(entry.from) ? 'Returned to draft' : steps_taken[entry.to])
 
 const stages = {
     draft: 'Draft.',
@@ -260,7 +260,7 @@ const state = (reply) => {
                 <summary>Reply history ({{ row.history.length }})</summary>
                 <ol class="mt-1">
                     <li v-for="(entry, index) in row.history" :key="index" class="mt-1">
-                        <p>{{ described(entry) }}<template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
+                        <p>{{ steps_taken[entry.to] }}<template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
                         <p v-if="entry.comment" style="white-space: pre-line">{{ entry.comment }}</p>
                     </li>
                 </ol>

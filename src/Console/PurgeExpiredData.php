@@ -57,7 +57,7 @@ final class PurgeExpiredData extends Command
         $result = $this->purgeHistory($history, $now);
 
         if ($retention->days() === null) {
-            $this->info('Retention is not limited; nothing was purged.');
+            $this->info('Retention of Google data is not limited; none of it was purged.');
 
             return $result;
         }
