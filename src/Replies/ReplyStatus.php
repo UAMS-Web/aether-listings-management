@@ -39,6 +39,9 @@ enum ReplyStatus: string
     /** The review is no longer stored, because it expired or Google removed it, so nothing was sent. */
     case Gone = 'gone';
 
+    /** Another change to the same reply held its turn too long, so nothing was sent. */
+    case Busy = 'busy';
+
     /** Google refused for another reason. */
     case Refused = 'refused';
 
@@ -49,7 +52,7 @@ enum ReplyStatus: string
     {
         return match ($this) {
             self::Sent, self::Deleted, self::Rejected => true,
-            self::Invalid, self::Blocked, self::Superseded, self::Gone, self::Unverified, self::Retry, self::Unavailable, self::Refused => false,
+            self::Invalid, self::Blocked, self::Superseded, self::Gone, self::Unverified, self::Retry, self::Unavailable, self::Busy, self::Refused => false,
         };
     }
 }

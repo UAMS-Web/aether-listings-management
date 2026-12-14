@@ -1681,7 +1681,7 @@ test('a reply Google rejects is recorded as rejected', function (): void {
 
     app(ReviewReplies::class)->post('accounts/1/locations/2/reviews/r1', 'Thank you');
 
-    expect(steps_of())->toBe(['none>rejected nobody: Thank you']);
+    expect(steps_of())->toBe(['none>posted nobody: Thank you', 'posted>rejected nobody: Thank you']);
 });
 
 test('a reply Google took is not reported as failed where its row cannot be written', function (): void {
@@ -1712,7 +1712,7 @@ test('a row on the page carries its history to those who may read the review', f
     reviewer(PAGE_READER);
 
     expect(Values::arr(Values::arr(Values::arr(reviewsProps()['list'])['rows'])[0])['history'])
-        ->toBe([['comment' => 'Thank you', 'from' => null, 'to' => 'draft', 'by' => 'writer', 'at' => '2026-03-20 10:00']]);
+        ->toBe([['comment' => 'Thank you', 'from' => null, 'to' => 'draft', 'by' => 'writer', 'at' => '2026-03-20 10:00', 'version' => 1]]);
 });
 
 test('a site that has not migrated for the history keeps its reviews page', function (): void {
@@ -2166,4 +2166,46 @@ test('the page says where an assignment goes and who is looking', function (): v
         'assignUrl' => cp_route('listings-management.reviews.assign'),
         'assignApproverUrl' => cp_route('listings-management.reviews.assign-approver'),
     ]);
+});
+
+/**
+ * The versions the review's history names, oldest first.
+ *
+ * @return list<?int>
+ */
+function versions_of(): array
+{
+    return array_column(new ReplyHistory()->of('locations/2', 'r1'), 'version');
+}
+
+test('each step of a saved reply names the version it made', function (): void {
+    onPage('r1');
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+    $approval->save(stored_review(), 'Thank you so much', 1, 'writer');
+    $approval->submit(stored_review(), 2, 'writer', new DateTimeImmutable('2026-03-20'));
+    $approval->approve(stored_review(), 3, 'other', new DateTimeImmutable('2026-03-20'));
+
+    expect(versions_of())->toBe([1, 2, 3, 4]);
+});
+
+test('a send is held to the version it names', function (): void {
+    onPage('r1');
+    config()->set('aether-listings-management.reviews.approval', true);
+    $approval = new ReplyApproval;
+    $approval->save(stored_review(), 'Thank you', 0, 'writer');
+    $approval->submit(stored_review(), 1, 'writer', new DateTimeImmutable('2026-03-20'));
+    $approval->approve(stored_review(), 2, 'other', new DateTimeImmutable('2026-03-20'));
+
+    expect($approval->unapproved(stored_review(), 'Thank you', 3))->toBeNull()
+        ->and($approval->unapproved(stored_review(), 'Thank you'))->toBeNull()
+        ->and($approval->unapproved(stored_review(), 'Thank you', 2))->not->toBeNull();
+});
+
+test('a version is read as a number where the database gives text', function (): void {
+    onPage('r1');
+    new ReplyApproval()->save(stored_review(), 'Thank you', 0, 'writer');
+    DB::connection()->getPdo()->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+
+    expect(versions_of())->toBe([1]);
 });

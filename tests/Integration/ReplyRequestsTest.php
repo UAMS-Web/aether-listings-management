@@ -13,13 +13,16 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
  */
 covers(ReplyRequests::class);
 
-it('numbers each change to a review from one, and counts the reviews apart', function (): void {
+it('gives each change a number of its own', function (): void {
     $requests = new ReplyRequests;
+    $numbers = [
+        $requests->begin('accounts/1/locations/2/reviews/a'),
+        $requests->begin('accounts/1/locations/2/reviews/a'),
+        $requests->begin('accounts/1/locations/2/reviews/b'),
+    ];
 
-    expect($requests->begin('accounts/1/locations/2/reviews/a'))->toBe(1)
-        ->and($requests->begin('accounts/1/locations/2/reviews/a'))->toBe(2)
-        ->and($requests->begin('accounts/1/locations/2/reviews/b'))->toBe(1)
-        ->and($requests->begin('accounts/1/locations/2/reviews/a'))->toBe(3);
+    expect(array_unique($numbers))->toHaveCount(3)
+        ->and(min($numbers))->toBeGreaterThan(0);
 });
 
 it('knows a change is current only until a later one is asked for', function (): void {
@@ -35,16 +38,16 @@ it('knows a change is current only until a later one is asked for', function ():
         ->and($requests->isCurrent('accounts/1/locations/2/reviews/a', $second))->toBeTrue();
 });
 
-it('keeps the counter and the lock under names made from the review', function (): void {
+it('keeps the number and the lock under names made from the review', function (): void {
     $review = 'accounts/1/locations/2/reviews/a';
     $requests = new ReplyRequests;
-    $requests->begin($review);
+    $number = $requests->begin($review);
 
-    expect(Cache::get('listings-management:reply-request:'.sha1($review)))->toBe(1)
+    expect(Cache::get('listings-management:reply-request:'.sha1($review)))->toBe($number)
         ->and(ReplyRequests::lockKey($review))->toBe('listings-management:reply-lock:'.sha1($review));
 });
 
-it('keeps the counter for thirty days, so a waiting retry never outlives it', function (): void {
+it('keeps the number for thirty days, so a waiting retry never outlives it', function (): void {
     Date::setTestNow('2026-01-01 00:00:00');
     $review = 'accounts/1/locations/2/reviews/a';
     $requests = new ReplyRequests;
@@ -58,9 +61,23 @@ it('keeps the counter for thirty days, so a waiting retry never outlives it', fu
     Date::setTestNow();
 });
 
-it('does not reset a counter that is already kept', function (): void {
+it('lets a send stand until a later change reaches Google', function (): void {
     $review = 'accounts/1/locations/2/reviews/a';
-    Cache::put('listings-management:reply-request:'.sha1($review), 7, 600);
+    $requests = new ReplyRequests;
 
-    expect((new ReplyRequests)->begin($review))->toBe(8);
+    expect($requests->stands($review, 5))->toBeTrue();
+
+    $requests->wrote($review, 5);
+
+    expect(Cache::get('listings-management:reply-written:'.sha1($review)))->toBe(5)
+        ->and($requests->stands($review, 5))->toBeTrue()
+        ->and($requests->stands($review, 6))->toBeFalse();
+});
+
+it('reads the number of the last write where a store gives it back as text', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    Cache::put('listings-management:reply-written:'.sha1($review), '5', 600);
+
+    expect(new ReplyRequests()->stands($review, 5))->toBeTrue()
+        ->and(new ReplyRequests()->stands($review, 6))->toBeFalse();
 });

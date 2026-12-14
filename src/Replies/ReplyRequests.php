@@ -9,11 +9,11 @@ use Illuminate\Support\Facades\Cache;
 /**
  * The order of the changes asked of one review's public reply.
  *
- * Each change takes the next number when it is asked for, and a queued retry carries the number it was
- * asked with. A retry whose number is no longer the latest has been replaced by a later change, so it
- * must not send: it would put old wording over a newer reply, or bring back a reply that was deleted.
- * The counter lives in the cache, so a cache that is cleared makes every waiting retry stale, which
- * sends nothing: the failure goes toward not writing.
+ * Each change takes a new number when its turn to be sent comes, and a queued retry carries the number it
+ * was given. A retry whose number is no longer the latest has been replaced by a later change, so it must
+ * not send: it would put old wording over a newer reply, or bring back a reply that was deleted. The
+ * numbers are random, so none is given twice, not even after the cache is cleared: a cleared cache makes
+ * every waiting retry stale, which sends nothing. The failure goes toward not writing.
  */
 final class ReplyRequests
 {
@@ -27,22 +27,21 @@ final class ReplyRequests
     private const int KEEP_SECONDS = 2592000;
 
     /**
-     * Number a new change to a review's reply.
+     * Number a new change to a review's reply, replacing every earlier one. Called under the lock that
+     * orders the changes to one review, as the change is about to be written to Google.
      *
      * @param  string  $review  The review's resource name.
-     * @return int The number of this change, greater than every earlier one.
+     * @return int The number of this change.
      */
     public function begin(string $review): int
     {
-        $key = self::key($review);
-
-        Cache::add($key, 0, self::KEEP_SECONDS);
-
-        $number = Cache::increment($key);
-
-        // Every store that increments returns the new count; 0 only keeps the type honest and ends the retry as stale
+        // The bounds only set how unlikely a repeat is
         // @pest-mutate-ignore: DecrementInteger, IncrementInteger
-        return is_int($number) ? $number : 0;
+        $number = random_int(1, PHP_INT_MAX);
+
+        Cache::put(self::key($review), $number, self::KEEP_SECONDS);
+
+        return $number;
     }
 
     /**
@@ -53,7 +52,35 @@ final class ReplyRequests
      */
     public function isCurrent(string $review, int $number): bool
     {
-        return Cache::get(self::key($review)) === $number;
+        // Some stores, Redis among them, give a number back as text
+        $latest = Cache::get(self::key($review));
+
+        return is_numeric($latest) && (int) $latest === $number;
+    }
+
+    /**
+     * Note that Google took this change.
+     *
+     * @param  string  $review  The review's resource name.
+     * @param  int  $number  The number of the change.
+     */
+    public function wrote(string $review, int $number): void
+    {
+        Cache::put(self::writtenKey($review), $number, self::KEEP_SECONDS);
+    }
+
+    /**
+     * Whether no later change has reached Google, so what this one did is still the reply. A note that is
+     * gone says nothing later did.
+     *
+     * @param  string  $review  The review's resource name.
+     * @param  int  $number  The number of the change.
+     */
+    public function stands(string $review, int $number): bool
+    {
+        $written = Cache::get(self::writtenKey($review));
+
+        return ! is_numeric($written) || (int) $written === $number;
     }
 
     /**
@@ -64,6 +91,11 @@ final class ReplyRequests
     public static function lockKey(string $review): string
     {
         return 'listings-management:reply-lock:'.sha1($review);
+    }
+
+    private static function writtenKey(string $review): string
+    {
+        return 'listings-management:reply-written:'.sha1($review);
     }
 
     private static function key(string $review): string

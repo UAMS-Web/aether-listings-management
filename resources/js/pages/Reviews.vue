@@ -175,6 +175,9 @@ const steps_taken = {
     rejected: 'Sent, then rejected by Google',
     returned: 'Returned to draft',
     deleted: 'Deleted from Google',
+    superseded: 'Not sent, replaced by a later change,',
+    canceled: 'Not sent, canceled,',
+    failed: 'Not confirmed by Google, asked',
 }
 
 const stages = {
@@ -318,7 +321,7 @@ const state = (reply) => {
                 <summary>Reply history ({{ row.history.length }})</summary>
                 <ol class="mt-1">
                     <li v-for="(entry, index) in row.history" :key="index" class="mt-1">
-                        <p>{{ steps_taken[entry.to] }}<template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
+                        <p>{{ steps_taken[entry.to] }}<template v-if="entry.version"> (version {{ entry.version }})</template><template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
                         <p v-if="entry.comment" style="white-space: pre-line">{{ entry.comment }}</p>
                     </li>
                 </ol>
