@@ -113,7 +113,7 @@ final readonly class ReviewReplies
             $version = $draft instanceof ReplyDraft && $draft->comment === $comment ? $draft->version : null;
         }
 
-        $result = $this->ordered(ReplyAction::Post, $parts, $review, $request, $attempt, function (int $number) use ($parts, $review, $comment, $attempt, $queue, $by, $version): ReplyResult {
+        $result = $this->ordered(ReplyAction::Post, $parts, $review, $request, $attempt, function () use ($parts, $review, $comment, $attempt, $queue, $by, $request, $version): ReplyResult {
             $blocked = $this->blocked(ReplyAction::Post, $parts['account'], $review);
 
             if ($blocked instanceof ReplyResult) {
@@ -122,7 +122,7 @@ final readonly class ReviewReplies
 
             // Asked here, so a queued retry and a caller with no page in front of it are held to it too
             $approved = $this->approval->required();
-            $send = function () use ($parts, $review, $comment, $attempt, $queue, $by, $number, $approved, $version): ReplyResult {
+            $send = function () use ($parts, $review, $comment, $attempt, $queue, $by, $request, $approved, $version): ReplyResult {
                 if ($approved) {
                     $why = $this->approval->unapproved($this->store->find($parts['location'], $parts['id']), $comment, $version);
 
@@ -133,11 +133,15 @@ final readonly class ReviewReplies
                     }
                 }
 
+                $number = $request ?? $this->requests->begin($review);
+
                 try {
                     $sent = $this->reviews->updateReply($review, $comment);
                 } catch (ApiException $apiException) {
                     return $this->failed(ReplyAction::Post, $apiException, $parts, $review, $comment, $attempt, $queue, $by, $number, $version);
                 }
+
+                $this->requests->wrote($review, $number);
 
                 // Recorded before the read-back, which can be slow: Google has the reply whatever happens next
                 $this->history->recordSent($parts['location'], $parts['id'], $comment, $approved ? ReplyState::Approved->value : $this->replaced($parts), ReplyState::Posted->value, $by, $version);
@@ -148,7 +152,7 @@ final readonly class ReviewReplies
                 }
 
                 // A read-back that outlasts the lock can let a later change through, whose outcome stands
-                $latest = $this->requests->isCurrent($review, $number);
+                $latest = $this->requests->stands($review, $number);
                 $stored = $latest && $this->keep($parts, $reply);
 
                 if ($approved && $latest) {
@@ -200,12 +204,14 @@ final readonly class ReviewReplies
             return self::invalid(ReplyAction::Delete, 'The review "'.$review.'" is not a Google review name like accounts/1/locations/2/reviews/3.');
         }
 
-        $result = $this->ordered(ReplyAction::Delete, $parts, $review, $request, $attempt, function (int $number) use ($parts, $review, $attempt, $queue, $by): ReplyResult {
+        $result = $this->ordered(ReplyAction::Delete, $parts, $review, $request, $attempt, function () use ($parts, $review, $attempt, $queue, $by, $request): ReplyResult {
             $blocked = $this->blocked(ReplyAction::Delete, $parts['account'], $review);
 
             if ($blocked instanceof ReplyResult) {
                 return $blocked;
             }
+
+            $number = $request ?? $this->requests->begin($review);
 
             try {
                 $this->reviews->deleteReply($review);
@@ -213,6 +219,7 @@ final readonly class ReviewReplies
                 return $this->failed(ReplyAction::Delete, $apiException, $parts, $review, '', $attempt, $queue, $by, $number, null);
             }
 
+            $this->requests->wrote($review, $number);
             $deleted = $this->store->find($parts['location'], $parts['id'])?->replyComment;
             $this->history->recordSent($parts['location'], $parts['id'], $deleted, ReplyState::Posted->value, ReplyHistory::DELETED, $by);
             $this->store->deleteReply($parts['location'], $parts['id'], $this->now());
@@ -268,15 +275,15 @@ final readonly class ReviewReplies
     /**
      * Run one attempt as the latest change to the review's reply, one attempt at a time.
      *
-     * A new change takes a number when its turn comes, so a change that never gets one replaces nothing. A
-     * queued retry keeps its own. A retry a later change has replaced is not sent, nor is one for a review
+     * A new change takes a number only as it is written to Google, so a change that sends nothing replaces
+     * nothing. A queued retry keeps its own. A retry a later change has replaced is not sent, nor is one for a review
      * no longer stored, so old wording is never put over a newer reply and a deleted reply is not brought
      * back. Attempts on one review take turns, so the number is read and the send follows with no other
      * between them. A queued retry that gets no turn is tried again.
      *
      * @param  array{account: string, location: string, id: string}  $parts
      * @param  int  $try  Which try this is.
-     * @param  Closure(int): ReplyResult  $attempt  Sends the change, given its number.
+     * @param  Closure(): ReplyResult  $attempt  Sends the change.
      */
     private function ordered(ReplyAction $action, array $parts, string $review, ?int $request, int $try, Closure $attempt): ReplyResult
     {
@@ -287,8 +294,6 @@ final readonly class ReviewReplies
 
             /** @var ReplyResult $result */
             $result = Cache::lock(ReplyRequests::lockKey($review), $lifetime)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
-                $number = $request ?? $this->requests->begin($review);
-
                 if ($request !== null && ! $this->requests->isCurrent($review, $request)) {
                     return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
                 }
@@ -297,7 +302,7 @@ final readonly class ReviewReplies
                     return new ReplyResult($action, ReplyStatus::Gone, 'The review is no longer stored, because it expired or Google removed it, so the queued '.$action->value.' was not sent.');
                 }
 
-                return $attempt($number);
+                return $attempt();
             });
 
             return $result;

@@ -1049,9 +1049,10 @@ it('records the send before reading it back, and leaves a later change its outco
             return null;
         }
 
-        // What is recorded while the read is still out, after which a later change takes its turn
+        // What is recorded while the read is still out, after which a later change reaches Google
         $seen = outcomes();
-        new ReplyRequests()->begin(REPLY_REVIEW);
+        $later = new ReplyRequests;
+        $later->wrote(REPLY_REVIEW, $later->begin(REPLY_REVIEW));
 
         return repliedList('REJECTED');
     });
@@ -1062,6 +1063,42 @@ it('records the send before reading it back, and leaves a later change its outco
         ->and(outcomes())->toBe(['posted (-) -', 'rejected (-) -'])
         ->and($result->stored)->toBeFalse()
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBeNull();
+});
+
+it('lets a change that waits out the approval lock, or is not approved, replace nothing', function (): void {
+    Queue::fake();
+    [$limited, $transport, $store] = replies(refusingReply(429, 'Slow down'));
+    approvedReply($store);
+    $limited->post(REPLY_REVIEW, 'Thank you');
+    $job = queuedRetry();
+    $lock = Cache::lock('aether-listings-management:reply-approval:locations/2:r1', 120);
+    $lock->get();
+
+    $impatient = new ReviewReplies(new V4ReviewsGateway(new Gateways()->client($transport), new Gateways()->budget()), $store, new WriteGate(replySilos('live')), approval: new ReplyApproval(lockWait: 0));
+
+    expect($impatient->post(REPLY_REVIEW, 'Thank you')->status)->toBe(ReplyStatus::Busy);
+    $lock->release();
+    expect($limited->post(REPLY_REVIEW, 'Not approved')->status)->toBe(ReplyStatus::Blocked)
+        ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, (int) $job->request))->toBeTrue();
+});
+
+it('keeps a send whose turn a later change took without reaching Google', function (): void {
+    [$replies, , $store] = replies(static function (string $method, string $url): ?HttpResponse {
+        if ($method === 'PUT') {
+            return FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']);
+        }
+
+        if ($method !== 'GET' || ! str_contains($url, '/reviews')) {
+            return null;
+        }
+
+        new ReplyRequests()->begin(REPLY_REVIEW);
+
+        return repliedList('APPROVED');
+    });
+
+    expect($replies->post(REPLY_REVIEW, 'Thank you')->stored)->toBeTrue()
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
 });
 
 it('records what became of a change Google did not make', function (int $status, bool $stored, string $expected): void {

@@ -28,7 +28,7 @@ final class ReplyRequests
 
     /**
      * Number a new change to a review's reply, replacing every earlier one. Called under the lock that
-     * orders the changes to one review.
+     * orders the changes to one review, as the change is about to be written to Google.
      *
      * @param  string  $review  The review's resource name.
      * @return int The number of this change.
@@ -59,6 +59,31 @@ final class ReplyRequests
     }
 
     /**
+     * Note that Google took this change.
+     *
+     * @param  string  $review  The review's resource name.
+     * @param  int  $number  The number of the change.
+     */
+    public function wrote(string $review, int $number): void
+    {
+        Cache::put(self::writtenKey($review), $number, self::KEEP_SECONDS);
+    }
+
+    /**
+     * Whether no later change has reached Google, so what this one did is still the reply. A note that is
+     * gone says nothing later did.
+     *
+     * @param  string  $review  The review's resource name.
+     * @param  int  $number  The number of the change.
+     */
+    public function stands(string $review, int $number): bool
+    {
+        $written = Cache::get(self::writtenKey($review));
+
+        return ! is_numeric($written) || (int) $written === $number;
+    }
+
+    /**
      * The cache key that serializes the changes to one review's reply.
      *
      * @param  string  $review  The review's resource name.
@@ -66,6 +91,11 @@ final class ReplyRequests
     public static function lockKey(string $review): string
     {
         return 'listings-management:reply-lock:'.sha1($review);
+    }
+
+    private static function writtenKey(string $review): string
+    {
+        return 'listings-management:reply-written:'.sha1($review);
     }
 
     private static function key(string $review): string
