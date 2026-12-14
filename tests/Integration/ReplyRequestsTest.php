@@ -60,3 +60,24 @@ it('keeps the number for thirty days, so a waiting retry never outlives it', fun
     expect($requests->isCurrent($review, $number))->toBeFalse();
     Date::setTestNow();
 });
+
+it('lets a send stand until a later change reaches Google', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    $requests = new ReplyRequests;
+
+    expect($requests->stands($review, 5))->toBeTrue();
+
+    $requests->wrote($review, 5);
+
+    expect(Cache::get('listings-management:reply-written:'.sha1($review)))->toBe(5)
+        ->and($requests->stands($review, 5))->toBeTrue()
+        ->and($requests->stands($review, 6))->toBeFalse();
+});
+
+it('reads the number of the last write where a store gives it back as text', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    Cache::put('listings-management:reply-written:'.sha1($review), '5', 600);
+
+    expect(new ReplyRequests()->stands($review, 5))->toBeTrue()
+        ->and(new ReplyRequests()->stands($review, 6))->toBeFalse();
+});

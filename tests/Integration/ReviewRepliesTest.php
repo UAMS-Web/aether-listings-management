@@ -1138,3 +1138,55 @@ it('records a retry given up, or asked by someone no longer allowed, as canceled
         ->and(new ReplyHistory()->of('locations/2', 'r1')[0]['comment'])->toBe('Thank you')
         ->and(new ReplyHistory()->of('locations/2', 'r1')[1]['comment'])->toBeNull();
 });
+
+/** The number held under one of a review's ordering keys. */
+function orderingNumber(string $key): mixed
+{
+    return Cache::get('listings-management:reply-'.$key.':'.sha1(REPLY_REVIEW));
+}
+
+it('notes each post and deletion Google takes', function (): void {
+    [$replies] = replies(static fn (string $method, string $url): ?HttpResponse => match (true) {
+        $method === 'DELETE' => new HttpResponse(200, ''),
+        $method === 'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        $method === 'GET' && str_contains($url, '/reviews') => repliedList('APPROVED'),
+        default => null,
+    });
+
+    $replies->post(REPLY_REVIEW, 'Thank you');
+    $posted = orderingNumber('request');
+
+    expect(orderingNumber('written'))->toBe($posted);
+
+    $replies->delete(REPLY_REVIEW);
+
+    expect(orderingNumber('written'))->toBe(orderingNumber('request'))
+        ->and(orderingNumber('written'))->not->toBe($posted);
+});
+
+it('keeps the number of a retry that is turned away again, so its next try is still current', function (ReplyAction $action): void {
+    Queue::fake();
+    [$replies, , $store] = replies(refusingReply(429, 'Slow down'));
+    app()->instance(ReviewStore::class, $store);
+    $action === ReplyAction::Post ? $replies->post(REPLY_REVIEW, 'Thank you') : $replies->delete(REPLY_REVIEW);
+    $job = queuedRetry();
+
+    retryReply($job, $replies);
+
+    expect(Queue::pushed(RetryReviewReply::class))->toHaveCount(2)
+        ->and(orderingNumber('request'))->toBe($job->request);
+})->with([ReplyAction::Post, ReplyAction::Delete]);
+
+it('ties no version to words that are not the saved reply', function (bool $approved): void {
+    migrateReviews();
+    config()->set('aether-listings-management.reviews.approval', true);
+    [$replies, $transport, $store] = replies();
+
+    if ($approved) {
+        approvedReply($store);
+    }
+
+    expect($replies->post(REPLY_REVIEW, 'Other words')->status)->toBe(ReplyStatus::Blocked)
+        ->and($transport->writes())->toBe([])
+        ->and(array_slice(outcomes(), -1))->toBe(['canceled (-) -']);
+})->with([true, false]);
