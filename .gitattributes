@@ -60,3 +60,7 @@
 /.cursor/ export-ignore
 /AGENTS.md export-ignore
 /.gitignore export-ignore
+
+# The seeded spell-check files stay out of the package archive.
+/cspell.json export-ignore
+/project-words.txt export-ignore
