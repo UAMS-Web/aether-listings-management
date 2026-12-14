@@ -68,7 +68,13 @@ follow for the command, and this section is corrected.
    edited by hand. It reads the API only, so it runs from any checkout that holds the
    `repository-settings` skill, and it needs `main` to exist, so it follows the first push. Until
    it is applied, nothing prevents a direct push to `main`. A session may run the plan and report
-   it; it does not run `--apply`.
+   it; it does not run `--apply`. The command also turns GitHub Actions on when it reads disabled
+   (`UAMS-Web/uams-claude-skills#1179`), before it sets the `required_checks` values, because a
+   repository with Actions off runs no workflow and every pull request waits on checks nothing
+   reports. Confirm a workflow actually ran from the first pull request, not from the settings page:
+   `gh api repos/UAMS-Web/<repo>/actions/runs'?event=pull_request&per_page=5' --jq '.total_count'`
+   is not 0 (the `repository-settings` skill, *Applying the standard to a new add-on or plugin*,
+   item 5).
 5. **Session.** Add the add-on to `shared/manifest.json` in `UAMS-Web/uams-claude-skills` with the
    same profile set as the existing add-ons (copy the `aether-multisite-forms` entry, including
    its `exclude` for `rules/running-boost-update` and `labels`), and `public: true` with
