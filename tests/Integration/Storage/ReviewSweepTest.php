@@ -18,6 +18,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\SweepListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewMapper;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewSweep;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\CopyHash;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
@@ -767,4 +768,16 @@ test('the report option reads nothing and starts no sweep', function (): void {
         ->and(Artisan::output())->not->toContain('Listings to sweep')
         ->and(ReviewSweepRecord::query()->count())->toBe(0)
         ->and($this->google->transport->requests)->toBe([]);
+});
+
+test('a reply the sweep finds edited on Google adds a row to its history', function (): void {
+    $reply = static fn (string $text, string $at): array => ['reviewReply' => ['comment' => $text, 'updateTime' => $at, 'reviewReplyState' => 'APPROVED']];
+    $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z', $reply('Thanks', '2026-01-03T09:00:00Z'))]);
+    sweepDay('2026-03-01 12:00:00');
+    // The review is edited too, so the recent pass reaches it again
+    $this->google->page([sweepReview('a', '2026-01-05T09:00:00Z', $reply('Thanks, see you soon', '2026-01-05T09:30:00Z'))]);
+    sweepDay('2026-03-02 12:00:00');
+
+    expect(array_map(static fn (array $row): array => [$row['to'], $row['comment'], $row['by']], new ReplyHistory()->of('locations/1', 'a')))
+        ->toBe([['changed', 'Thanks, see you soon', null]]);
 });

@@ -11,6 +11,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableExceptio
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
@@ -273,4 +274,16 @@ it('keeps the nanoseconds Google sends', function (): void {
     importOnce();
 
     expect(app(ReviewStore::class)->find('locations/1', 'a'))->replyUpdatedNanos->toBe(900)->updatedNanos->toBe(0);
+});
+
+it('records the rejection a settling read applies, once', function (): void {
+    $this->google->lists = [repliedPage('APPROVED')];
+    importOnce();
+    $this->google->lists = [repliedPage('REJECTED')];
+    importOnce();
+    importOnce();
+
+    expect(heldState())->toBe('REJECTED')
+        ->and(array_map(static fn (array $row): array => [$row['from'], $row['to'], $row['by']], new ReplyHistory()->of('locations/1', 'a')))
+        ->toBe([['posted', 'rejected', null]]);
 });

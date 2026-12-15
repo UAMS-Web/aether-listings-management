@@ -18,6 +18,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Import\ListingResult;
 use UAMSWeb\Aether\People\ListingsManagement\Import\Plan;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportSeenRecord;
@@ -748,4 +749,22 @@ test('a lock left behind does not stop a queue that runs the job at once', funct
     runImport();
 
     expect(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
+});
+
+test('a reply the import finds edited on Google adds a row to its history, and an unchanged one adds none', function (): void {
+    $reply = static fn (string $text, string $at): array => ['reviewReply' => ['comment' => $text, 'updateTime' => $at, 'reviewReplyState' => 'APPROVED']];
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks', '2026-01-03T00:00:00Z'))]);
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks, see you soon', '2026-01-04T00:00:00Z'))]);
+
+    // Read twice, so the second read finds the reply unchanged
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    expect(array_map(static fn (array $row): array => [$row['to'], $row['comment'], $row['by']], new ReplyHistory()->of('locations/1', 'a')))
+        ->toBe([['changed', 'Thanks, see you soon', null]]);
 });

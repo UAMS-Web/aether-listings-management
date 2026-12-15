@@ -8,6 +8,7 @@ export const stepsTaken = {
     rejected: 'Sent, then rejected by Google',
     returned: 'Returned to draft',
     deleted: 'Deleted from Google',
+    changed: 'Changed on Google, outside this add-on,',
     superseded: 'Not sent, replaced by a later change,',
     canceled: 'Not sent, canceled,',
     failed: 'Not confirmed by Google, asked',

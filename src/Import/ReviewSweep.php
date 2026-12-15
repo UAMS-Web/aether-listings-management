@@ -12,6 +12,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedExceptio
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyChanges;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewSweepSeenRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -37,12 +38,14 @@ final readonly class ReviewSweep
      * @param  ReviewsGateway  $reviews  Reads the reviews.
      * @param  ReviewStore  $store  Where the reviews are kept.
      * @param  ReviewMapper  $mapper  Turns a review into the version stored.
+     * @param  ReplyChanges  $changes  Records a reply changed on Google's side.
      */
     public function __construct(
         private SyncedListings $listings,
         private ReviewsGateway $reviews,
         private ReviewStore $store,
         private ReviewMapper $mapper = new ReviewMapper,
+        private ReplyChanges $changes = new ReplyChanges,
     ) {}
 
     /**
@@ -297,6 +300,8 @@ final readonly class ReviewSweep
         if (! $this->store->save($fresh, $now)) {
             return false;
         }
+
+        $this->changes->noted($held, $this->store->find($fresh->location, $fresh->reviewId));
 
         return ! $held instanceof StoredReview || $held->version() !== $fresh->version() || $held->replyVersion() !== $fresh->replyVersion();
     }
