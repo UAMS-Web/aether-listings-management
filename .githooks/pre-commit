@@ -25,7 +25,7 @@ fi
 # --- Gate 2: the decision log stays in order --------------------------------
 if echo "$staged" | grep -qxF "docs/DECISIONS.md"; then
     if command -v node >/dev/null 2>&1; then
-        node scripts/check-decision-log-order.mjs || status=1
+        node .claude/skills/decision-log/scripts/check-decision-log-order.mjs || status=1
     fi
 fi
 

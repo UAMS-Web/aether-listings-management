@@ -10,7 +10,7 @@ See the [`design-decision-forks`](../.claude/rules/design-decision-forks.md) rul
 
 ## How to add an entry
 
-Oldest first, one entry per closed decision, so **a new entry is appended to the end of the file**. Keep it terse; the issue carries the depth. Each entry is preceded by exactly one blank line, which `scripts/check-decision-log-order.mjs` enforces along with the date order. The file is marked `merge=union` in `.gitattributes`, so two branches that each append an entry merge without a conflict.
+Oldest first, one entry per closed decision, so **a new entry is appended to the end of the file**. Keep it terse; the issue carries the depth. Each entry is preceded by exactly one blank line, which `.claude/skills/decision-log/scripts/check-decision-log-order.mjs` enforces along with the date order. The file is marked `merge=union` in `.gitattributes`, so two branches that each append an entry merge without a conflict.
 
 ```markdown
 ## YYYY-MM-DD: <short decision title> (<#issue or area>)
@@ -231,3 +231,23 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Excluding only the last writer from approval, and keeping an approval across an edited review.
 
 **Companion.** `UAMS-Web/aether-listings-management#151`, `UAMS-Web/aether-listings-management#161`.
+
+## 2026-12-14: The Pest job runs a Windows leg, and no macOS leg (UAMS-Web/aether-listings-management#293)
+
+**Decision.** `ci.yml` passes `windows-jobs: pest` beside `linux-only: true`, so the Pest suite runs on Ubuntu and Windows and every other job on Ubuntu alone.
+
+**Why.** Windows and macOS are both supported development platforms, and a Windows-only failure has happened (a shared license-check cache lock, #126) that no Ubuntu run could show. Runner time on a public repository is not billed.
+
+**Rejected.** Linux only, which leaves a known class of failure to development machines. All three systems: no macOS-only failure is recorded.
+
+**Companion.** `UAMS-Web/aether-listings-management#294`.
+
+## 2026-12-14: The `statamic/cms` floor is `^6.43.2` (UAMS-Web/aether-listings-management#295)
+
+**Decision.** `composer.json` requires `statamic/cms` `^6.43.2`. The operator decided that every repository raises its floor to this release.
+
+**Why.** The versions in use are on the 6.43 line or later, so the older releases the constraint allowed were not being tested.
+
+**Rejected.** Keeping `^6.35`, which promises releases nothing runs.
+
+**Companion.** `UAMS-Web/aether-listings-management#295`.
