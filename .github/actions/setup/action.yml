@@ -19,7 +19,7 @@ runs:
       with:
         php-version: ${{ inputs.php-version }}
         coverage: ${{ inputs.coverage }}
-        # The Windows runner's PHP does not enable it, and the locked Flysystem packages require it.
+        # The Windows runner's PHP does not enable it, and locked packages require it.
         extensions: fileinfo
         tools: composer:v2
 
