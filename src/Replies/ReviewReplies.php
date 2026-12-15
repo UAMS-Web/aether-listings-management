@@ -298,6 +298,15 @@ final readonly class ReviewReplies
                     return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
                 }
 
+                // A review deleted since, even one stored again by now, is not the reading this change was asked for
+                $closed = $request === null ? null : $this->requests->closed($parts['location'], $parts['id']);
+
+                if ($closed !== null) {
+                    $why = $closed === ReplyHistory::REMOVED ? 'Google removed the review' : 'the review expired here';
+
+                    return new ReplyResult($action, ReplyStatus::Gone, 'After the queued '.$action->value.' was asked for, '.$why.', so it was not sent.');
+                }
+
                 if ($request !== null && ! $this->store->find($parts['location'], $parts['id']) instanceof StoredReview) {
                     return new ReplyResult($action, ReplyStatus::Gone, 'The review is no longer stored, because it expired or Google removed it, so the queued '.$action->value.' was not sent.');
                 }
@@ -321,7 +330,9 @@ final readonly class ReviewReplies
     {
         $became = match ($result->status) {
             ReplyStatus::Superseded => ReplyHistory::SUPERSEDED,
-            ReplyStatus::Gone, ReplyStatus::Blocked => ReplyHistory::CANCELED,
+            // A change dropped because the review was deleted says which way it went
+            ReplyStatus::Gone => $this->requests->closed($parts['location'], $parts['id']) ?? ReplyHistory::CANCELED,
+            ReplyStatus::Blocked => ReplyHistory::CANCELED,
             ReplyStatus::Refused, ReplyStatus::Unverified, ReplyStatus::Unavailable => ReplyHistory::FAILED,
             // A retry waiting for another turn has no outcome yet
             ReplyStatus::Busy => $result->retryIn === null ? ReplyHistory::CANCELED : null,

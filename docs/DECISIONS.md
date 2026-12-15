@@ -231,3 +231,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Excluding only the last writer from approval, and keeping an approval across an edited review.
 
 **Companion.** `UAMS-Web/aether-listings-management#151`, `UAMS-Web/aether-listings-management#161`.
+
+## 2026-12-15: A deleted review closes its reply work with a recorded reason, and its history is read by the entries recorded on it (UAMS-Web/aether-listings-management#188)
+
+**Decision.** When a review's last stored version expires, or Google says the review is gone, its unsent reply and its assignments are deleted and the reply history gains a step saying which of the two happened (`expired` or `removed`). A queued retry asked for before then is not sent, even where the review is stored again by the time it runs, and its history step carries the same reason; a change asked for after the review came back is sent as usual. Each history row names the location and provider entries its review belonged to, and the Control Panel lists the history of deleted reviews to users whose current scope covers the entries on the review's latest row. Rows recorded before the entries were kept, for a review already gone, name none, and only users no scope limits see them.
+
+**Why.** The history is the only record left once the review goes (#161), so it has to say why work stopped and stay readable by the right people. Deciding access by the entries recorded on the row needs no call to Google and no copy of the review, and applies the scope the user has today.
+
+**Rejected.** Keeping the review, or a reduced copy of it, to show the history against, which the retention limit (#182) forbids. Asking Google which entry a deleted review's location belongs to on every page load. Showing history with no recorded entries to every reader of reviews.
+
+**Companion.** `UAMS-Web/aether-listings-management#188`.

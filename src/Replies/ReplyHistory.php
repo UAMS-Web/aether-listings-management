@@ -10,12 +10,14 @@ use Statamic\Facades\Addon;
 use Throwable;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyHistoryRecord;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewVersionRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
 
 /**
  * The audit of replies: one row for each step a reply takes, with the text at that moment. Rows are
  * only ever added, hold nothing a reviewer wrote, and stay when the review is deleted. They are kept
- * until someone sets how long to keep them.
+ * until someone sets how long to keep them. Each row names the entries its review belonged to, which
+ * decides who may read it once the review is gone.
  */
 final class ReplyHistory
 {
@@ -37,8 +39,18 @@ final class ReplyHistory
     /** Google did not take the change, or could not be reached to say. */
     public const string FAILED = 'failed';
 
+    /** The review's last stored copy reached the retention limit and was deleted here. Google may still show it. */
+    public const string EXPIRED = 'expired';
+
+    /** Google said the review no longer exists, so it was deleted here. */
+    public const string REMOVED = 'removed';
+
+    /** Whether the rows name their review's entries, once asked. */
+    private ?bool $locates = null;
+
     /**
-     * Add a row.
+     * Add a row. It takes the entries of the review's latest stored version, or of its last row where
+     * none is stored, so the row is shown to those the review was shown to.
      *
      * @param  ?string  $comment  The reply's text, null where none is held.
      * @param  ?string  $from  The state before, null where there was no reply.
@@ -47,7 +59,7 @@ final class ReplyHistory
      */
     public function record(string $location, string $reviewId, ?string $comment, ?string $from, string $to, ?string $by, ?int $version = null): void
     {
-        ReplyHistoryRecord::query()->create([
+        $row = [
             'location' => $location,
             'review_id' => $reviewId,
             'comment' => $comment,
@@ -56,7 +68,50 @@ final class ReplyHistory
             'changed_by' => $by,
             'version' => $version,
             'changed_at' => Timestamps::column(DateTimeImmutable::createFromInterface(Date::now())),
-        ]);
+        ];
+
+        // A site that has not migrated for the entries still records, and the purge that records as it goes still runs
+        if ($this->locates()) {
+            [$row['location_entry_id'], $row['provider_entry_id']] = $this->entries($location, $reviewId);
+        }
+
+        ReplyHistoryRecord::query()->create($row);
+    }
+
+    /**
+     * Whether the rows name their review's entries, which they do not until the site has migrated.
+     */
+    public function locates(): bool
+    {
+        if ($this->locates === null) {
+            $record = new ReplyHistoryRecord;
+            $this->locates = $record->getConnection()->getSchemaBuilder()->hasColumn($record->getTable(), 'location_entry_id');
+        }
+
+        return $this->locates;
+    }
+
+    /**
+     * Whether a review's reply has taken any step.
+     */
+    public function has(string $location, string $reviewId): bool
+    {
+        return $this->kept() && ReplyHistoryRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->exists();
+    }
+
+    /**
+     * The location and provider entries a row about this review is shown by.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function entries(string $location, string $reviewId): array
+    {
+        $where = ['location' => $location, 'review_id' => $reviewId];
+        $from = ReviewVersionRecord::query()->where($where)->orderByDesc('review_updated_at')->orderByDesc('review_updated_nanos')->first()
+            ?? ReplyHistoryRecord::query()->where($where)->orderByDesc('id')->first();
+        $entry = static fn (string $column): ?string => Values::str($from?->getAttribute($column)) ?: null;
+
+        return [$entry('location_entry_id'), $entry('provider_entry_id')];
     }
 
     /**

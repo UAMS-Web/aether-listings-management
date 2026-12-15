@@ -29,6 +29,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyState;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyTemplates;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
+use UAMSWeb\Aether\People\ListingsManagement\Reviews\ClosedReviewHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewAssignments;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewFilters;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ReviewList;
@@ -103,6 +104,29 @@ final class ReviewsController extends CpController
             'approveUrl' => cp_route('listings-management.reviews.approve'),
             'rejectUrl' => cp_route('listings-management.reviews.reject'),
             'sendUrl' => cp_route('listings-management.reviews.send'),
+            'historyUrl' => cp_route('listings-management.reviews.history'),
+        ]);
+    }
+
+    /**
+     * The reply history of reviews no longer stored, for those who could see the review now. It shows the
+     * steps only: the review, its reviewer and its earlier versions are not kept to show.
+     */
+    public function history(Request $request, ClosedReviewHistory $history, Access $access): Response
+    {
+        $user = $this->user();
+        $unconfigured = $access->isUnconfigured($user);
+        $list = $unconfigured ? null : $history->page($user, (int) Values::str($request->query('page')));
+
+        if ($list !== null) {
+            $list['rows'] = array_map(fn (array $row): array => [...$row, 'steps' => $this->named($row['steps'])], $list['rows']);
+        }
+
+        return Inertia::render('listings-management::ReviewHistory', [
+            'unconfigured' => $unconfigured,
+            'list' => $list,
+            'url' => cp_route('listings-management.reviews.history'),
+            'reviewsUrl' => cp_route('listings-management.reviews'),
         ]);
     }
 
@@ -388,7 +412,18 @@ final class ReviewsController extends CpController
     {
         $steps = $history->of(Values::str($row['location'] ?? null), Values::str($row['reviewId'] ?? null));
 
-        return $steps === [] ? $row : [...$row, 'history' => array_map(fn (array $step): array => [...$step, 'by' => $this->userName($step['by']), 'at' => substr($step['at'], 0, 16)], $steps)];
+        return $steps === [] ? $row : [...$row, 'history' => $this->named($steps)];
+    }
+
+    /**
+     * History steps as a page shows them: the user named and the time to the minute.
+     *
+     * @param  list<array{comment: ?string, from: ?string, to: string, by: ?string, at: string, version: ?int}>  $steps
+     * @return list<array{comment: ?string, from: ?string, to: string, by: ?string, at: string, version: ?int}>
+     */
+    private function named(array $steps): array
+    {
+        return array_map(fn (array $step): array => [...$step, 'by' => $this->userName($step['by']), 'at' => substr($step['at'], 0, 16)], $steps);
     }
 
     private function userName(?string $id): ?string

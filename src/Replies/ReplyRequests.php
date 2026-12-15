@@ -41,7 +41,42 @@ final class ReplyRequests
 
         Cache::put(self::key($review), $number, self::KEEP_SECONDS);
 
+        // A change asked for after the review came back is about the review as it is now
+        $parts = ReviewReplies::parts($review);
+
+        if ($parts !== null) {
+            Cache::forget(self::closedKey($parts['location'], $parts['id']));
+        }
+
         return $number;
+    }
+
+    /**
+     * Note that a review was deleted here, so no retry queued before then is sent, even where the review
+     * is stored again by the time it runs. The next change asked for clears the note.
+     *
+     * Kept by location and review id, which is all a deleted review is known by: no account is needed.
+     *
+     * @param  string  $location  The location resource name.
+     * @param  string  $reviewId  Google's id for the review.
+     * @param  string  $reason  `ReplyHistory::EXPIRED` or `ReplyHistory::REMOVED`.
+     */
+    public function close(string $location, string $reviewId, string $reason): void
+    {
+        Cache::put(self::closedKey($location, $reviewId), $reason, self::KEEP_SECONDS);
+    }
+
+    /**
+     * Why a review was deleted here since the last change to its reply was asked for, or null where it was not.
+     *
+     * @param  string  $location  The location resource name.
+     * @param  string  $reviewId  Google's id for the review.
+     */
+    public function closed(string $location, string $reviewId): ?string
+    {
+        $reason = Cache::get(self::closedKey($location, $reviewId));
+
+        return is_string($reason) ? $reason : null;
     }
 
     /**
@@ -96,6 +131,11 @@ final class ReplyRequests
     private static function writtenKey(string $review): string
     {
         return 'listings-management:reply-written:'.sha1($review);
+    }
+
+    private static function closedKey(string $location, string $reviewId): string
+    {
+        return 'listings-management:reply-closed:'.sha1($location.'/reviews/'.$reviewId);
     }
 
     private static function key(string $review): string

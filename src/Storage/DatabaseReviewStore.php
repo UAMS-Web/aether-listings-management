@@ -9,6 +9,8 @@ use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyCloseout;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
@@ -23,7 +25,11 @@ final class DatabaseReviewStore implements ReviewStore
     /** How many times a change is tried where the database reports a deadlock. */
     private const int ATTEMPTS = 3;
 
-    public function __construct(private readonly RetentionPolicy $retention) {}
+    /**
+     * @param  RetentionPolicy  $retention  How long a copy is kept.
+     * @param  ReplyCloseout  $closeout  Closes the reply work of a review as its last version is deleted.
+     */
+    public function __construct(private readonly RetentionPolicy $retention, private readonly ReplyCloseout $closeout = new ReplyCloseout) {}
 
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
@@ -218,15 +224,22 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function delete(string $location, string $reviewId): void
     {
-        ReviewVersionRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
-        ReviewStateRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+        $where = ['location' => $location, 'review_id' => $reviewId];
 
-        if ($this->keepsDrafts()) {
-            ReplyDraftRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+        // Only Google's word that the review is gone deletes it, so its reply work closes as removed
+        if (ReviewVersionRecord::query()->where($where)->exists()) {
+            $this->closeout->close($location, $reviewId, ReplyHistory::REMOVED);
+        }
+
+        ReviewVersionRecord::query()->where($where)->delete();
+        ReviewStateRecord::query()->where($where)->delete();
+
+        if (ReplyDraftRecord::kept()) {
+            ReplyDraftRecord::query()->where($where)->delete();
         }
 
         if (ReviewAssignmentRecord::kept()) {
-            ReviewAssignmentRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+            ReviewAssignmentRecord::query()->where($where)->delete();
         }
     }
 
@@ -249,6 +262,14 @@ final class DatabaseReviewStore implements ReviewStore
                         'hash' => CopyHash::review($this->review($row->getAttributes())),
                         'purged_at' => Timestamps::column($now),
                     ]);
+
+                    // The last version takes the review's reply work with it, closed while the review still names its entries
+                    $where = ['location' => $row->getAttribute('location'), 'review_id' => $row->getAttribute('review_id')];
+
+                    if (ReviewVersionRecord::query()->where($where)->count() === 1) {
+                        $this->closeout->close(Values::str($where['location']), Values::str($where['review_id']), ReplyHistory::EXPIRED);
+                    }
+
                     $row->delete();
                 });
                 $count++;
@@ -276,7 +297,7 @@ final class DatabaseReviewStore implements ReviewStore
         }, self::ATTEMPTS);
 
         // An unsent reply is about a review, so it goes when the last version of the review does
-        if ($this->keepsDrafts()) {
+        if (ReplyDraftRecord::kept()) {
             ReplyDraftRecord::query()
                 ->whereNotExists(function (Builder $versions): void {
                     $versions->from('listings_review_versions')
@@ -298,17 +319,6 @@ final class DatabaseReviewStore implements ReviewStore
         }
 
         return $count;
-    }
-
-    /**
-     * Whether the drafts table is there. A site that switched reviews off before upgrading
-     * never ran its migration, and still has its stored reviews purged.
-     */
-    private function keepsDrafts(): bool
-    {
-        $record = new ReplyDraftRecord;
-
-        return $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable());
     }
 
     /**
