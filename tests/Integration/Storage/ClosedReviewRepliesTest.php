@@ -35,6 +35,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyStatus;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\RetryReviewReply;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReviewReplies;
 use UAMSWeb\Aether\People\ListingsManagement\Reviews\ClosedReviewHistory;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\DatabaseReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyHistoryRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
@@ -51,7 +52,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\Gateways;
  *
  * @command  vendor/bin/pest tests/Integration/Storage/ClosedReviewRepliesTest.php
  */
-covers(ReplyCloseout::class, ClosedReviewHistory::class, ReplyHistory::class, ReplyRequests::class, ReviewReplies::class, DatabaseReviewStore::class, ReviewsController::class);
+covers(ReplyCloseout::class, ClosedReviewHistory::class, ReplyHistory::class, ReplyRequests::class, ReviewReplies::class, DatabaseReviewStore::class, ReviewsController::class, ServiceProvider::class);
 
 const CLOSED_REVIEW = 'accounts/1/locations/2/reviews/r1';
 
@@ -632,4 +633,41 @@ it('records no reason for a review with nothing on record, whatever other review
     closingStore()->delete('locations/2', 'r1');
 
     expect(closedSteps())->toBe([]);
+});
+
+it('gives the history page its links, and each step its person and its minute', function (): void {
+    ReplyHistoryRecord::query()->insert([
+        ['location' => 'locations/2', 'review_id' => 'r1', 'comment' => 'Thank you', 'to_state' => 'draft', 'changed_by' => 'gone', 'changed_at' => '2026-01-01 10:15:42'],
+        ['location' => 'locations/2', 'review_id' => 'r1', 'comment' => null, 'to_state' => 'removed', 'changed_by' => null, 'changed_at' => '2026-01-02 08:05:09'],
+    ]);
+    historyReader(null);
+
+    $props = closedHistoryPage();
+    $steps = Values::arr(Values::arr(Values::arr(Values::arr($props['list'])['rows'])[0])['steps']);
+
+    expect($props['unconfigured'])->toBeFalse()
+        ->and($props['url'])->toBe(cp_route('listings-management.reviews.history'))
+        ->and($props['reviewsUrl'])->toBe(cp_route('listings-management.reviews'))
+        ->and(array_map(static fn (mixed $step): array => [Values::arr($step)['by'], Values::arr($step)['at']], $steps))->toBe([['gone', '2026-01-01 10:15'], [null, '2026-01-02 08:05']]);
+});
+
+it('says the access is not set up, and lists nothing, on a site that binds no scope', function (): void {
+    inProgressReply(closingReview());
+    closingStore()->delete('locations/2', 'r1');
+    historyReader(['west']);
+    app()->offsetUnset(EntryScope::class);
+
+    $props = closedHistoryPage();
+
+    expect($props['unconfigured'])->toBeTrue()
+        ->and($props['list'])->toBeNull();
+});
+
+it('links the history from the reviews page, and routes it to its own action', function (): void {
+    historyReader(null);
+
+    $page = Values::arr(test()->get(Values::str(cp_route('listings-management.reviews')), ['X-Inertia' => 'true'])->assertOk()->json());
+
+    expect(Values::arr($page['props'] ?? null)['historyUrl'] ?? null)->toBe(cp_route('listings-management.reviews.history'))
+        ->and(app('router')->getRoutes()->getByName('statamic.cp.listings-management.reviews.history')?->getActionName())->toBe(ReviewsController::class.'@history');
 });
