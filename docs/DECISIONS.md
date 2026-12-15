@@ -261,3 +261,13 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Keeping `^6.35`, which promises releases nothing runs.
 
 **Companion.** `UAMS-Web/aether-listings-management#295`.
+
+## 2026-12-15: A reply missing from two import runs is deleted, with a history row (UAMS-Web/aether-listings-management#311)
+
+**Decision.** A list read that has no reply for a review whose stored copy has one clears the stored reply and adds a `deleted` history row with no user, under two guards. The missing reply must be confirmed by a read in a later import run than the first miss. And the reply's newest history row must be older than the add-on's own send wait window. The sweep does not settle, so only an import confirms a deletion. The window is set from a measurement of how long Google's list lags behind a send, taken during the build (#314).
+
+**Why.** A reply deleted in Google's own tools otherwise stays shown as live, and its history ends at "Sent to Google".
+
+**Rejected.** Leaving the stored reply in place, which keeps that gap. Keeping the reply and only marking it not found on Google, which is reversible but leaves the history gap and gives half an answer.
+
+**Companion.** `UAMS-Web/aether-listings-management#314`.
