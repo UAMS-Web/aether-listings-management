@@ -271,3 +271,15 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Recording inside `ReviewStore::save()`, which the add-on's own read-back also calls, so every send would need a way to say it was not a change from Google. Recording a rejection on a single read that disagrees with the held state, which the store treats as unsettled. Recording a reply deleted in Google's own tools, which no read can detect while a read with no reply leaves the stored one. Matching the newest row's text whatever its step, which missed a reply pasted on Google after an unsent or unconfirmed one with the same text.
 
 **Companion.** `UAMS-Web/aether-listings-management#267`.
+
+## 2026-12-15: The send window for a reply missing from Google is one hour, unmeasured (UAMS-Web/aether-listings-management#314)
+
+**Decision.** `ReplyChanges::SEND_WINDOW_SECONDS` is 3600. A reply missing from an import's list read is cleared only when a read in a later import run also misses it and the reply's newest history row is older than this window. The window is a cautious value chosen without a measurement: no live send was made to measure how long Google's list lags behind one, and a send to a real listing needs the operator's approval.
+
+**Why.** Keeping a reply that is already gone costs a later import run one more pass, while clearing one that is still live loses the stored copy of a public reply. With the lag unmeasured, the window errs toward keeping.
+
+**Rejected.** A window of the add-on's own send wait (15 seconds), which is the wait for a lock, not a bound on Google's lag. Measuring first with a live send, which was not approved.
+
+**Residual.** The real lag is unmeasured. A measurement can only shorten the window, and #317 holds it.
+
+**Companion.** `UAMS-Web/aether-listings-management#314`, after the decision of `UAMS-Web/aether-listings-management#311`.

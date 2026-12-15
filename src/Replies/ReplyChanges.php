@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
 
 use Closure;
+use DateTimeImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Throwable;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyMissRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
+use UAMSWeb\Aether\People\ListingsManagement\Storage\Timestamps;
 
 /**
  * The reply history's record of what happened to a reply on Google's side: a reply edited or added in
@@ -31,6 +36,13 @@ final readonly class ReplyChanges
     private const array LIVE = [ReplyState::Posted->value, ReplyHistory::CHANGED, ReplyHistory::REJECTED];
 
     /**
+     * The seconds after a reply's newest history row during which a read with no reply clears nothing, so
+     * a send Google's list has not caught up with is not taken for a deletion. Not measured: how long
+     * the list lags behind a send is unknown, so the window is set cautiously long.
+     */
+    public const int SEND_WINDOW_SECONDS = 3600;
+
+    /**
      * @param  ReplyHistory  $history  Where the rows go.
      * @param  int  $lockWait  The seconds a read waits for a send to the same review to finish.
      */
@@ -46,8 +58,9 @@ final readonly class ReplyChanges
      * @param  string  $account  The account group the review was read from, `accounts/1`.
      * @param  StoredReview  $fresh  The review as read.
      * @param  Closure(?StoredReview): bool  $save  Stores it, given the review as stored before, answering false where it was not stored.
+     * @param  ?int  $run  The listing's row in the import run that read it, or null for a read that never confirms a deletion.
      */
-    public function saved(ReviewStore $store, string $account, StoredReview $fresh, Closure $save): bool
+    public function saved(ReviewStore $store, string $account, StoredReview $fresh, Closure $save, ?int $run = null): bool
     {
         try {
             // The lock's lifetime only matters when a process dies holding it, which no test can wait out
@@ -56,14 +69,19 @@ final readonly class ReplyChanges
 
             /** @var bool $stored */
             $stored = Cache::lock(ReplyRequests::lockKey($account.'/'.$fresh->location.'/reviews/'.$fresh->reviewId), $lifetime)
-                ->block($this->lockWait, function () use ($store, $fresh, $save): bool {
+                ->block($this->lockWait, function () use ($store, $fresh, $save, $run): bool {
                     $held = $store->find($fresh->location, $fresh->reviewId);
 
                     if (! $save($held)) {
                         return false;
                     }
 
-                    $this->noted($held, $store->find($fresh->location, $fresh->reviewId));
+                    $stored = $store->find($fresh->location, $fresh->reviewId);
+                    $this->noted($held, $stored);
+
+                    if ($run !== null) {
+                        $this->missed($store, $fresh, $stored, $run);
+                    }
 
                     return true;
                 });
@@ -119,6 +137,62 @@ final readonly class ReplyChanges
             if ($rejected && (! $known || $last['to'] !== ReplyHistory::REJECTED)) {
                 $this->history->record($stored->location, $stored->reviewId, $stored->replyComment, ReplyState::Posted->value, ReplyHistory::REJECTED, null);
             }
+        } catch (Throwable $throwable) {
+            report($throwable);
+        }
+    }
+
+    /**
+     * Note a stored reply that a read of an import left out, and clear it once a read in a later run
+     * leaves it out too. A read that returns the reply forgets the note. Nothing is cleared while the
+     * reply's newest history row is inside the send window, and the note stays for the next run. A
+     * failure here is reported and never stops the read.
+     *
+     * @param  StoredReview  $fresh  The review as read.
+     * @param  ?StoredReview  $stored  The review as stored after the read.
+     * @param  int  $run  The listing's row in this import run.
+     */
+    private function missed(ReviewStore $store, StoredReview $fresh, ?StoredReview $stored, int $run): void
+    {
+        try {
+            if (! ReplyMissRecord::kept()) {
+                return;
+            }
+
+            $where = ['location' => $fresh->location, 'review_id' => $fresh->reviewId];
+
+            // Nothing left to clear: the read brought the reply, or no reply is stored
+            if ($fresh->replyComment !== null || ! $stored instanceof StoredReview || $stored->replyComment === null) {
+                ReplyMissRecord::query()->where($where)->delete();
+
+                return;
+            }
+
+            $note = ReplyMissRecord::query()->where($where)->first();
+
+            if ($note === null) {
+                ReplyMissRecord::query()->create($where + ['import_id' => $run, 'missed_at' => Timestamps::column(DateTimeImmutable::createFromInterface(Date::now()))]);
+
+                return;
+            }
+
+            // The same run reading the review again confirms nothing
+            if ((int) Values::str($note->getAttribute('import_id')) === $run) {
+                return;
+            }
+
+            $last = $this->history->kept() ? $this->history->last($stored->location, $stored->reviewId) : null;
+
+            if ($last !== null && $last['at']->getTimestamp() > Date::now()->getTimestamp() - self::SEND_WINDOW_SECONDS) {
+                return;
+            }
+
+            if ($this->history->kept()) {
+                $this->history->record($stored->location, $stored->reviewId, $stored->replyComment, ReplyState::Posted->value, ReplyHistory::DELETED, null);
+            }
+
+            $store->deleteReply($stored->location, $stored->reviewId, DateTimeImmutable::createFromInterface(Date::now()), $stored);
+            ReplyMissRecord::query()->where($where)->delete();
         } catch (Throwable $throwable) {
             report($throwable);
         }

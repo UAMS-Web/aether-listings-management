@@ -6,6 +6,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
@@ -197,19 +198,24 @@ test('a site that has not migrated the history stores the read and records nothi
 
 test('the newest step is read from the history, or none where there is none', function (): void {
     $history = new ReplyHistory;
+    Date::setTestNow('2026-06-01 12:00:00');
 
     expect($history->last('locations/1', 'r1'))->toBeNull();
 
     $history->record('locations/1', 'r1', 'One', null, 'draft', 'Ann');
     $history->record('locations/1', 'r1', null, 'posted', 'deleted', 'Ann');
 
-    expect($history->last('locations/1', 'r1'))->toBe(['comment' => null, 'to' => 'deleted']);
+    $last = array_map(static fn (mixed $value): mixed => $value instanceof DateTimeImmutable ? $value->format('Y-m-d H:i:s') : $value, $history->last('locations/1', 'r1') ?? []);
+
+    expect($last)->toBe(['comment' => null, 'to' => 'deleted', 'at' => '2026-06-01 12:00:00']);
 
     // Another review's rows, at the same location and under the same id elsewhere, are not this one's
     $history->record('locations/1', 'r2', 'Other', null, 'draft', 'Ann');
     $history->record('locations/2', 'r1', 'Elsewhere', null, 'draft', 'Ann');
 
-    expect($history->last('locations/1', 'r1'))->toBe(['comment' => null, 'to' => 'deleted']);
+    expect(array_column([$history->last('locations/1', 'r1') ?? []], 'to'))->toBe(['deleted']);
+
+    Date::setTestNow();
 });
 
 test('a rejected reply edited on Google and rejected again adds both rows', function (): void {
