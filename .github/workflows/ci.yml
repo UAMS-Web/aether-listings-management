@@ -20,8 +20,8 @@ name: CI
 # - The chain's checks report as `checks / <job name> (<operating system>)`.
 # - The weekly `schedule:` trigger runs the full mutation pass. On a `schedule` or `workflow_dispatch`
 #   event the chain's `mutate` job mutates everything `composer mutate` covers, under the chain's
-#   `mutate-full-timeout-minutes` (default 180, left unset here), while a pull request or a push keeps
-#   the 45-minute cap and mutates only the changed files. The scheduled run catches decay that no pull
+#   `mutate-full-timeout-minutes` (default 180, left unset here), while a pull request or a push
+#   mutates only the changed files under `mutate-timeout-minutes` (120 here, below). The scheduled run catches decay that no pull
 #   request touches, such as a dependency or tooling change. GitHub runs a schedule from the default
 #   branch's copy of this file.
 #
@@ -82,6 +82,10 @@ jobs:
       # A pull request mutates the whole of every changed file, and a serial run of a large change does
       # not finish inside the job's cap. The pest-plugin-mutate patches score parallel mutants correctly
       mutate-parallel: true
+      # The pull-request cap. `mutate-shards` does not help here: the chain runs a pull request's
+      # changed files in one job whatever it is set to. The default 45 minutes (40 for the run step)
+      # did not finish the 1211 mutants of eight changed files in #297.
+      mutate-timeout-minutes: 120
 
   # The chain checks the emoji sweep; it does not check the decision log.
   decision-log:
