@@ -48,7 +48,7 @@ it('lists one Listings Management item, with the four screens as its children, f
                 ['Listings Sync', screenUrl('settings'), 'sync', 'manage listing sync'],
                 ['Listings Sync Log', screenUrl('activity'), 'file-content-list', 'manage listing sync'],
                 ['Listings Reviews', screenUrl('reviews'), 'mail', 'view reviews'],
-                ['Listings Statistics', screenUrl('performance'), 'charts', 'view performance metrics'],
+                ['Listings Statistics', screenUrl('performance'), 'chart-monitoring-indicator', 'view performance metrics'],
             ],
         ],
     ]);
@@ -83,7 +83,7 @@ it('opens a landing screen that lists each screen the user may open, once, with 
     expect(landingScreens())->toBe([
         ['title' => 'Listings Sync', 'description' => 'Choose how each silo syncs, and queue a run.', 'icon' => 'sync', 'url' => screenUrl('settings')],
         ['title' => 'Listings Sync Log', 'description' => 'What each run did, and the listings that need attention.', 'icon' => 'file-content-list', 'url' => screenUrl('activity')],
-        ['title' => 'Listings Statistics', 'description' => 'Impressions and actions for your listings.', 'icon' => 'charts', 'url' => screenUrl('performance')],
+        ['title' => 'Listings Statistics', 'description' => 'Impressions and actions for your listings.', 'icon' => 'chart-monitoring-indicator', 'url' => screenUrl('performance')],
     ]);
 });
 

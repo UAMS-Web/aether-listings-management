@@ -33,7 +33,7 @@ final class Screens
         'settings' => ['title' => 'Listings Sync', 'description' => 'Choose how each silo syncs, and queue a run.', 'icon' => 'sync', 'permission' => Permissions::MANAGE_SYNC],
         'activity' => ['title' => 'Listings Sync Log', 'description' => 'What each run did, and the listings that need attention.', 'icon' => 'file-content-list', 'permission' => Permissions::MANAGE_SYNC],
         'reviews' => ['title' => 'Listings Reviews', 'description' => 'Read, assign and reply to the reviews of your listings.', 'icon' => 'mail', 'permission' => 'view reviews'],
-        'performance' => ['title' => 'Listings Statistics', 'description' => 'Impressions and actions for your listings.', 'icon' => 'charts', 'permission' => 'view performance metrics'],
+        'performance' => ['title' => 'Listings Statistics', 'description' => 'Impressions and actions for your listings.', 'icon' => 'chart-monitoring-indicator', 'permission' => 'view performance metrics'],
     ];
 
     /**

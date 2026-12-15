@@ -106,7 +106,7 @@ const measureLabels = computed(() => (props.report?.measures ?? []).map((measure
 <template>
     <Head title="Listings Statistics" />
 
-    <Header title="Listings Statistics" icon="charts">
+    <Header title="Listings Statistics" icon="chart-monitoring-indicator">
         <Button v-if="exportUrl" :href="exportUrl" text="Export CSV" />
     </Header>
 
