@@ -51,12 +51,7 @@
         {
             // PHP-Parser token and Rector constant names the guard script matches by name.
             "filename": "**/scripts/check-parallel-safe-tests.php",
-            "words": ["ENCAPSED", "NULLSAFE", "VARARG"]
-        },
-        {
-            // A Composer package named in a comment, and a newline escape that abuts a word in a string.
-            "filename": "**/scripts/check-slowest-class.php",
-            "words": ["mitydigital", "sitemapamic", "nparatest"]
+            "words": ["ENCAPSED", "NULLSAFE"]
         },
         {
             // A product name in a recorded decision.

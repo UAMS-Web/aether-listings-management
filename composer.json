@@ -57,7 +57,7 @@
     ],
     "require": {
         "php": "^8.4",
-        "statamic/cms": "^6.35"
+        "statamic/cms": "^6.43.2"
     },
     "suggest": {
         "uams-web/aether-people": "Provides the people collection and the clinical provider layer whose entries the listing sync reads."
@@ -106,23 +106,25 @@
         "test:tia": "pest --tia --locally",
         "test:serial": "pest --testsuite=Unit,Integration",
         "stan": "phpstan analyse --no-progress --memory-limit=2G",
-        "test:mutate-ignore": "@php scripts/check-mutate-ignore.php",
+        "test:mutate-ignore": "@php .claude/skills/pest-testing/scripts/check-mutate-ignore.php",
         "test:parallel-safe": "@php scripts/check-parallel-safe-tests.php",
-    "test:patches-registered": "node .claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs",
+        "test:symbols": "@php .claude/skills/pest-testing/scripts/check-global-test-symbols.php tests",
+        "test:patches-registered": "node .claude/skills/upstream-patch-lifecycle/scripts/check-registered-patches.mjs",
         "test:bands": [
-            "@php scripts/check-skip-baseline.php --report=junit-parallel.xml --band=parallel",
-            "@php scripts/check-slowest-class.php --report=junit-parallel.xml --band=parallel"
+            "@php .claude/skills/pest-testing/scripts/check-skip-baseline.php --report=junit-parallel.xml --baseline=tests/skip-baseline.json --band=parallel",
+            "@php .claude/skills/pest-testing/scripts/check-slowest-class.php --report=junit-parallel.xml --share-ceiling=25 --ceiling=900 --band=parallel"
         ],
         "test:scripts": [
-            "node scripts/check-no-emoji.mjs",
-            "node scripts/check-decision-log-order.mjs",
+            "node .claude/skills/writing-comments/scripts/check-no-emoji.mjs",
+            "node .claude/skills/decision-log/scripts/check-decision-log-order.mjs",
             "npm run test:scripts"
         ],
         "ci": [
             "@test:scripts",
             "@test:mutate-ignore",
             "@test:parallel-safe",
-      "@test:patches-registered",
+            "@test:symbols",
+            "@test:patches-registered",
             "@test:pint",
             "@test:refactor",
             "@stan",
