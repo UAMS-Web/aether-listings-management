@@ -1696,13 +1696,13 @@ test('a reply Google took is not reported as failed where its row cannot be writ
     Exceptions::assertReported(QueryException::class);
 });
 
-test('the history stays when the review is deleted', function (): void {
+test('the history stays when the review is deleted, and says why its unsent reply stopped', function (): void {
     onPage('r1');
     new ReplyApproval()->save(stored_review(), 'Thank you', 0, 'writer');
 
     app(ReviewStore::class)->delete('locations/2', 'r1');
 
-    expect(steps_of())->toBe(['none>draft writer: Thank you']);
+    expect(steps_of())->toBe(['none>draft writer: Thank you', 'draft>removed nobody: Thank you']);
 });
 
 test('a row on the page carries its history to those who may read the review', function (): void {

@@ -392,6 +392,13 @@ describe('reply templates on the reviews page', () => {
         expect(page().find('a').exists()).toBe(false);
         expect(page({ templatesUrl: '/reviews/templates' }).get('a').attributes('href')).toBe('/reviews/templates');
     });
+
+    it('links the reply history of deleted reviews', () => {
+        const link = page({ historyUrl: '/reviews/history' }).get('a');
+
+        expect(link.attributes('href')).toBe('/reviews/history');
+        expect(link.text()).toBe('Reply history of deleted reviews');
+    });
 });
 
 describe('the history of a reply', () => {
@@ -408,6 +415,8 @@ describe('the history of a reply', () => {
         ['approved', 'posted', 'Sent to Google'],
         [null, 'rejected', 'Sent, then rejected by Google'],
         ['posted', 'deleted', 'Deleted from Google'],
+        ['submitted', 'expired', 'Closed when the review expired here'],
+        [null, 'removed', 'Closed when Google removed the review'],
     ])('describes the step from %s to %s', (from, to, words) => {
         expect(shown([step(from, to)]).get('[data-history] li').text()).toContain(`${words} by Ann on 2026-03-20 10:00 UTC.`);
     });

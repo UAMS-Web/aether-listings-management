@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
 
 /**
@@ -43,8 +44,51 @@ it('keeps the number and the lock under names made from the review', function ()
     $requests = new ReplyRequests;
     $number = $requests->begin($review);
 
-    expect(Cache::get('listings-management:reply-request:'.sha1($review)))->toBe($number)
+    // The number by location and review id, which a deletion also knows; the lock by the whole name
+    expect(Cache::get('listings-management:reply-request:'.sha1('locations/2/reviews/a')))->toBe($number)
         ->and(ReplyRequests::lockKey($review))->toBe('listings-management:reply-lock:'.sha1($review));
+});
+
+it('numbers a name that is no review under the name itself', function (): void {
+    $number = new ReplyRequests()->begin('not a review');
+
+    expect(Cache::get('listings-management:reply-request:'.sha1('not a review')))->toBe($number);
+});
+
+it('holds a deletion in the place of the number, so no change asked for before it is current', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    $requests = new ReplyRequests;
+    $number = $requests->begin($review);
+
+    $requests->close('locations/2', 'a', ReplyHistory::REMOVED);
+
+    expect($requests->closed($review))->toBe(ReplyHistory::REMOVED)
+        ->and($requests->isCurrent($review, $number))->toBeFalse()
+        ->and($requests->closed('accounts/1/locations/2/reviews/b'))->toBeNull();
+
+    $later = $requests->begin($review);
+
+    expect($requests->closed($review))->toBeNull()
+        ->and($requests->isCurrent($review, $later))->toBeTrue();
+});
+
+it('reads no reason from a number, nor from a word that is none', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    $requests = new ReplyRequests;
+    $requests->begin($review);
+
+    expect($requests->closed($review))->toBeNull();
+
+    Cache::put('listings-management:reply-request:'.sha1('locations/2/reviews/a'), 'canceled');
+
+    expect($requests->closed($review))->toBeNull();
+});
+
+it('reads a number kept under the whole name before the number moved as no current one', function (): void {
+    $review = 'accounts/1/locations/2/reviews/a';
+    Cache::put('listings-management:reply-request:'.sha1($review), 7);
+
+    expect(new ReplyRequests()->isCurrent($review, 7))->toBeFalse();
 });
 
 it('keeps the number for thirty days, so a waiting retry never outlives it', function (): void {

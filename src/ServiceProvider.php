@@ -236,6 +236,7 @@ class ServiceProvider extends AddonServiceProvider
                 Route::post('reviews/approve', [ReviewsController::class, 'approveDraft'])->name('reviews.approve');
                 Route::post('reviews/reject', [ReviewsController::class, 'rejectDraft'])->name('reviews.reject');
                 Route::post('reviews/send', [ReviewsController::class, 'sendDraft'])->name('reviews.send');
+                Route::get('reviews/history', [ReviewsController::class, 'history'])->name('reviews.history');
                 Route::get('reviews/templates', [ReplyTemplatesController::class, 'index'])->name('reviews.templates');
                 Route::post('reviews/templates', [ReplyTemplatesController::class, 'save'])->name('reviews.templates.save');
                 Route::post('reviews/templates/delete', [ReplyTemplatesController::class, 'delete'])->name('reviews.templates.delete');

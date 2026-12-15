@@ -70,7 +70,8 @@ interface ReviewStore
     public function saveState(string $location, string $reviewId, ReviewState $state): bool;
 
     /**
-     * Delete a review: every version, the reviewer fields and its state.
+     * Delete a review: every version, the reviewer fields and its state. Called once Google says the
+     * review is gone; the work on its reply closes as removed (see `Replies\ReplyCloseout`).
      *
      * @param  string  $location  The location resource name.
      * @param  string  $reviewId  Google's id for the review.
@@ -109,7 +110,9 @@ interface ReviewStore
 
     /**
      * Delete the versions stored longer than the retention limit allows, and the
-     * state of any review with no version left. Does nothing with no limit.
+     * state of any review with no version left. Does nothing with no limit. The
+     * work on the reply of a review with no version left closes as expired (see
+     * `Replies\ReplyCloseout`).
      *
      * @param  DateTimeImmutable  $now  When the purge runs.
      * @return int How many versions were deleted.
