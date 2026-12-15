@@ -51,7 +51,7 @@ final class SignedIn
     /**
      * The top-level Tools items the add-on builds for the signed-in user, each with its children.
      *
-     * @return array<string, array{url: string, icon: ?string, children: list<array{0: string, 1: string, 2: ?string, 3: ?string}>}>
+     * @return array<string, array{section: string, url: string, icon: ?string, children: list<array{string, string, ?string, ?string}>}>
      */
     public static function navigation(): array
     {
@@ -77,13 +77,21 @@ final class SignedIn
 
             foreach ($item->children() instanceof Collection ? $item->children()->all() : [] as $child) {
                 if ($child instanceof NavItem) {
-                    $children[] = [Values::str($child->display()), Values::str($child->url()), $child->icon(), data_get($child->authorization(), 'ability')];
+                    $children[] = [Values::str($child->display()), Values::str($child->url()), self::text($child->icon()), self::text(data_get($child->authorization(), 'ability'))];
                 }
             }
 
-            $listed[Values::str($item->display())] = ['section' => $item->section(), 'url' => Values::str($item->url()), 'icon' => $item->icon(), 'children' => $children];
+            $listed[Values::str($item->display())] = ['section' => Values::str($item->section()), 'url' => Values::str($item->url()), 'icon' => self::text($item->icon()), 'children' => $children];
         }
 
         return $listed;
+    }
+
+    /**
+     * A value Statamic hands back untyped, as text, or null where there is none.
+     */
+    private static function text(mixed $value): ?string
+    {
+        return is_string($value) ? $value : null;
     }
 }
