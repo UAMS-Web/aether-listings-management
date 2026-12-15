@@ -25,9 +25,9 @@ function post(url, data = {}) {
 </script>
 
 <template>
-    <Head title="Listing sync" />
+    <Head title="Listings Sync" />
 
-    <Header title="Listing sync" icon="sync">
+    <Header title="Listings Sync" icon="sync">
         <Link :href="activityUrl">Activity log</Link>
         <Button variant="primary" text="Save modes" :disabled="busy || !(unreadable || Object.keys(changed).length)" @click="post(saveUrl, { modes: changed })" />
     </Header>

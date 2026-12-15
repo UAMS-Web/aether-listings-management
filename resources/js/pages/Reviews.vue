@@ -189,9 +189,9 @@ const state = (reply) => {
 </script>
 
 <template>
-    <Head title="Listing reviews" />
+    <Head title="Listings Reviews" />
 
-    <Header title="Listing reviews" icon="mail">
+    <Header title="Listings Reviews" icon="mail">
         <Button v-if="templatesUrl" text="Reply templates" :href="templatesUrl" />
         <Button v-if="historyUrl" text="Reply history of deleted reviews" :href="historyUrl" />
     </Header>

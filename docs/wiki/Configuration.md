@@ -44,10 +44,10 @@ To sync by hand, run `php please listings-management:sync` with the ids of locat
 
 ## Control Panel
 
-With `sync.enabled` on, two pages are listed under Tools, both opened by the `manage listing sync` permission. No role has it until one is given it.
+The add-on adds one item to Tools, **Listings Management**, with the screens a user may open as its children. The item opens a landing screen that lists those screens in one panel, each with its icon and a line about it, and it shows only to a user who may open at least one of them. A screen is listed only where its feature is switched on, and only to a user holding the permission it asks for. With `sync.enabled` on, two screens are opened by the `manage listing sync` permission. No role has it until one is given it.
 
-- **Listing sync** shows each configured silo with its account groups and sets its mode to off, dry run or live. A saved mode wins over `modes` in configuration and takes effect on the next run. Silos are defined in configuration only. The page says whether the credentials are set and never shows them. It also queues a sync of every published location and provider.
-- **Listing sync log** lists what runs did, newest first, up to 300 entries, filtered by action and silo. A listing that already matched is not listed. A listing left for review or in error is also held under Needs attention, one entry a store code, until a later run for that store code settles. A dry run is logged and settles nothing it would have changed.
+- **Listings Sync** shows each configured silo with its account groups and sets its mode to off, dry run or live. A saved mode wins over `modes` in configuration and takes effect on the next run. Silos are defined in configuration only. The page says whether the credentials are set and never shows them. It also queues a sync of every published location and provider.
+- **Listings Sync Log** lists what runs did, newest first, up to 300 entries, filtered by action and silo. A listing that already matched is not listed. A listing left for review or in error is also held under Needs attention, one entry a store code, until a later run for that store code settles. A dry run is logged and settles nothing it would have changed.
 
 ### The dashboard widget
 
@@ -164,7 +164,7 @@ With performance switched on, `listings-management:sync-metrics` runs once a day
 
 ## Listing statistics
 
-With performance switched on, a user holding `view performance metrics` sees **Listing statistics** under Tools in the Control Panel. The page charts listing impressions, website clicks, calls, direction requests and bookings for a date range, compares each with the period of the same length before it, and rolls the figures up by clinic, by service line and by listing. Each chart has a table of its days, and the page names what it counts.
+With performance switched on, a user holding `view performance metrics` sees **Listings Statistics** under Listings Management in Tools in the Control Panel. The page charts listing impressions, website clicks, calls, direction requests and bookings for a date range, compares each with the period of the same length before it, and rolls the figures up by clinic, by service line and by listing. Each chart has a table of its days, and the page names what it counts.
 
 - **Filters.** Clinic, provider, service line and listing type (location or provider listings) narrow every chart and rollup. The choices list only what the user may see: the same entry scope as reviews applies, so a user sees a listing when either of its entries is in their scope.
 - **What a number is.** A listing's figure is Google's value for that listing. A clinic is its location listing plus its providers' listings there. A provider is the sum of their listings, and the system total is every listing in scope. A person who sees two listings counts twice, so impressions are listing impressions and not people.
@@ -176,7 +176,7 @@ With performance switched on, a user holding `view performance metrics` sees **L
 
 ## Listing reviews
 
-With reviews switched on, a user holding `view reviews` sees **Listing reviews** under Tools in the Control Panel: the stored reviews in that user's scope, newest first, 25 to a page, with the reviewer's display name, rating, text and any reply.
+With reviews switched on, a user holding `view reviews` sees **Listings Reviews** under Listings Management in Tools in the Control Panel: the stored reviews in that user's scope, newest first, 25 to a page, with the reviewer's display name, rating, text and any reply.
 
 - **Filters.** Location, provider, rating, reply state (none, replied, waiting for Google, rejected), acknowledgement, whether a reply is needed and the dates the review was written.
 - **Acknowledging and flagging.** A user holding `acknowledge reviews` can mark a review acknowledged, and one holding `flag reviews as needing a reply` can set or clear that a reply is needed. With nothing set, a review with no reply needs one.

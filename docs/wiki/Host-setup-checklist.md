@@ -20,19 +20,19 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 
 - **Where:** the site's environment: `GOOGLE_BUSINESS_PROFILE_CLIENT_ID`, `GOOGLE_BUSINESS_PROFILE_CLIENT_SECRET` and `GOOGLE_BUSINESS_PROFILE_REFRESH_TOKEN`. The refresh token has to be granted for the Business Profile scope.
 - **Without it:** with any one of the three missing, nothing is synced, and the scheduled review sweep, metrics and orphan runs are skipped.
-- **Confirm:** the Listing sync page in the Control Panel says the credentials are set (it never shows them).
+- **Confirm:** the Listings Sync page in the Control Panel says the credentials are set (it never shows them).
 - **Explained in:** [Your first dry run](Your-first-dry-run.md#2-set-the-credentials).
 
 ## 4. Define each silo
 
 - **Where:** `silos` in the published configuration file. The add-on ships `silos` empty, so every host defines its own: a name, the brand slug (or `null` for the default brand), and the `provider` and `location` account groups (`accounts/...`).
 - **Without it:** a location whose brand has no silo is never synced.
-- **Confirm:** the Listing sync page lists the silo with its two account groups.
+- **Confirm:** the Listings Sync page lists the silo with its two account groups.
 - **Explained in:** [Configuration](Configuration.md#silos) and [Your first dry run](Your-first-dry-run.md#3-define-a-silo-in-dry-run-mode).
 
 ## 5. Set the modes and the production host
 
-- **Where:** `modes` in the configuration file, or the Listing sync page. A mode saved on that page wins over the one in the file. `BUSINESS_PROFILE_PRODUCTION_HOST` names the host a live silo writes from.
+- **Where:** `modes` in the configuration file, or the Listings Sync page. A mode saved on that page wins over the one in the file. `BUSINESS_PROFILE_PRODUCTION_HOST` names the host a live silo writes from.
 - **Without it:** `modes` ships empty, and a silo with no mode is off. With no production host, nothing is ever written, and a live silo on any other host runs as a dry run.
 - **Confirm:** a dry run reports what it would do: `php please listings-management:sync <entry id> --silo=<name> --dry-run`.
 - **Explained in:** [Your first dry run](Your-first-dry-run.md) and [Going live for a brand](Going-live-for-a-brand.md).
@@ -40,7 +40,7 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 ## 6. Give a role the sync permission
 
 - **Where:** the Control Panel role editor. The permission is `manage listing sync`.
-- **Without it:** no role has it until one is given it, so only super users see the Listing sync page and the Listing sync log under Tools, and the dashboard widget stays hidden for everyone else.
+- **Without it:** no role has it until one is given it, so only super users see the Listings Sync page and the Listings Sync Log under Tools, and the dashboard widget stays hidden for everyone else.
 - **Confirm:** sign in as a user of that role and open Tools.
 - **Explained in:** [Configuration](Configuration.md#control-panel).
 
@@ -48,7 +48,7 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 
 - **Where:** the host's process manager. The connection and queue come from `BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION` and `BUSINESS_PROFILE_SYNC_QUEUE`, which default to the application's. Where reviews are on, a rate-limited reply waits on its own pair, `BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION` and `BUSINESS_PROFILE_REVIEWS_QUEUE`, and the review import's job needs the connection's `retry_after` set above 300 seconds.
 - **Without it:** queued syncs wait and nothing runs. A connection that runs jobs at once or drops them is refused with a warning.
-- **Confirm:** save a published location and check that the Listing sync log gains an entry once the worker has run.
+- **Confirm:** save a published location and check that the Listings Sync Log gains an entry once the worker has run.
 - **Explained in:** [Configuration](Configuration.md#syncing-a-saved-entry).
 
 ## 8. Run the scheduler
@@ -62,7 +62,7 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 
 - **Where:** the saved modes and the activity log are two files in `storage/statamic/listings-management`, or in the directory `state_path` names. The create count and any pause are kept in the default cache.
 - **Without it:** a deploy that replaces the directory loses the saved modes (every silo is off while they cannot be read) and the log. A cache that a deploy clears, or that workers do not share, loses the day's create count.
-- **Confirm:** save a mode, deploy, and read the mode back on the Listing sync page. The web server, the queue worker and the scheduler all need to read and write the directory. Servers that do not share storage each keep their own, unless the site binds `Listings\ModeStore` and `Listings\ActivityLog`.
+- **Confirm:** save a mode, deploy, and read the mode back on the Listings Sync page. The web server, the queue worker and the scheduler all need to read and write the directory. Servers that do not share storage each keep their own, unless the site binds `Listings\ModeStore` and `Listings\ActivityLog`.
 - **Explained in:** [Configuration](Configuration.md#the-dashboard-widget) and [Living with the daily create limit](Living-with-the-daily-create-limit.md).
 
 ## 10. Switch on the automatic sync
