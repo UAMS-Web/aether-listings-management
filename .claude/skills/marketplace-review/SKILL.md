@@ -1,6 +1,6 @@
 ---
 name: marketplace-review
-description: Review a Statamic starter kit or add-on before marketplace submission against twelve numbered submission standards. Report evidence, uncertainty, impact, and required changes without granting approval.
+description: Review a Statamic starter kit or add-on before marketplace submission against the numbered submission standards. Report evidence, uncertainty, impact, and required changes without granting approval.
 ---
 <!--
   Synced from UAMS-Web/uams-claude-skills: shared/.claude/skills/marketplace-review/SKILL.md
@@ -11,7 +11,7 @@ description: Review a Statamic starter kit or add-on before marketplace submissi
 
 # Statamic marketplace review
 
-Policy revision: 2026-10-28.
+Policy revision: 2026-12-07.
 Canonical public policy: https://statamic.com/marketplace/submission-guidelines
 
 Review the product in the current repository against the applicable rules below. These are requirements for free and paid products; small, focused products are welcome. AI tools are allowed. The creator remains responsible for personally reviewing code, refining design, testing the release, and maintaining the product. Evaluate the finished work, not the tools used to create it.
@@ -105,6 +105,8 @@ Reference: https://statamic.com/marketplace/submission-guidelines#rule-07
 
 Use appropriate authorization, validation, escaping, and secure handling of credentials and external services.
 
+For payment integrations, demonstrate in a sandbox that the shipped release handles successful and failed payments. Verify that it checks the order, expected amount, and currency on the server, authenticates payment updates, and handles duplicate updates without repeating a charge or fulfillment.
+
 - Acceptable: Server-side permission checks; credentials supplied through configuration; documented external requests; failures handled without exposing secrets or destroying data.
 - Not acceptable: Committed API keys; unauthorized access to control-panel actions; hidden tracking; silently sending customer content elsewhere; destructive migrations without an explicit, documented migration process.
 - Exception or boundary: A clean automated scan does not establish compliance, and marketplace approval is not a comprehensive security audit.
@@ -164,17 +166,30 @@ Your product must solve a real problem for someone. You should be using it yours
 - Not acceptable: A catalog of speculative integrations you’ve never used and nobody has asked for. A starter kit whose only intended use is its own sales demo.
 - Exception or boundary: One user is enough, and that user can be you. Existing sales and a large audience are not required. The submission answer explains who is using the product or has specifically asked for it, and what problem it solves. This answer stays private to the creator and review team; public client names and proof of sales are not required.
 
+## Rule 13: Settle digital-asset payments in fiat
+
+Applies to: Add-ons that handle payments or digital assets.
+Reference: https://statamic.com/marketplace/submission-guidelines#rule-13
+
+Add-ons that enable digital-asset payments are eligible when a third-party processor handles the wallet interaction and settles the checkout proceeds to the merchant in fiat currency. Merchant settlement in digital assets is outside Marketplace scope, as are digital-asset custody, payouts, trading, staking, token sales, and handling wallet private keys or recovery phrases.
+
+- Acceptable: A hosted checkout lets buyers pay in stablecoins and credits the merchant’s balance in dollars, euros, or another fiat currency.
+- Not acceptable: A checkout credits the merchant with stablecoins that they withdraw to a wallet. An add-on asks merchants for a wallet recovery phrase.
+- Listing disclosures: Payment listings must name the processor and disclose who holds the funds, how merchants receive them, applicable fees and supported regions, and who handles refunds, disputes, and account holds.
+
 ## Practical checks
 
 - Rules 02–03: Trace primary/footer/mobile menus, logos, content images, site settings, collection routes and mounting, blueprints, fieldsets, and shared partials. Confirm editors can manage the promised content without editing templates or HTML fields. Do not force decorative assets into fields or require an unrelated native feature or universal page builder.
 - Rules 04–05: Inspect rendered pages and visible add-on interfaces, including inner pages, keyboard navigation, focus, small screens, forms, long text, missing images, and empty/error states. Source inspection alone cannot verify visual polish or interaction behavior. Give specific observations; do not demand fashionable styling.
 - Rule 06: Inspect the tagged artifact and starter-kit export manifest, dependency constraints, production build, configuration, and installation hooks. Follow the documented installation in an isolated site when authorized; verify supported versions actually tested and state untested claims. For add-ons, inspect update paths for content/configuration loss. For new submissions, verify the latest stable Statamic version at the time of submission against official release information and inspect compatibility with that version. Wider Composer constraints alone do not establish working support. Existing listings may support older versions as documented; clarify whether this is a new submission if unknown. Assess experimental releases against their declared limitations without a blanket beta ban.
-- Rule 07: Trace server-side authorization, validation, escaping, credentials, external data flows, and migrations. Inspect failure behavior and protect customer data. A clean scanner result is not a complete security review.
+- Rule 07: Trace server-side authorization, validation, escaping, credentials, external data flows, and migrations. Inspect failure behavior and protect customer data. A clean scanner result is not a complete security review. For payment integrations, review sandbox evidence for a successful payment, a failed payment, and a repeated payment update. Check how the add-on authenticates the provider’s updates and matches the payment to the expected order, amount, and currency. If evidence is unavailable, mark the sandbox requirement unverified and ask for a demonstration. Run sandbox payment tests only when authorized and use test credentials.
 - Rules 08–10: Check redistribution evidence, notices, installation/configuration instructions, a working usage example, changelog, support route, price/dependency disclosures, screenshots, and demo against the shipped release. Starter-kit demos must work; nonvisual add-ons can provide a concrete usage example. Flag inaccessible resources as unverified rather than inventing their contents.
 
 - Rule 11: Inspect edition/license checks, authentication, user identities, and form handling when the add-on’s purpose or implementation suggests circumvention. Cite the specific Core/Pro restriction and the code or documented behavior that bypasses it. Do not infer a violation from overlapping features alone, and do not disable licensing or edition checks to test it. Identify a product built around circumvention as an eligibility concern for human review, not an automatic rejection.
 
 - Rule 12: Read the creator’s submission answer when available. Source code cannot establish real use or demand. If the answer is unavailable or unclear, ask who uses the product or has specifically requested it and what problem it solves. Missing public usage evidence, few downloads, submission volume, or suspected AI use do not prove a violation. For Rule 09, assess maintenance against concrete support history rather than catalog size alone.
+
+- Rule 13: Trace who handles wallet interactions and which currency actually reaches the merchant. An invoice priced in fiat may still settle in digital assets. Use current processor documentation and the add-on’s shipped workflow to verify settlement and listing disclosures. Cite the specific workflow that falls outside Marketplace scope, or ask for clarification if settlement is unclear.
 
 ## Findings and review outcomes
 
@@ -186,7 +201,7 @@ Every required finding must include:
 - Required change and how to verify it.
 - Whether the issue is a repairable shortcoming or evidence that substantial rework is needed. Uncertain eligibility judgments require human review.
 
-Use “Changes required” for concrete issues addressable within the product. Use “Not eligible in its current form” only as a recommendation for human review supported by evidence of a fundamental problem, such as a cosmetic clone requiring substantial differentiation. Do not imply cosmetic fixes will resolve a fundamental originality issue. Never automatically reject a product or grant approval.
+Use “Changes required” for concrete issues addressable within the product. Use “Not eligible in its current form” only as a recommendation for human review supported by evidence that the product falls outside the Marketplace’s eligibility rules or requires substantial rework. Do not imply cosmetic fixes will resolve a fundamental originality issue. Never automatically reject a product or grant approval.
 
 Example repairable finding: Rule 02 — the primary navigation and footer contact details are hard-coded. Move them into suitable Statamic content structures and verify an editor can change them without template edits.
 
