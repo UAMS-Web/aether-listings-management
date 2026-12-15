@@ -39,7 +39,11 @@ final readonly class ReplyChanges
      * The seconds after a reply's newest history row during which a read with no reply clears nothing, so
      * a send Google's list has not caught up with is not taken for a deletion. Not measured: how long
      * the list lags behind a send is unknown, so the window is set cautiously long.
+     *
+     * The tests read the constant, so a mutant that moves it by one moves the tests' own boundary with it and
+     * cannot be told apart.
      */
+    // @pest-mutate-ignore: DecrementInteger, IncrementInteger
     public const int SEND_WINDOW_SECONDS = 3600;
 
     /**
