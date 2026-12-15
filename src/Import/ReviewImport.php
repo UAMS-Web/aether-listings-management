@@ -196,7 +196,7 @@ final readonly class ReviewImport
             }
 
             // Stored first, as any read is, so a newer edit or reply is not lost
-            $this->changes->saved($this->store, $fresh, function () use ($fresh, $now): bool {
+            $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fresh, function () use ($fresh, $now): bool {
                 $this->store->save($fresh, $now);
                 $this->store->resolveReply($fresh);
 
@@ -334,7 +334,7 @@ final readonly class ReviewImport
             return self::UNUSABLE;
         }
 
-        return $this->changes->saved($this->store, $fetched, fn (): bool => $this->store->save($fetched, $now)) ? self::RETAINED : self::SKIPPED;
+        return $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fetched, fn (): bool => $this->store->save($fetched, $now)) ? self::RETAINED : self::SKIPPED;
     }
 
     /**

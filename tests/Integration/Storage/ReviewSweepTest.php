@@ -774,7 +774,7 @@ test('a reply the sweep finds edited on Google adds a row to its history', funct
     $reply = static fn (string $text, string $at): array => ['reviewReply' => ['comment' => $text, 'updateTime' => $at, 'reviewReplyState' => 'APPROVED']];
     $this->google->page([sweepReview('a', '2026-01-02T09:00:00Z', $reply('Thanks', '2026-01-03T09:00:00Z'))]);
     sweepDay('2026-03-01 12:00:00');
-    // The review is edited too, so the recent pass reaches it again
+    // The recent pass reaches only a review edited since it last ran, so the review is edited with its reply
     $this->google->page([sweepReview('a', '2026-01-05T09:00:00Z', $reply('Thanks, see you soon', '2026-01-05T09:30:00Z'))]);
     sweepDay('2026-03-02 12:00:00');
 

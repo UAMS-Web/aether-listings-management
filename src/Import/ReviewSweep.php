@@ -259,7 +259,7 @@ final readonly class ReviewSweep
 
             $fresh = $this->mapper->stored($review, $listing, $row);
 
-            if ($fresh instanceof StoredReview && $this->keep($fresh, $now)) {
+            if ($fresh instanceof StoredReview && $this->keep($fresh, self::text($record, 'account'), $now)) {
                 $recovered++;
             }
         }
@@ -293,17 +293,21 @@ final readonly class ReviewSweep
     /**
      * Store a version and say whether it was news: a review, an edit or a reply the store lacked.
      */
-    private function keep(StoredReview $fresh, DateTimeImmutable $now): bool
+    private function keep(StoredReview $fresh, string $account, DateTimeImmutable $now): bool
     {
-        $held = $this->store->find($fresh->location, $fresh->reviewId);
+        $news = false;
 
-        if (! $this->store->save($fresh, $now)) {
-            return false;
-        }
+        $this->changes->saved($this->store, $account, $fresh, function (?StoredReview $held) use ($fresh, $now, &$news): bool {
+            if (! $this->store->save($fresh, $now)) {
+                return false;
+            }
 
-        $this->changes->noted($held, $this->store->find($fresh->location, $fresh->reviewId));
+            $news = ! $held instanceof StoredReview || $held->version() !== $fresh->version() || $held->replyVersion() !== $fresh->replyVersion();
 
-        return ! $held instanceof StoredReview || $held->version() !== $fresh->version() || $held->replyVersion() !== $fresh->replyVersion();
+            return true;
+        });
+
+        return $news;
     }
 
     /**
@@ -396,7 +400,7 @@ final readonly class ReviewSweep
             // Google still has it, so the list only missed it
             $fresh = $this->mapper->stored($review, $listing, $row);
 
-            if ($fresh instanceof StoredReview && $this->keep($fresh, $now)) {
+            if ($fresh instanceof StoredReview && $this->keep($fresh, $account, $now)) {
                 $recovered++;
             }
         }
