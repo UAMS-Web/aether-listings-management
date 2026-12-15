@@ -7,15 +7,12 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
-use Statamic\CP\Navigation\Nav as Navigation;
-use Statamic\CP\Navigation\NavItem;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
 use Statamic\Facades\Addon;
-use Statamic\Facades\CP\Nav;
 use Statamic\Facades\Permission;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ListingsManagementController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
@@ -32,31 +29,11 @@ use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
  */
 covers(ServiceProvider::class);
 
-it('lists every page in the navigation, each behind its permission', function (): void {
-    Nav::swap($nav = new Navigation);
-    new ServiceProvider(app())->bootAddon();
-    $registered = static fn (string $property): array => Values::arr(new ReflectionProperty($nav, $property)->getValue($nav));
+it('routes the landing screen to its controller, which asks for the permission of each screen it lists', function (): void {
+    $route = Route::getRoutes()->getByName('statamic.cp.listings-management.index');
 
-    foreach ($registered('extensions') as $extend) {
-        if ($extend instanceof Closure) {
-            $extend($nav);
-        }
-    }
-
-    $listed = [];
-
-    foreach ($registered('items') as $item) {
-        if ($item instanceof NavItem) {
-            $listed[Values::str($item->display())] = [$item->section(), $item->url(), $item->icon(), data_get($item->authorization(), 'ability')];
-        }
-    }
-
-    expect($listed)->toMatchArray([
-        'Listing sync' => ['Tools', Values::str(cp_route('listings-management.settings')), 'sync', 'manage listing sync'],
-        'Listing sync log' => ['Tools', Values::str(cp_route('listings-management.activity')), 'sync', 'manage listing sync'],
-        'Listing reviews' => ['Tools', Values::str(cp_route('listings-management.reviews')), 'mail', 'view reviews'],
-        'Listing statistics' => ['Tools', Values::str(cp_route('listings-management.performance')), 'charts', 'view performance metrics'],
-    ]);
+    expect($route?->getActionName())->toBe(ListingsManagementController::class.'@index')
+        ->and($route?->uri())->toEndWith('listings-management');
 });
 
 it('routes every page and action to its controller, behind its permission', function (string $name, string $permission, string $controller, string $method): void {

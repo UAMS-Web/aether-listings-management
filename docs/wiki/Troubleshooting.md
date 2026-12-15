@@ -30,7 +30,7 @@ The silo's mode is `live` and the log holds `Dry run, no write made` or `Dry run
 
 **Cause:** the effective mode is `off`. Check the saved Control Panel mode first, then `modes` in the configuration file. The runner skips a silo whose mode is off.
 
-**Fix:** set the mode in [Listing sync settings](Configuration.md#control-panel) or in [configuration](Configuration.md#modes). Choose `dry-run` to check changes before enabling writes.
+**Fix:** set the mode in [Listings Sync settings](Configuration.md#control-panel) or in [configuration](Configuration.md#modes). Choose `dry-run` to check changes before enabling writes.
 
 ## No silo for this location's brand
 

@@ -15,7 +15,7 @@ const visit = (page) => router.get(props.url, { page }, { preserveScroll: true, 
     <Head title="Reply history of deleted reviews" />
 
     <Header title="Reply history of deleted reviews" icon="mail">
-        <Button text="Listing reviews" :href="reviewsUrl" />
+        <Button text="Listings Reviews" :href="reviewsUrl" />
     </Header>
 
     <Text text="The steps taken on replies to reviews that expired here or that Google removed. The reviews themselves are not kept." />

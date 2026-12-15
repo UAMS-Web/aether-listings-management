@@ -14,9 +14,9 @@ function filter(change) {
 </script>
 
 <template>
-    <Head title="Listing sync log" />
+    <Head title="Listings Sync Log" />
 
-    <Header title="Listing sync log" icon="sync">
+    <Header title="Listings Sync Log" icon="file-content-list">
         <Link :href="settingsUrl">Settings</Link>
     </Header>
 

@@ -15,6 +15,7 @@ use Statamic\CP\Navigation\Nav as Navigation;
 use Statamic\Events\EntrySaved;
 use Statamic\Events\EntryScheduleReached;
 use Statamic\Facades\CP\Nav;
+use Statamic\Facades\User;
 use Statamic\Providers\AddonServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Access\Permissions;
 use UAMSWeb\Aether\People\ListingsManagement\Access\ReviewPolicy;
@@ -35,8 +36,10 @@ use UAMSWeb\Aether\People\ListingsManagement\Console\PurgeExpiredData;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SweepListingReviews;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncPerformanceMetrics;
+use UAMSWeb\Aether\People\ListingsManagement\ControlPanel\Screens;
 use UAMSWeb\Aether\People\ListingsManagement\Dashboard\ListingSyncWidget;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ActivityController;
+use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ListingsManagementController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\PerformanceController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReplyTemplatesController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewAssignmentsController;
@@ -126,6 +129,7 @@ class ServiceProvider extends AddonServiceProvider
         // A dashboard that lists a widget nothing registered fails to load, and a
         // site's environments share its config: the widget hides itself instead
         ListingSyncWidget::register();
+        $this->bootNavigation();
 
         if ($this->switchedOn('sync')) {
             $this->bootControlPanel();
@@ -189,6 +193,47 @@ class ServiceProvider extends AddonServiceProvider
     }
 
     /**
+     * Add the Listings Management item to the Tools navigation, with each screen the user may open as a
+     * child, and the landing screen the item opens.
+     *
+     * The item shows only to a user who may open at least one screen. A screen exists only where its
+     * feature is switched on, so nothing is listed for a feature that is off.
+     */
+    private function bootNavigation(): void
+    {
+        $this->registerCpRoutes(static function (): void {
+            Route::prefix('listings-management')->name('listings-management.')->group(static function (): void {
+                Route::get('/', [ListingsManagementController::class, 'index'])->name('index');
+            });
+        });
+
+        Nav::extend(static function (Navigation $nav): void {
+            $screens = Screens::for(User::current());
+
+            // The item is for a user with a screen to open
+            if ($screens === []) {
+                return;
+            }
+
+            $children = [];
+
+            foreach ($screens as $screen) {
+                $child = $nav->item($screen['title']);
+                $child->route($screen['route']);
+                $child->icon($screen['icon']);
+                $child->can($screen['permission']);
+                $children[] = $child;
+            }
+
+            $item = $nav->create(Screens::TITLE);
+            $item->section('Tools');
+            $item->route('listings-management.index');
+            $item->icon(Screens::ICON);
+            $item->children($children);
+        });
+    }
+
+    /**
      * Add the listing sync's pages to the Control Panel, behind their permission.
      */
     private function bootControlPanel(): void
@@ -202,17 +247,6 @@ class ServiceProvider extends AddonServiceProvider
                 Route::post('queue-all', [SettingsController::class, 'queueAll'])->name('queue-all');
                 Route::get('activity', [ActivityController::class, 'index'])->name('activity');
             });
-        });
-
-        Nav::extend(static function (Navigation $nav): void {
-            foreach (['Listing sync' => 'listings-management.settings', 'Listing sync log' => 'listings-management.activity'] as $name => $route) {
-                $item = $nav->create($name);
-
-                $item->section('Tools');
-                $item->route($route);
-                $item->icon('sync');
-                $item->can(Permissions::MANAGE_SYNC);
-            }
         });
     }
 
@@ -243,14 +277,6 @@ class ServiceProvider extends AddonServiceProvider
             });
         });
 
-        Nav::extend(static function (Navigation $nav): void {
-            $item = $nav->create('Listing reviews');
-
-            $item->section('Tools');
-            $item->route('listings-management.reviews');
-            $item->icon('mail');
-            $item->can('view reviews');
-        });
     }
 
     /**
@@ -270,14 +296,6 @@ class ServiceProvider extends AddonServiceProvider
             });
         });
 
-        Nav::extend(static function (Navigation $nav): void {
-            $item = $nav->create('Listing statistics');
-
-            $item->section('Tools');
-            $item->route('listings-management.performance');
-            $item->icon('charts');
-            $item->can('view performance metrics');
-        });
     }
 
     /**

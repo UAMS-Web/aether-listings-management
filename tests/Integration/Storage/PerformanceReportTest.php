@@ -8,9 +8,6 @@ use Illuminate\Support\Facades\Route;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\Contracts\Auth\User as UserContract;
-use Statamic\CP\Navigation\Nav as Navigation;
-use Statamic\CP\Navigation\NavItem;
-use Statamic\Facades\CP\Nav;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -573,32 +570,12 @@ test('the page withholds the export from a user who may not export', function ()
     expect(Values::arr($page['props'] ?? null)['exportUrl'])->toBeNull();
 });
 
-test('the page is routed behind the permission, and listed in the navigation behind it', function (): void {
+test('the page is routed behind the permission', function (): void {
     $route = Route::getRoutes()->getByName('statamic.cp.listings-management.performance');
 
     expect($route?->getActionName())->toBe(PerformanceController::class.'@index')
         ->and($route?->uri())->toEndWith('listings-management/performance')
         ->and($route?->gatherMiddleware())->toContain('can:view performance metrics');
-
-    Nav::swap($nav = new Navigation);
-    new ServiceProvider(app())->bootAddon();
-    $registered = static fn (string $property): array => Values::arr(new ReflectionProperty($nav, $property)->getValue($nav));
-
-    foreach ($registered('extensions') as $extend) {
-        if ($extend instanceof Closure) {
-            $extend($nav);
-        }
-    }
-
-    $listed = [];
-
-    foreach ($registered('items') as $item) {
-        if ($item instanceof NavItem && $item->display() === 'Listing statistics') {
-            $listed[] = [$item->section(), $item->url(), $item->icon(), data_get($item->authorization(), 'ability')];
-        }
-    }
-
-    expect($listed)->toBe([['Tools', Values::str(cp_route('listings-management.performance')), 'charts', 'view performance metrics']]);
 });
 
 /**

@@ -17,10 +17,7 @@ use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\Auth\UserCollection;
-use Statamic\CP\Navigation\Nav as Navigation;
-use Statamic\CP\Navigation\NavItem;
 use Statamic\Entries\Entry;
-use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\Entry as Entries;
 use Statamic\Facades\Role;
@@ -660,31 +657,11 @@ test('acknowledging and flagging are recorded against the user', function (): vo
     act('flag', ['needs_reply' => 'perhaps'])->assertSessionHasErrors('needs_reply');
 });
 
-test('the page is routed behind the permission, and listed in the navigation behind it', function (): void {
+test('the page is routed behind the permission', function (): void {
     $route = Route::getRoutes()->getByName('statamic.cp.listings-management.reviews');
 
     expect($route?->getActionName())->toBe(ReviewsController::class.'@index')
         ->and($route?->gatherMiddleware())->toContain('can:view reviews');
-
-    Nav::swap($nav = new Navigation);
-    new ServiceProvider(app())->bootAddon();
-    $registered = static fn (string $property): array => Values::arr(new ReflectionProperty($nav, $property)->getValue($nav));
-
-    foreach ($registered('extensions') as $extend) {
-        if ($extend instanceof Closure) {
-            $extend($nav);
-        }
-    }
-
-    $listed = [];
-
-    foreach ($registered('items') as $item) {
-        if ($item instanceof NavItem && $item->display() === 'Listing reviews') {
-            $listed[] = [$item->section(), $item->url(), $item->icon(), data_get($item->authorization(), 'ability')];
-        }
-    }
-
-    expect($listed)->toBe([['Tools', Values::str(cp_route('listings-management.reviews')), 'mail', 'view reviews']]);
 });
 
 const APPROVER = ['view reviews', 'approve review replies'];

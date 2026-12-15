@@ -54,3 +54,17 @@ export const TableColumn = defineComponent({ setup: (_, { slots }) => () => h('t
 export const TableRows = defineComponent({ setup: (_, { slots }) => () => h('tbody', body(slots)) });
 export const TableRow = defineComponent({ setup: (_, { slots }) => () => h('tr', body(slots)) });
 export const TableCell = defineComponent({ setup: (_, { slots }) => () => h('td', body(slots)) });
+
+export const CardPanel = defineComponent({ setup: (_, { slots }) => () => h('section', [h('div', body(slots))]) });
+
+export const Icon = defineComponent({
+    props: ['name'],
+    setup: (props) => () => h('svg', { 'data-icon': props.name, 'aria-hidden': 'true' }),
+});
+
+export const Heading = defineComponent({
+    props: ['text'],
+    setup: (props) => () => h('h2', props.text),
+});
+
+export const Subheading = defineComponent({ setup: (_, { slots }) => () => h('p', body(slots)) });

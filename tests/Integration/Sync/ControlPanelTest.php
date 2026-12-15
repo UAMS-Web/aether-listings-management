@@ -12,9 +12,6 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
-use Statamic\CP\Navigation\Nav as Navigation;
-use Statamic\CP\Navigation\NavItem;
-use Statamic\Facades\CP\Nav;
 use Statamic\Facades\CP\Toast;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
@@ -47,6 +44,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\SignedIn;
 
 /**
  * The listing sync's Control Panel pages, and the modes and log behind them.
@@ -510,30 +508,19 @@ it('records a listing held back for a person', function (): void {
     expect(loggedCodes(app(ActivityLog::class)->attention()))->toBe(['west']);
 });
 
-it('lists its two pages in the navigation behind the permission', function (): void {
-    // The real navigation in place of the test case's mock
-    Nav::swap($nav = new Navigation);
-    new ServiceProvider(app())->bootAddon();
-    $registered = static fn (string $property): array => Values::arr(new ReflectionProperty($nav, $property)->getValue($nav));
+it('lists its two pages in the navigation behind the permission, and no screen of a feature that is off', function (): void {
+    // A role may hold a permission for a screen this site has switched off
+    SignedIn::as($this, 'manage listing sync', 'view reviews', 'view performance metrics');
 
-    foreach ($registered('extensions') as $extend) {
-        if ($extend instanceof Closure) {
-            $extend($nav);
-        }
-    }
+    $listed = SignedIn::navigation();
 
-    $listed = [];
+    expect(array_keys($listed))->toBe(['Listings Management'])
+        ->and($listed['Listings Management']['children'])->toBe([
+            ['Listings Sync', panelUrl('settings'), 'sync', 'manage listing sync'],
+            ['Listings Sync Log', panelUrl('activity'), 'file-content-list', 'manage listing sync'],
+        ]);
 
-    foreach ($registered('items') as $item) {
-        if ($item instanceof NavItem) {
-            $listed[] = [$item->display(), $item->section(), $item->url(), $item->icon(), data_get($item->authorization(), 'ability')];
-        }
-    }
-
-    expect($listed)->toBe([
-        ['Listing sync', 'Tools', panelUrl('settings'), 'sync', 'manage listing sync'],
-        ['Listing sync log', 'Tools', panelUrl('activity'), 'sync', 'manage listing sync'],
-    ]);
+    expect(array_column(Values::arr(pageProps(panelUrl('index'), 'Landing')['screens'] ?? null), 'title'))->toBe(['Listings Sync', 'Listings Sync Log']);
 });
 
 it('does not hold a rate-limited run for a person', function (): void {
