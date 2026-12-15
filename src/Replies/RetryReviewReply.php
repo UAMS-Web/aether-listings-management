@@ -37,6 +37,9 @@ final class RetryReviewReply implements ShouldQueue
     public const int MAX_ATTEMPTS = 6;
 
     /** The seconds a worker lets one attempt run. */
+    // Coverage records no hit on a constant's line, so no test is tied to its mutants, although the
+    // test reading the timeout attribute asserts the value.
+    // @pest-mutate-ignore: DecrementInteger, IncrementInteger
     public const int TIMEOUT_SECONDS = 100;
 
     /**
