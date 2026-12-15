@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
@@ -11,7 +12,9 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableExceptio
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\V4ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyChanges;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
@@ -286,4 +289,18 @@ it('records the rejection a settling read applies, once', function (): void {
     expect(heldState())->toBe('REJECTED')
         ->and(array_map(static fn (array $row): array => [$row['from'], $row['to'], $row['by']], new ReplyHistory()->of('locations/1', 'a')))
         ->toBe([['posted', 'rejected', null]]);
+});
+
+it('leaves the rows to a send to the same review that holds it while the settling read applies the state', function (): void {
+    app()->instance(ReplyChanges::class, new ReplyChanges(lockWait: 0));
+    $this->google->lists = [repliedPage('APPROVED')];
+    importOnce();
+    $this->google->lists = [repliedPage('REJECTED')];
+    $lock = Cache::lock(ReplyRequests::lockKey('accounts/1/locations/1/reviews/a'), 60);
+    $lock->get();
+    importOnce();
+    $lock->release();
+
+    expect(heldState())->toBe('REJECTED')
+        ->and(new ReplyHistory()->of('locations/1', 'a'))->toBe([]);
 });

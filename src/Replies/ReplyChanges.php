@@ -85,8 +85,13 @@ final readonly class ReplyChanges
      */
     private function noted(?StoredReview $held, ?StoredReview $stored): void
     {
-        // A review stored for the first time has no reply history to add to, and a read cannot clear a reply
-        if (! $held instanceof StoredReview || ! $stored instanceof StoredReview || $stored->replyComment === null) {
+        // A review stored for the first time has no reply history to add to
+        if (! $held instanceof StoredReview) {
+            return;
+        }
+
+        // A deletion between the save and this read leaves no review, and a read cannot clear a reply
+        if (! $stored instanceof StoredReview || $stored->replyComment === null) {
             return;
         }
 

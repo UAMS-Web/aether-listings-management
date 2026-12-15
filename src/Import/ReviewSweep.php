@@ -299,6 +299,8 @@ final readonly class ReviewSweep
 
         $this->changes->saved($this->store, $account, $fresh, function (?StoredReview $held) use ($fresh, $now, &$news): bool {
             if (! $this->store->save($fresh, $now)) {
+                // The sweep reads only the news, and a save that stored nothing leaves no change to record either way
+                // @pest-mutate-ignore: FalseToTrue
                 return false;
             }
 

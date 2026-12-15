@@ -6,6 +6,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyChanges;
@@ -203,6 +204,12 @@ test('the newest step is read from the history, or none where there is none', fu
     $history->record('locations/1', 'r1', null, 'posted', 'deleted', 'Ann');
 
     expect($history->last('locations/1', 'r1'))->toBe(['comment' => null, 'to' => 'deleted']);
+
+    // Another review's rows, at the same location and under the same id elsewhere, are not this one's
+    $history->record('locations/1', 'r2', 'Other', null, 'draft', 'Ann');
+    $history->record('locations/2', 'r1', 'Elsewhere', null, 'draft', 'Ann');
+
+    expect($history->last('locations/1', 'r1'))->toBe(['comment' => null, 'to' => 'deleted']);
 });
 
 test('a rejected reply edited on Google and rejected again adds both rows', function (): void {
@@ -275,4 +282,35 @@ test('a history that cannot be read is reported, and the review is stored all th
         ->and(app(ReviewStore::class)->find('locations/1', 'r1')?->replyComment)->toBe('Thanks again');
 
     Exceptions::assertReported(QueryException::class);
+});
+
+test('a read that changes no reply asks nothing of the history', function (): void {
+    readChange(changedReview('Thanks'));
+    $asked = 0;
+    DB::listen(static function ($query) use (&$asked): void {
+        $asked += str_contains($query->sql.json_encode($query->bindings), 'listings_reply_history') ? 1 : 0;
+    });
+    readChange(changedReview('Thanks'));
+    $quiet = $asked;
+    readChange(changedReview('Thanks again', replied: '2026-01-04 00:00:00'));
+
+    expect($quiet)->toBe(0)
+        ->and($asked)->toBeGreaterThan(0);
+});
+
+test('a review deleted between the save and the read after it records nothing', function (): void {
+    readChange(changedReview('Thanks'));
+    $store = app(ReviewStore::class);
+    $fresh = changedReview('Thanks again', replied: '2026-01-04 00:00:00');
+
+    $stored = new ReplyChanges()->saved($store, 'accounts/1', $fresh, static function () use ($store, $fresh): bool {
+        $store->save($fresh, new DateTimeImmutable('2026-03-01'));
+        $store->delete('locations/1', 'r1');
+
+        return true;
+    });
+
+    expect($stored)->toBeTrue()
+        ->and(app(ReviewStore::class)->find('locations/1', 'r1'))->toBeNull()
+        ->and(changeSteps())->toBe([]);
 });
