@@ -14,7 +14,7 @@ name: CI
 #   Windows leg to the Pest job alone, with no macOS leg (docs/DECISIONS.md, #293). `mutate-paths`
 #   is the path the `mutate` job selects changed PHP files from. `guard` fails on a tracked secret or
 #   personal-data file name. `vite-build` fails when the committed build in `resources/dist` is
-#   stale, and `vitest` runs the guard-script and Control Panel page tests.
+#   stale, and `vitest` runs the Control Panel page tests.
 #   `changed-tests-paths` names the suites that need no host application, and the test support they
 #   load; never `tests`, which holds the host-bound `tests/Feature`.
 # - The chain's checks report as `checks / <job name> (<operating system>)`.

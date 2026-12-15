@@ -54,11 +54,6 @@
             "words": ["ENCAPSED", "NULLSAFE", "VARARG"]
         },
         {
-            // A Composer package named in a comment, and a newline escape that abuts a word in a string.
-            "filename": "**/scripts/check-slowest-class.php",
-            "words": ["mitydigital", "sitemapamic", "nparatest"]
-        },
-        {
             // A product name in a recorded decision.
             "filename": "**/docs/DECISIONS.md",
             "words": ["Doximity"]

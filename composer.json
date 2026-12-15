@@ -116,7 +116,6 @@
         ],
         "test:scripts": [
             "node .claude/skills/writing-comments/scripts/check-no-emoji.mjs",
-            "node scripts/check-no-emoji.mjs",
             "node .claude/skills/decision-log/scripts/check-decision-log-order.mjs",
             "npm run test:scripts"
         ],
