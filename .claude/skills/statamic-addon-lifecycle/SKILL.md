@@ -198,7 +198,8 @@ and the session reports the reading and stops.
    more than `0` (a sync pull request is open and not yet merged).
 
 3. **The CI pin is the current tag. Session.** The pin is a release tag of the shared workflow
-   that `ci.yml` names, and Dependabot does not move it.
+   that `ci.yml` names. Dependabot may offer the move as a pull request; check the pin here rather
+   than wait for it.
 
    ```bash
    gh api repos/UAMS-Web/$R/contents/.github/workflows/ci.yml --jq .content | base64 -d | grep -oE 'uams-ci-workflows/[^ ]+@v[0-9.]+'
