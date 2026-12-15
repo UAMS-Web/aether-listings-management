@@ -241,6 +241,7 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Keeping the review, or a reduced copy of it, to show the history against, which the retention limit (#182) forbids. Asking Google which entry a deleted review's location belongs to on every page load. Showing history with no recorded entries to every reader of reviews.
 
 **Companion.** `UAMS-Web/aether-listings-management#188`.
+
 ## 2026-12-14: The Pest job runs a Windows leg, and no macOS leg (UAMS-Web/aether-listings-management#293)
 
 **Decision.** `ci.yml` passes `windows-jobs: pest` beside `linux-only: true`, so the Pest suite runs on Ubuntu and Windows and every other job on Ubuntu alone.
