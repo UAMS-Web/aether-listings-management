@@ -2,11 +2,12 @@
 import { computed, nextTick, reactive, ref } from 'vue'
 import { Head, router } from '@statamic/cms/inertia'
 import { Alert, Button, Card, Header, Text } from '@statamic/cms/ui'
+import { stepsTaken } from '../reply-steps.js'
 
 // Some Control Panel components render their props as HTML, so anything a reviewer, Google or an entry
 // wrote is only ever put in a template here, which escapes it
 
-const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl', 'templates', 'templatesUrl', 'assignable', 'me', 'assignUrl', 'assignApproverUrl'])
+const props = defineProps(['unconfigured', 'list', 'options', 'filters', 'can', 'guardrail', 'maxBytes', 'url', 'replyUrl', 'deleteUrl', 'acknowledgeUrl', 'flagUrl', 'errors', 'approval', 'draftUrl', 'submitUrl', 'approveUrl', 'rejectUrl', 'sendUrl', 'templates', 'templatesUrl', 'assignable', 'me', 'assignUrl', 'assignApproverUrl', 'historyUrl'])
 
 // A dropdown takes no option with an empty value, so every one has its own
 const EVERY = '*'
@@ -166,20 +167,6 @@ const saveDraft = (row) => post(row, props.draftUrl, { comment: drafts[key(row)]
 const sendBack = (row) => post(row, props.rejectUrl, { version: row.draft.version }, () => (step.value = null))
 const writable = (draft) => draft.comment.trim() !== '' && bytes(draft.comment) <= props.maxBytes
 
-// What a step did, by the state it left the reply in
-const steps_taken = {
-    draft: 'Saved as a draft',
-    submitted: 'Submitted for approval',
-    approved: 'Approved',
-    posted: 'Sent to Google',
-    rejected: 'Sent, then rejected by Google',
-    returned: 'Returned to draft',
-    deleted: 'Deleted from Google',
-    superseded: 'Not sent, replaced by a later change,',
-    canceled: 'Not sent, canceled,',
-    failed: 'Not confirmed by Google, asked',
-}
-
 const stages = {
     draft: 'Draft.',
     submitted: 'Waiting for approval.',
@@ -206,6 +193,7 @@ const state = (reply) => {
 
     <Header title="Listing reviews" icon="mail">
         <Button v-if="templatesUrl" text="Reply templates" :href="templatesUrl" />
+        <Button v-if="historyUrl" text="Reply history of deleted reviews" :href="historyUrl" />
     </Header>
 
     <Alert v-if="unconfigured" variant="error" text="Review scoping is not configured on this site, so only super users can see reviews." />
@@ -321,7 +309,7 @@ const state = (reply) => {
                 <summary>Reply history ({{ row.history.length }})</summary>
                 <ol class="mt-1">
                     <li v-for="(entry, index) in row.history" :key="index" class="mt-1">
-                        <p>{{ steps_taken[entry.to] }}<template v-if="entry.version"> (version {{ entry.version }})</template><template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
+                        <p>{{ stepsTaken[entry.to] }}<template v-if="entry.version"> (version {{ entry.version }})</template><template v-if="entry.by"> by {{ entry.by }}</template> on {{ entry.at }} UTC.</p>
                         <p v-if="entry.comment" style="white-space: pre-line">{{ entry.comment }}</p>
                     </li>
                 </ol>

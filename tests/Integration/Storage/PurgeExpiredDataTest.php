@@ -104,9 +104,11 @@ it('keeps the reply history for good until a number of days is set', function (m
     historyRow('2020-01-01 00:00:00 UTC', 'old');
     $this->travelTo('2030-01-01 00:00:00 UTC');
 
+    // The review expires, and its history gains the step that says so
     expect(Artisan::call('listings-management:purge'))->toBe(0)
         ->and(Artisan::output())->not->toContain('Reply history')
-        ->and(historyKept())->toBe(['old']);
+        ->and(historyKept())->toBe(['old', null])
+        ->and(array_column(app(ReplyHistory::class)->of('locations/1', 'r1'), 'to'))->toBe(['draft', ReplyHistory::EXPIRED]);
 })->with([null, '', 0, -1, 'soon', 1.5]);
 
 it('purges history older than the days set, and nothing newer', function (mixed $days): void {

@@ -9,6 +9,8 @@ use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyCloseout;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\PurgedCopyRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReplyDraftRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewAssignmentRecord;
@@ -23,7 +25,11 @@ final class DatabaseReviewStore implements ReviewStore
     /** How many times a change is tried where the database reports a deadlock. */
     private const int ATTEMPTS = 3;
 
-    public function __construct(private readonly RetentionPolicy $retention) {}
+    /**
+     * @param  RetentionPolicy  $retention  How long a copy is kept.
+     * @param  ReplyCloseout  $closeout  Closes the reply work of a review as its last version is deleted.
+     */
+    public function __construct(private readonly RetentionPolicy $retention, private readonly ReplyCloseout $closeout = new ReplyCloseout) {}
 
     public function save(StoredReview $review, DateTimeImmutable $now): bool
     {
@@ -218,16 +224,25 @@ final class DatabaseReviewStore implements ReviewStore
 
     public function delete(string $location, string $reviewId): void
     {
-        ReviewVersionRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
-        ReviewStateRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
+        $where = ['location' => $location, 'review_id' => $reviewId];
 
-        if ($this->keepsDrafts()) {
-            ReplyDraftRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
-        }
+        $this->locked($location, $reviewId, function () use ($where, $location, $reviewId): void {
+            // Only Google's word that the review is gone deletes it, so its reply work closes as removed
+            if ($this->rows($location, $reviewId)->exists()) {
+                $this->closeout->close($location, $reviewId, ReplyHistory::REMOVED);
+            }
 
-        if (ReviewAssignmentRecord::kept()) {
-            ReviewAssignmentRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->delete();
-        }
+            $this->rows($location, $reviewId)->delete();
+            ReviewStateRecord::query()->where($where)->delete();
+
+            if (ReplyDraftRecord::kept()) {
+                ReplyDraftRecord::query()->where($where)->delete();
+            }
+
+            if (ReviewAssignmentRecord::kept()) {
+                ReviewAssignmentRecord::query()->where($where)->delete();
+            }
+        });
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -239,22 +254,35 @@ final class DatabaseReviewStore implements ReviewStore
         }
 
         $count = 0;
+        $cutoff = Timestamps::cutoff($now, $days);
 
         ReviewVersionRecord::query()
-            ->where('stored_at', '<=', Timestamps::cutoff($now, $days))
-            ->eachById(function (ReviewVersionRecord $row) use ($now, &$count): void {
-                // Block the copy and delete it together, so neither happens alone
-                $row->getConnection()->transaction(function () use ($row, $now): void {
-                    PurgedCopyRecord::query()->insertOrIgnore([
-                        'hash' => CopyHash::review($this->review($row->getAttributes())),
-                        'purged_at' => Timestamps::column($now),
-                    ]);
-                    $row->delete();
-                });
-                $count++;
-            });
+            ->where('stored_at', '<=', $cutoff)
+            ->eachById(function (ReviewVersionRecord $row) use ($now, $cutoff, &$count): void {
+                $location = Values::str($row->getAttribute('location'));
+                $reviewId = Values::str($row->getAttribute('review_id'));
 
-        $cutoff = Timestamps::cutoff($now, $days);
+                // Every expired version of the review at once, while a save of it waits
+                $count += $this->locked($location, $reviewId, function () use ($location, $reviewId, $now, $cutoff): int {
+                    $expired = $this->rows($location, $reviewId)->where('stored_at', '<=', $cutoff)->get();
+
+                    // The review's reply work goes with its last version, closed while its newest still names its entries
+                    if ($expired->isNotEmpty() && ! $this->rows($location, $reviewId)->where('stored_at', '>', $cutoff)->exists()) {
+                        $this->closeout->close($location, $reviewId, ReplyHistory::EXPIRED);
+                    }
+
+                    // Block each copy and delete it together, so neither happens alone
+                    foreach ($expired as $version) {
+                        PurgedCopyRecord::query()->insertOrIgnore([
+                            'hash' => CopyHash::review($this->review($version->getAttributes())),
+                            'purged_at' => Timestamps::column($now),
+                        ]);
+                        $version->delete();
+                    }
+
+                    return $expired->count();
+                });
+            });
 
         // Tried again on a deadlock with a save running meanwhile
         new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff): void {
@@ -275,40 +303,7 @@ final class DatabaseReviewStore implements ReviewStore
                 ->delete();
         }, self::ATTEMPTS);
 
-        // An unsent reply is about a review, so it goes when the last version of the review does
-        if ($this->keepsDrafts()) {
-            ReplyDraftRecord::query()
-                ->whereNotExists(function (Builder $versions): void {
-                    $versions->from('listings_review_versions')
-                        ->whereColumn('listings_review_versions.location', 'listings_reply_drafts.location')
-                        ->whereColumn('listings_review_versions.review_id', 'listings_reply_drafts.review_id');
-                })
-                ->delete();
-        }
-
-        // An assignment names people for a review, so it goes with the review too
-        if (ReviewAssignmentRecord::kept()) {
-            ReviewAssignmentRecord::query()
-                ->whereNotExists(function (Builder $versions): void {
-                    $versions->from('listings_review_versions')
-                        ->whereColumn('listings_review_versions.location', 'listings_review_assignments.location')
-                        ->whereColumn('listings_review_versions.review_id', 'listings_review_assignments.review_id');
-                })
-                ->delete();
-        }
-
         return $count;
-    }
-
-    /**
-     * Whether the drafts table is there. A site that switched reviews off before upgrading
-     * never ran its migration, and still has its stored reviews purged.
-     */
-    private function keepsDrafts(): bool
-    {
-        $record = new ReplyDraftRecord;
-
-        return $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable());
     }
 
     /**

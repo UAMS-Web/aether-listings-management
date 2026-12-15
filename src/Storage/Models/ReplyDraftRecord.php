@@ -15,4 +15,16 @@ use Illuminate\Database\Eloquent\Model;
 #[Unguarded]
 #[Table(name: 'listings_reply_drafts')]
 #[WithoutTimestamps]
-final class ReplyDraftRecord extends Model {}
+final class ReplyDraftRecord extends Model
+{
+    /**
+     * Whether the table is there. A site that switched reviews off before upgrading never ran its
+     * migration, and still has its stored reviews purged.
+     */
+    public static function kept(): bool
+    {
+        $record = new self;
+
+        return $record->getConnection()->getSchemaBuilder()->hasTable($record->getTable());
+    }
+}
