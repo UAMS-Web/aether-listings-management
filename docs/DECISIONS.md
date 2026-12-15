@@ -271,6 +271,7 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Rejected.** Leaving the stored reply in place, which keeps that gap. Keeping the reply and only marking it not found on Google, which is reversible but leaves the history gap and gives half an answer.
 
 **Companion.** `UAMS-Web/aether-listings-management#314`.
+
 ## 2026-12-15: Record reply changes made on Google, with no user (UAMS-Web/aether-listings-management#267)
 
 **Decision.** When the sweep or the import stores a review whose current reply then differs from the one held, the reply history gains a row with no user: `changed` for a reply edited or written in Google's own tools, and `rejected` for a reply Google rejected after taking it. A review stored for the first time adds no row. The read takes the per-review lock the add-on's sends take, so it never lands inside a send, and a read that cannot get it within the send's own wait stores the review without a row. Text the history's newest row already shows live on Google (sent, changed or rejected) adds no `changed` row, and a rejection that row already records adds no `rejected` row, so the add-on's own sends are not recorded twice. The comparison is made on what the store holds before and after the read, so the rules on which read wins are unchanged: a rejection of the same reply version is recorded when the import's second read applies it.
