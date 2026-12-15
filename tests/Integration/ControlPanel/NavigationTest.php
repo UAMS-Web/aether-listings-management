@@ -5,6 +5,7 @@ declare(strict_types=1);
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\ControlPanel\Screens;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ListingsManagementController;
+use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\SignedIn;
 
 /**
@@ -12,7 +13,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\SignedIn;
  *
  * @command  vendor/bin/pest tests/Integration/ControlPanel/NavigationTest.php
  */
-covers(Screens::class, ListingsManagementController::class);
+covers(Screens::class, ListingsManagementController::class, ServiceProvider::class);
 
 /**
  * The address of one of the add-on's Control Panel routes.
@@ -84,6 +85,17 @@ it('opens a landing screen that lists each screen the user may open, once, with 
         ['title' => 'Listings Sync', 'description' => 'Choose how each silo syncs, and queue a run.', 'icon' => 'sync', 'url' => screenUrl('settings')],
         ['title' => 'Listings Sync Log', 'description' => 'What each run did, and the listings that need attention.', 'icon' => 'file-content-list', 'url' => screenUrl('activity')],
         ['title' => 'Listings Statistics', 'description' => 'Impressions and actions for your listings.', 'icon' => 'chart-monitoring-indicator', 'url' => screenUrl('performance')],
+    ]);
+});
+
+it('describes every screen on the landing screen for a user who may open all of them', function (): void {
+    SignedIn::as($this, 'manage listing sync', 'view reviews', 'view performance metrics');
+
+    expect(array_column(landingScreens(), 'description', 'title'))->toBe([
+        'Listings Sync' => 'Choose how each silo syncs, and queue a run.',
+        'Listings Sync Log' => 'What each run did, and the listings that need attention.',
+        'Listings Reviews' => 'Read, assign and reply to the reviews of your listings.',
+        'Listings Statistics' => 'Impressions and actions for your listings.',
     ]);
 });
 
