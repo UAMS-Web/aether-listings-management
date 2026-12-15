@@ -1064,8 +1064,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-07T03:06:33+00:00",
-            "published-time": "2026-12-07T03:08:09+00:00"
+            "time": "2026-12-07T03:06:33+00:00"
         },
         {
             "name": "guzzlehttp/promises",
@@ -1268,8 +1267,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-06T00:13:21+00:00",
-            "published-time": "2026-12-06T00:14:32+00:00"
+            "time": "2026-12-06T00:13:21+00:00"
         },
         {
             "name": "guzzlehttp/uri-template",
@@ -1637,8 +1635,7 @@
                 "issues": "https://github.com/JamesHeinrich/getID3/issues",
                 "source": "https://github.com/JamesHeinrich/getID3/tree/v1.9.29"
             },
-            "time": "2026-12-05T22:11:53+00:00",
-            "published-time": "2026-12-05T22:16:04+00:00"
+            "time": "2026-12-05T22:11:53+00:00"
         },
         {
             "name": "laragraph/utils",
@@ -1929,8 +1926,7 @@
                 "issues": "https://github.com/laravel/framework/issues",
                 "source": "https://github.com/laravel/framework"
             },
-            "time": "2026-12-08T15:33:02+00:00",
-            "published-time": "2026-12-08T15:33:14+00:00"
+            "time": "2026-12-08T15:33:02+00:00"
         },
         {
             "name": "laravel/prompts",
@@ -4965,8 +4961,7 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-05T22:33:32+00:00",
-            "published-time": "2026-12-05T22:54:43+00:00"
+            "time": "2026-12-05T22:33:32+00:00"
         },
         {
             "name": "spomky-labs/pki-framework",
@@ -5065,8 +5060,7 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-05T22:21:51+00:00",
-            "published-time": "2026-12-05T22:27:39+00:00"
+            "time": "2026-12-05T22:21:51+00:00"
         },
         {
             "name": "statamic/cms",
@@ -9217,8 +9211,7 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-04T09:04:46+00:00",
-            "published-time": "2026-12-04T10:22:48+00:00"
+            "time": "2026-12-04T09:04:46+00:00"
         },
         {
             "name": "webmozart/assert",
@@ -10137,8 +10130,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-04T11:33:53+00:00",
-            "published-time": "2026-12-04T15:03:20+00:00"
+            "time": "2026-12-04T11:33:53+00:00"
         },
         {
             "name": "laravel/pail",
@@ -10909,8 +10901,7 @@
                 "issues": "https://github.com/orchestral/testbench/issues",
                 "source": "https://github.com/orchestral/testbench/tree/v11.3.1"
             },
-            "time": "2026-12-02T14:06:24+00:00",
-            "published-time": "2026-12-02T14:07:07+00:00"
+            "time": "2026-12-02T14:06:24+00:00"
         },
         {
             "name": "orchestra/testbench-core",
@@ -11191,8 +11182,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-06T19:58:12+00:00",
-            "published-time": "2026-12-06T19:59:14+00:00"
+            "time": "2026-12-06T19:58:12+00:00"
         },
         {
             "name": "pestphp/pest-plugin",
@@ -11583,8 +11573,7 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-06T09:28:30+00:00",
-            "published-time": "2026-12-06T09:29:16+00:00"
+            "time": "2026-12-06T09:28:30+00:00"
         },
         {
             "name": "pestphp/pest-plugin-profanity",
@@ -11644,8 +11633,7 @@
             "support": {
                 "source": "https://github.com/pestphp/pest-plugin-profanity/tree/v5.0.2"
             },
-            "time": "2026-11-28T17:40:02+00:00",
-            "published-time": "2026-12-06T18:27:13+00:00"
+            "time": "2026-11-28T17:40:02+00:00"
         },
         {
             "name": "phar-io/manifest",
@@ -11827,21 +11815,20 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-04T09:27:29+00:00",
-            "published-time": "2026-12-04T09:28:08+00:00"
+            "time": "2026-12-04T09:27:29+00:00"
         },
         {
             "name": "phpunit/php-code-coverage",
-            "version": "14.6.0",
+            "version": "14.6.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sebastianbergmann/php-code-coverage.git",
-                "reference": "49ea4372ef9e87b61f2ce19b22e068ec4ce7cd69"
+                "reference": "7fe35bb8f2c9ed84bd16f19860116f3be99d2054"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sebastianbergmann/php-code-coverage/zipball/49ea4372ef9e87b61f2ce19b22e068ec4ce7cd69",
-                "reference": "49ea4372ef9e87b61f2ce19b22e068ec4ce7cd69",
+                "url": "https://api.github.com/repos/sebastianbergmann/php-code-coverage/zipball/7fe35bb8f2c9ed84bd16f19860116f3be99d2054",
+                "reference": "7fe35bb8f2c9ed84bd16f19860116f3be99d2054",
                 "shasum": ""
             },
             "require": {
@@ -11859,7 +11846,7 @@
                 "sebastian/version": "^7.1.0"
             },
             "require-dev": {
-                "phpunit/phpunit": "^13.4.8"
+                "phpunit/phpunit": "^13.5.1"
             },
             "suggest": {
                 "ext-pcov": "PHP extension that provides line coverage",
@@ -11897,7 +11884,7 @@
             "support": {
                 "issues": "https://github.com/sebastianbergmann/php-code-coverage/issues",
                 "security": "https://github.com/sebastianbergmann/php-code-coverage/security/policy",
-                "source": "https://github.com/sebastianbergmann/php-code-coverage/tree/14.6.0"
+                "source": "https://github.com/sebastianbergmann/php-code-coverage/tree/14.6.1"
             },
             "funding": [
                 {
@@ -11913,7 +11900,7 @@
                     "type": "thanks_dev"
                 }
             ],
-            "time": "2026-12-04T04:04:35+00:00"
+            "time": "2026-12-08T13:03:24+00:00"
         },
         {
             "name": "phpunit/php-file-iterator",
@@ -12435,8 +12422,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-07T22:25:11+00:00",
-            "published-time": "2026-12-07T22:25:17+00:00"
+            "time": "2026-12-07T22:25:11+00:00"
         },
         {
             "name": "sebastian/cli-parser",
@@ -13838,16 +13824,16 @@
         },
         {
             "name": "uams-web/patches-pest-plugin-mutate",
-            "version": "v1.6.4",
+            "version": "v1.6.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/UAMS-Web/patches-pest-plugin-mutate.git",
-                "reference": "96fa3ab3657290ba04117fb458e53457b1c5abfb"
+                "reference": "2bf04ae24a699716b7f42cef4182dd593c3caa43"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/UAMS-Web/patches-pest-plugin-mutate/zipball/96fa3ab3657290ba04117fb458e53457b1c5abfb",
-                "reference": "96fa3ab3657290ba04117fb458e53457b1c5abfb",
+                "url": "https://api.github.com/repos/UAMS-Web/patches-pest-plugin-mutate/zipball/2bf04ae24a699716b7f42cef4182dd593c3caa43",
+                "reference": "2bf04ae24a699716b7f42cef4182dd593c3caa43",
                 "shasum": ""
             },
             "require": {
@@ -13858,31 +13844,31 @@
                 "patches": {
                     "pestphp/pest-plugin-mutate": [
                         {
-                            "description": "Launch each mutant child process so a run cannot score every mutant killed without executing one (temporary; see #2322)",
+                            "description": "Launch each mutant child process so a run cannot score every mutant killed without executing one (temporary; see UAMS-Web/uams-statamic-archive#2322)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-mutant-process-launch.patch"
                         },
                         {
-                            "description": "Stop @pest-mutate-ignore parsing defects suppressing nothing or the wrong set: a bare marker inheriting an earlier marker's names, a marker closed by */ or with nothing after its colon matching no mutator, and every annotation mapped to line 1 in a file with LF endings on Windows (temporary; see #2327, UAMS-Web/patches-pest-plugin-mutate#160)",
+                            "description": "Stop @pest-mutate-ignore parsing defects suppressing nothing or the wrong set: a bare marker inheriting an earlier marker's names, a marker closed by */ or with nothing after its colon matching no mutator, and every annotation mapped to line 1 in a file with LF endings on Windows (temporary; see UAMS-Web/uams-statamic-archive#2327, UAMS-Web/patches-pest-plugin-mutate#160)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-annotation-parsing.patch"
                         },
                         {
-                            "description": "Let a mutant child on Windows run its tests and write files, so its failure is a real kill (temporary; see #2524)",
+                            "description": "Let a mutant child on Windows run its tests and write files, so its failure is a real kill (temporary; see UAMS-Web/uams-statamic-archive#2524)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-windows-mutant-child.patch"
                         },
                         {
-                            "description": "Drop the run's own --filter, and the spaced value of a --coverage option, from each mutant child so a filtered run cannot score every mutant killed and a --coverage-filter value is not read as a test path (temporary; see #2570, UAMS-Web/patches-pest-plugin-mutate#162)",
+                            "description": "Drop the run's own --filter, and the spaced value of a --coverage option, from each mutant child so a filtered run cannot score every mutant killed and a --coverage-filter value is not read as a test path (temporary; see UAMS-Web/uams-statamic-archive#2570, UAMS-Web/patches-pest-plugin-mutate#162)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-drop-run-filter.patch"
                         },
                         {
-                            "description": "Widen or refuse a mutant child's filter that PCRE cannot compile, or that would pass cmd.exe's command-line limit on Windows, so it cannot score a kill without running a test (temporary; see #2578, #3114)",
+                            "description": "Widen or refuse a mutant child's filter that PCRE cannot compile, or that would pass cmd.exe's command-line limit on Windows, so it cannot score a kill without running a test (temporary; see UAMS-Web/uams-statamic-archive#2578, UAMS-Web/uams-statamic-archive#3114)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-windows-filter-length.patch"
                         },
                         {
-                            "description": "Create the mutations directory, write each mutated source through a temporary file renamed into place, fail on a mutated source that cannot be written (naming the reason the write or rename gave), and rebuild a cached mutation whose mutated file is missing or whose contents no longer hash to its name, so a run cannot score mutants it never applied (temporary; see #2812, UAMS-Web/patches-pest-plugin-mutate#147)",
+                            "description": "Create the mutations directory, write each mutated source through a temporary file renamed into place, fail on a mutated source that cannot be written (naming the reason the write or rename gave), and rebuild a cached mutation whose mutated file is missing or whose contents no longer hash to its name, so a run cannot score mutants it never applied (temporary; see UAMS-Web/uams-statamic-archive#2812, UAMS-Web/patches-pest-plugin-mutate#147)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-write-mutated-source.patch"
                         },
                         {
-                            "description": "Drop the parallel runner's options (--passthru-php, --processes and the rest) from each mutant child so a parallel run given one cannot score every mutant killed (temporary; see #2926, #2947)",
+                            "description": "Drop the parallel runner's options (--passthru-php, --processes and the rest) from each mutant child so a parallel run given one cannot score every mutant killed (temporary; see UAMS-Web/uams-statamic-archive#2926, UAMS-Web/uams-statamic-archive#2947)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-drop-parallel-runner-options.patch"
                         },
                         {
@@ -13890,11 +13876,11 @@
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-function-defaults.patch"
                         },
                         {
-                            "description": "Score a mutant child that ran no test as untested, not killed, and go on with the run, except for the child that crashed after printing a failed test, after PHPUnit named the test a fatal error ended, after a fatal error named the mutated file (code that does not compile), after PHP's time limit ended it, after the hard memory limit ended it, after Windows reported a stack overflow (exit -1073741571), or after the code's own exit ended it while a test was running (PHPUnit's events log shows a test prepared and not finished), which is scored killed because the mutated code is what failed, and drop the run's own `--log-junit` and `--log-events-text` from each child, which Pest refuses beside the child's own (temporary; see UAMS-Web/UAMSWP-Logo-List#82, UAMS-Web/patches-pest-plugin-mutate#27, #34, #40, #41, #45, #58, #60, #64)",
+                            "description": "Score a mutant child that ran no test as untested, not killed, and go on with the run, except for the child that crashed after printing a failed test, after PHPUnit named the test a fatal error ended, after a fatal error named the mutated file (code that does not compile), after PHP's time limit ended it, after the hard memory limit ended it, after Windows reported a stack overflow (exit -1073741571), or after the code's own exit ended it while a test was running (PHPUnit's events log shows a test prepared and not finished), which is scored killed because the mutated code is what failed, and drop the run's own `--log-junit` and `--log-events-text` from each child, which Pest refuses beside the child's own (temporary; see UAMS-Web/UAMSWP-Logo-List#82, UAMS-Web/patches-pest-plugin-mutate#27, UAMS-Web/patches-pest-plugin-mutate#34, UAMS-Web/patches-pest-plugin-mutate#40, UAMS-Web/patches-pest-plugin-mutate#41, UAMS-Web/patches-pest-plugin-mutate#45, UAMS-Web/patches-pest-plugin-mutate#58, UAMS-Web/patches-pest-plugin-mutate#60, UAMS-Web/patches-pest-plugin-mutate#64)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-no-test-check.patch"
                         },
                         {
-                            "description": "Map a class constant mutant to the tests covering its containing class, and generate it under `--covered-only` when any line of that class is covered, since a constant initializer has no executable coverage line (temporary; see UAMS-Web/patches-pest-plugin-mutate#47)",
+                            "description": "Map a class constant mutant to the tests covering the statements of its class that read the constant, or to the tests covering the class when none of them is covered, and generate it under `--covered-only` when any line of that class is covered, since a constant initializer has no executable coverage line (temporary; see UAMS-Web/patches-pest-plugin-mutate#47)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-class-constant-coverage.patch"
                         },
                         {
@@ -13906,11 +13892,11 @@
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-mutant-timeout.patch"
                         },
                         {
-                            "description": "Keep Patchwork in front of the mutation stream wrapper after a pass-through read, and restore the mutation wrapper when the call throws, so a function a test mocks is still redefined in a mutant child that logs to junit (temporary; see UAMS-Web/patches-pest-plugin-mutate#31)",
+                            "description": "Keep Patchwork in front of the mutation stream wrapper after a pass-through read, and restore the mutation wrapper when the call throws, so a function a test mocks is still redefined in a mutant child that logs to junit, and answer the stream casts and directory handles Patchwork forwards to a new instance of the wrapper, so mime_content_type() and opendir() work in a child (temporary; see UAMS-Web/patches-pest-plugin-mutate#31, UAMS-Web/patches-pest-plugin-mutate#225)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-stream-wrapper-patchwork.patch"
                         },
                         {
-                            "description": "Run a mutant child again when it times out once, and score a timeout only when the second attempt times out too and a third run without the mutation finishes a passing report inside the limit; a mutant that a slow covering test file overruns, or whose third run ends any other way, is scored untested, so a surviving mutant is not scored caught by a one-off slowdown; a child whose launch itself passes the limit counts as one of those timeouts instead of ending the run, and no timeout is scored for a mutant that had such a launch with the mutation on; a looping mutant costs two more runs, about 16.4 to 17.5 s against about 9.8 s at a 5 s limit, measured serial on Windows (temporary; see UAMS-Web/patches-pest-plugin-mutate#30, #56, #127, #204)",
+                            "description": "Run a mutant child again when it times out once, and score a timeout only when the second attempt times out too and a third run without the mutation finishes a passing report inside the limit; a mutant that a slow covering test file overruns, or whose third run ends any other way, is scored untested, so a surviving mutant is not scored caught by a one-off slowdown; a child whose launch itself passes the limit counts as one of those timeouts instead of ending the run, and no timeout is scored for a mutant that had such a launch with the mutation on; a looping mutant costs two more runs, about 16.4 to 17.5 s against about 9.8 s at a 5 s limit, measured serial on Windows; a child that Windows could not start (exit -1073741502) is launched once more before it is scored (temporary; see UAMS-Web/patches-pest-plugin-mutate#30, UAMS-Web/patches-pest-plugin-mutate#56, UAMS-Web/patches-pest-plugin-mutate#127, UAMS-Web/patches-pest-plugin-mutate#204, UAMS-Web/patches-pest-plugin-mutate#228)",
                             "url": "vendor/uams-web/patches-pest-plugin-mutate/patches/pest-plugin-mutate-mutant-timeout-retry.patch"
                         },
                         {
@@ -13942,7 +13928,7 @@
                 "issues": "https://github.com/UAMS-Web/patches-pest-plugin-mutate/issues",
                 "source": "https://github.com/UAMS-Web/patches-pest-plugin-mutate"
             },
-            "time": "2026-12-04T15:16:09+00:00"
+            "time": "2026-12-11T14:37:34+00:00"
         }
     ],
     "aliases": [],
@@ -13957,5 +13943,5 @@
     "platform-overrides": {
         "php": "8.4.27"
     },
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }
