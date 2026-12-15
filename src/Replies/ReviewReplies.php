@@ -294,17 +294,17 @@ final readonly class ReviewReplies
 
             /** @var ReplyResult $result */
             $result = Cache::lock(ReplyRequests::lockKey($review), $lifetime)->block($this->lockWait, function () use ($action, $parts, $review, $request, $attempt): ReplyResult {
-                if ($request !== null && ! $this->requests->isCurrent($review, $request)) {
-                    return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
-                }
-
                 // A review deleted since, even one stored again by now, is not the reading this change was asked for
-                $closed = $request === null ? null : $this->requests->closed($parts['location'], $parts['id']);
+                $closed = $request === null ? null : $this->requests->closed($review);
 
                 if ($closed !== null) {
                     $why = $closed === ReplyHistory::REMOVED ? 'Google removed the review' : 'the review expired here';
 
-                    return new ReplyResult($action, ReplyStatus::Gone, 'After the queued '.$action->value.' was asked for, '.$why.', so it was not sent.');
+                    return new ReplyResult($action, ReplyStatus::Gone, 'After the queued '.$action->value.' was asked for, '.$why.', so it was not sent.', closedAs: $closed);
+                }
+
+                if ($request !== null && ! $this->requests->isCurrent($review, $request)) {
+                    return new ReplyResult($action, ReplyStatus::Superseded, 'A later change to this reply replaced the queued '.$action->value.', so it was not sent.');
                 }
 
                 if ($request !== null && ! $this->store->find($parts['location'], $parts['id']) instanceof StoredReview) {
@@ -331,7 +331,7 @@ final readonly class ReviewReplies
         $became = match ($result->status) {
             ReplyStatus::Superseded => ReplyHistory::SUPERSEDED,
             // A change dropped because the review was deleted says which way it went
-            ReplyStatus::Gone => $this->requests->closed($parts['location'], $parts['id']) ?? ReplyHistory::CANCELED,
+            ReplyStatus::Gone => $result->closedAs ?? ReplyHistory::CANCELED,
             ReplyStatus::Blocked => ReplyHistory::CANCELED,
             ReplyStatus::Refused, ReplyStatus::Unverified, ReplyStatus::Unavailable => ReplyHistory::FAILED,
             // A retry waiting for another turn has no outcome yet

@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
@@ -108,6 +113,7 @@ function closingReplies(FakeTransport $transport): ReviewReplies
  * Sign in a user who may read reviews, limited to these entries.
  *
  * @param  ?list<string>  $entries  Null for no limit.
+ * @param  list<string>  $permissions
  */
 function historyReader(?array $entries, array $permissions = ['view reviews']): void
 {
@@ -150,10 +156,15 @@ function closedHistoryPage(string $query = ''): array
  */
 function closedListed(string $query = ''): array
 {
-    return array_map(
-        static fn (mixed $row): string => sprintf('%s %s: %s', Values::str(Values::arr($row)['location'] ?? null), Values::str(Values::arr($row)['reviewId'] ?? null), implode(',', array_column(Values::arr(Values::arr($row)['steps'] ?? null), 'to'))),
+    return array_values(array_map(
+        static fn (mixed $row): string => sprintf(
+            '%s %s: %s',
+            Values::str(Values::arr($row)['location'] ?? null),
+            Values::str(Values::arr($row)['reviewId'] ?? null),
+            implode(',', array_map(static fn (mixed $step): string => Values::str(Values::arr($step)['to'] ?? null), Values::arr(Values::arr($row)['steps'] ?? null))),
+        ),
         Values::arr(Values::arr(closedHistoryPage($query)['list'] ?? null)['rows'] ?? null),
-    );
+    ));
 }
 
 it('closes a reply in progress when its review expires, keeping the text and the version in the history', function (): void {
@@ -265,7 +276,7 @@ it('sends a change asked for after the review came back, and drops the retry fro
     closingReview(stored: '2026-02-06', updated: '2026-02-06 10:00:00 UTC');
 
     expect($replies->post(CLOSED_REVIEW, 'Thanks again')->status)->toBe(ReplyStatus::Sent)
-        ->and(new ReplyRequests()->closed('locations/2', 'r1'))->toBeNull()
+        ->and(new ReplyRequests()->closed('locations/2'))->toBeNull()
         ->and($replies->post(CLOSED_REVIEW, 'Thank you', 2, false, null, $old)->status)->toBe(ReplyStatus::Superseded)
         ->and($transport->writes())->toHaveCount(1);
 });
@@ -371,4 +382,125 @@ it('names a page past the end as the last one', function (): void {
 
     expect($list['page'])->toBe(2)->and($list['pages'])->toBe(2)->and($list['total'])->toBe(ClosedReviewHistory::PER_PAGE + 1)
         ->and(Values::arr($list['rows']))->toHaveCount(1);
+});
+
+it('keeps listing a review to those in scope after a late retry records its end', function (): void {
+    $transport = new FakeTransport(static fn (): null => null);
+    $replies = closingReplies($transport);
+    inProgressReply(closingReview('r1', 'west'));
+    $request = new ReplyRequests()->begin(CLOSED_REVIEW);
+    closingStore()->delete('locations/2', 'r1');
+
+    expect($replies->post(CLOSED_REVIEW, 'Thank you', 2, false, null, $request)->status)->toBe(ReplyStatus::Gone);
+
+    // The retry's row is the latest, and takes the entries from the rows before it
+    historyReader(['west']);
+    expect(closedListed())->toBe(['locations/2 r1: draft,submitted,removed,removed']);
+
+    historyReader(['east']);
+    expect(closedListed())->toBe([]);
+});
+
+it('lists a provider review to those whose scope covers the provider', function (): void {
+    $review = new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01 10:00:00 UTC'), new DateTimeImmutable('2026-01-01 10:00:00 UTC'), 'Kind staff', locationEntryId: 'west', providerEntryId: 'doctor');
+    closingStore()->save($review, new DateTimeImmutable('2026-01-01'));
+    inProgressReply($review);
+    closingStore()->delete('locations/2', 'r1');
+
+    historyReader(['doctor']);
+    expect(closedListed())->toHaveCount(1);
+
+    historyReader(['west']);
+    expect(closedListed())->toHaveCount(1);
+
+    historyReader(['other']);
+    expect(closedListed())->toBe([]);
+});
+
+it("names the review's newest entries when its versions expire together, whatever order they were stored in", function (): void {
+    // The newer reading is stored first, so it has the lower row id
+    closingReview('r1', 'east', stored: '2026-01-01', updated: '2026-01-10 10:00:00 UTC');
+    closingReview('r1', 'west', stored: '2026-01-02', updated: '2026-01-01 10:00:00 UTC');
+    ReviewAssignmentRecord::query()->create(['location' => 'locations/2', 'review_id' => 'r1', 'assignee' => 'ann', 'assigned_by' => 'lead', 'assigned_at' => '2026-01-02 00:00:00']);
+
+    expect(closingStore()->purge(new DateTimeImmutable('2026-02-05')))->toBe(2);
+
+    historyReader(['east']);
+    expect(closedListed())->toBe(['locations/2 r1: expired']);
+
+    historyReader(['west']);
+    expect(closedListed())->toBe([]);
+});
+
+it('still deletes an expired review when its history row is refused, and reports it', function (): void {
+    Exceptions::fake();
+    inProgressReply(closingReview());
+    $request = new ReplyRequests()->begin(CLOSED_REVIEW);
+    DB::statement("CREATE TRIGGER refuse_history BEFORE INSERT ON listings_reply_history BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    expect(closingStore()->purge(new DateTimeImmutable('2026-02-05')))->toBe(1)
+        ->and(closingStore()->find('locations/2', 'r1'))->toBeNull()
+        ->and(new ReplyApproval()->find('locations/2', 'r1'))->toBeNull()
+        ->and(new ReplyRequests()->closed(CLOSED_REVIEW))->toBe(ReplyHistory::EXPIRED)
+        ->and(new ReplyRequests()->isCurrent(CLOSED_REVIEW, $request))->toBeFalse();
+
+    Exceptions::assertReported(static fn (QueryException $exception): bool => str_contains($exception->getMessage(), 'refused'));
+});
+
+it('stops no retry when the deletion is rolled back', function (): void {
+    closingReview();
+    $request = new ReplyRequests()->begin(CLOSED_REVIEW);
+
+    try {
+        DB::transaction(static function (): never {
+            new ReplyCloseout()->close('locations/2', 'r1', ReplyHistory::EXPIRED);
+
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(new ReplyRequests()->closed(CLOSED_REVIEW))->toBeNull()
+        ->and(new ReplyRequests()->isCurrent(CLOSED_REVIEW, $request))->toBeTrue();
+});
+
+it('sends no retry from before the deletion when the note of it is lost', function (): void {
+    $transport = new FakeTransport(static fn (): null => null);
+    $replies = closingReplies($transport);
+    closingReview();
+    $request = new ReplyRequests()->begin(CLOSED_REVIEW);
+    closingStore()->purge(new DateTimeImmutable('2026-02-05'));
+    closingReview(stored: '2026-02-06', updated: '2026-02-06 10:00:00 UTC');
+    Cache::forget('listings-management:reply-request:'.sha1('locations/2/reviews/r1'));
+
+    expect($replies->post(CLOSED_REVIEW, 'Thank you', 2, false, null, $request)->status)->toBe(ReplyStatus::Superseded)
+        ->and($transport->writes())->toBe([]);
+});
+
+it('backfills the entries of a review still stored from its newest version, and drops them on the way back', function (): void {
+    $migration = require dirname(__DIR__, 3).'/database/migrations/reviews/2026_12_14_000015_add_entries_to_listings_reply_history.php';
+
+    if (! $migration instanceof Migration || ! method_exists($migration, 'up') || ! method_exists($migration, 'down')) {
+        throw new RuntimeException('The migration file returns no migration.');
+    }
+
+    $migration->down();
+    closingReview('r1', 'east', stored: '2026-01-01', updated: '2026-01-10 10:00:00 UTC');
+    closingReview('r1', 'west', stored: '2026-01-02', updated: '2026-01-01 10:00:00 UTC');
+    ReplyHistoryRecord::query()->insert([
+        ['location' => 'locations/2', 'review_id' => 'r1', 'to_state' => 'posted', 'changed_at' => '2026-01-03 00:00:00'],
+        ['location' => 'locations/2', 'review_id' => 'r9', 'to_state' => 'posted', 'changed_at' => '2026-01-03 00:00:00'],
+    ]);
+
+    $migration->up();
+
+    expect(ReplyHistoryRecord::query()->orderBy('review_id')->get(['review_id', 'location_entry_id'])->toArray())->toBe([
+        ['review_id' => 'r1', 'location_entry_id' => 'east'],
+        ['review_id' => 'r9', 'location_entry_id' => null],
+    ]);
+
+    $migration->down();
+
+    expect(Schema::hasColumn('listings_reply_history', 'location_entry_id'))->toBeFalse()
+        ->and(Schema::hasColumn('listings_reply_history', 'provider_entry_id'))->toBeFalse();
 });

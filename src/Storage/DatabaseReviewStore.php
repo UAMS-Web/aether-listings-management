@@ -226,21 +226,23 @@ final class DatabaseReviewStore implements ReviewStore
     {
         $where = ['location' => $location, 'review_id' => $reviewId];
 
-        // Only Google's word that the review is gone deletes it, so its reply work closes as removed
-        if (ReviewVersionRecord::query()->where($where)->exists()) {
-            $this->closeout->close($location, $reviewId, ReplyHistory::REMOVED);
-        }
+        $this->locked($location, $reviewId, function () use ($where, $location, $reviewId): void {
+            // Only Google's word that the review is gone deletes it, so its reply work closes as removed
+            if ($this->rows($location, $reviewId)->exists()) {
+                $this->closeout->close($location, $reviewId, ReplyHistory::REMOVED);
+            }
 
-        ReviewVersionRecord::query()->where($where)->delete();
-        ReviewStateRecord::query()->where($where)->delete();
+            $this->rows($location, $reviewId)->delete();
+            ReviewStateRecord::query()->where($where)->delete();
 
-        if (ReplyDraftRecord::kept()) {
-            ReplyDraftRecord::query()->where($where)->delete();
-        }
+            if (ReplyDraftRecord::kept()) {
+                ReplyDraftRecord::query()->where($where)->delete();
+            }
 
-        if (ReviewAssignmentRecord::kept()) {
-            ReviewAssignmentRecord::query()->where($where)->delete();
-        }
+            if (ReviewAssignmentRecord::kept()) {
+                ReviewAssignmentRecord::query()->where($where)->delete();
+            }
+        });
     }
 
     public function purge(DateTimeImmutable $now): int
@@ -252,30 +254,35 @@ final class DatabaseReviewStore implements ReviewStore
         }
 
         $count = 0;
+        $cutoff = Timestamps::cutoff($now, $days);
 
         ReviewVersionRecord::query()
-            ->where('stored_at', '<=', Timestamps::cutoff($now, $days))
-            ->eachById(function (ReviewVersionRecord $row) use ($now, &$count): void {
-                // Block the copy and delete it together, so neither happens alone
-                $row->getConnection()->transaction(function () use ($row, $now): void {
-                    PurgedCopyRecord::query()->insertOrIgnore([
-                        'hash' => CopyHash::review($this->review($row->getAttributes())),
-                        'purged_at' => Timestamps::column($now),
-                    ]);
+            ->where('stored_at', '<=', $cutoff)
+            ->eachById(function (ReviewVersionRecord $row) use ($now, $cutoff, &$count): void {
+                $location = Values::str($row->getAttribute('location'));
+                $reviewId = Values::str($row->getAttribute('review_id'));
 
-                    // The last version takes the review's reply work with it, closed while the review still names its entries
-                    $where = ['location' => $row->getAttribute('location'), 'review_id' => $row->getAttribute('review_id')];
+                // Every expired version of the review at once, while a save of it waits
+                $count += $this->locked($location, $reviewId, function () use ($location, $reviewId, $now, $cutoff): int {
+                    $expired = $this->rows($location, $reviewId)->where('stored_at', '<=', $cutoff)->get();
 
-                    if (ReviewVersionRecord::query()->where($where)->count() === 1) {
-                        $this->closeout->close(Values::str($where['location']), Values::str($where['review_id']), ReplyHistory::EXPIRED);
+                    // The review's reply work goes with its last version, closed while its newest still names its entries
+                    if ($expired->isNotEmpty() && ! $this->rows($location, $reviewId)->where('stored_at', '>', $cutoff)->exists()) {
+                        $this->closeout->close($location, $reviewId, ReplyHistory::EXPIRED);
                     }
 
-                    $row->delete();
-                });
-                $count++;
-            });
+                    // Block each copy and delete it together, so neither happens alone
+                    foreach ($expired as $version) {
+                        PurgedCopyRecord::query()->insertOrIgnore([
+                            'hash' => CopyHash::review($this->review($version->getAttributes())),
+                            'purged_at' => Timestamps::column($now),
+                        ]);
+                        $version->delete();
+                    }
 
-        $cutoff = Timestamps::cutoff($now, $days);
+                    return $expired->count();
+                });
+            });
 
         // Tried again on a deadlock with a save running meanwhile
         new ReviewStateRecord()->getConnection()->transaction(function () use ($cutoff): void {

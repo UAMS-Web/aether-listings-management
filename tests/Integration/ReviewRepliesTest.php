@@ -1009,7 +1009,7 @@ it('never gives a number twice, so a cleared cache leaves every waiting retry st
 });
 
 it('reads a number a store gives back as text', function (): void {
-    Cache::put('listings-management:reply-request:'.sha1(REPLY_REVIEW), '2');
+    Cache::put('listings-management:reply-request:'.sha1('locations/2/reviews/r1'), '2');
 
     expect(new ReplyRequests()->isCurrent(REPLY_REVIEW, 2))->toBeTrue()
         ->and(new ReplyRequests()->isCurrent(REPLY_REVIEW, 1))->toBeFalse();
@@ -1142,7 +1142,8 @@ it('records a retry given up, or asked by someone no longer allowed, as canceled
 /** The number held under one of a review's ordering keys. */
 function orderingNumber(string $key): mixed
 {
-    return Cache::get('listings-management:reply-'.$key.':'.sha1(REPLY_REVIEW));
+    // The request number is kept by location and review id, the note of what Google took by the whole name
+    return Cache::get('listings-management:reply-'.$key.':'.sha1($key === 'request' ? 'locations/2/reviews/r1' : REPLY_REVIEW));
 }
 
 it('notes each post and deletion Google takes', function (): void {
