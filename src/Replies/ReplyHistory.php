@@ -39,6 +39,9 @@ final class ReplyHistory
     /** Google did not take the change, or could not be reached to say. */
     public const string FAILED = 'failed';
 
+    /** A read of Google found the reply's text changed there, outside the add-on. */
+    public const string CHANGED = 'changed';
+
     /** The review's last stored copy reached the retention limit and was deleted here. Google may still show it. */
     public const string EXPIRED = 'expired';
 
@@ -155,6 +158,21 @@ final class ReplyHistory
         }
 
         return $rows;
+    }
+
+    /**
+     * The newest step of one review's reply, or null where it has none.
+     *
+     * @return ?array{comment: ?string, to: string}
+     */
+    public function last(string $location, string $reviewId): ?array
+    {
+        $row = ReplyHistoryRecord::query()->where(['location' => $location, 'review_id' => $reviewId])->orderByDesc('id')->first()?->getAttributes();
+
+        return $row === null ? null : [
+            'comment' => ($row['comment'] ?? null) === null ? null : Values::str($row['comment']),
+            'to' => Values::str($row['to_state'] ?? null),
+        ];
     }
 
     /**

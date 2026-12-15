@@ -78,6 +78,7 @@ These are in `Access\`. See [Review and statistics access](Configuration.md#revi
 | `Permissions` | Internal: registers the permissions. |
 | `Reviews\ReviewList`, `Reviews\ReviewFilters` | A page of the reviews a user may see, narrowed by the filters read from a request, and the location and provider choices. |
 | `Replies\ReplyHistory` | The record of each step a reply takes, with its text, the user and the time. Rows are only added, and purged only where the days to keep them are set. Each row names its review's entries, which decide who reads it once the review is gone. |
+| `Replies\ReplyChanges` | Stores each review the sweep and the import read, under the lock the add-on's own sends take, and records with no user a reply edited or written in Google's own tools (`changed`) and one Google rejected after taking it. A `changed` row is skipped where the history's newest row already shows the text live on Google, and a `rejected` row where that row is the same rejection. |
 | `Replies\ReplyCloseout` | Called as a review's last version is deleted: deletes its unsent reply and assignments, records why (expired or removed), and stops any retry queued before then. |
 | `Reviews\ClosedReviewHistory` | A page of the reply history of reviews no longer stored, limited by the user's scope against the entries the rows name. |
 | `Reviews\ReviewAssignments` | Who a review, or its reply's approval, is assigned to. |

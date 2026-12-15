@@ -12,6 +12,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Review;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\UnavailableException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyChanges;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportSeenRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\ReviewStore;
@@ -41,12 +42,14 @@ final readonly class ReviewImport
      * @param  ReviewsGateway  $reviews  Reads the reviews.
      * @param  ReviewStore  $store  Where the reviews are kept.
      * @param  ReviewMapper  $mapper  Turns a review into the version stored.
+     * @param  ReplyChanges  $changes  Records a reply changed on Google's side.
      */
     public function __construct(
         private SyncedListings $listings,
         private ReviewsGateway $reviews,
         private ReviewStore $store,
         private ReviewMapper $mapper = new ReviewMapper,
+        private ReplyChanges $changes = new ReplyChanges,
     ) {}
 
     /**
@@ -193,8 +196,12 @@ final readonly class ReviewImport
             }
 
             // Stored first, as any read is, so a newer edit or reply is not lost
-            $this->store->save($fresh, $now);
-            $this->store->resolveReply($fresh);
+            $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fresh, function () use ($fresh, $now): bool {
+                $this->store->save($fresh, $now);
+                $this->store->resolveReply($fresh);
+
+                return true;
+            });
 
             unset($open[$review->reviewId]);
         }
@@ -327,7 +334,7 @@ final readonly class ReviewImport
             return self::UNUSABLE;
         }
 
-        return $this->store->save($fetched, $now) ? self::RETAINED : self::SKIPPED;
+        return $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fetched, fn (): bool => $this->store->save($fetched, $now)) ? self::RETAINED : self::SKIPPED;
     }
 
     /**
