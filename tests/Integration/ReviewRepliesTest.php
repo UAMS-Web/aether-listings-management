@@ -243,14 +243,14 @@ it('gives way to the answer to the write when the read back is rate limited, aft
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
 });
 
-it('starts no further page of the read back once its time is spent', function (): void {
+it('starts no further page of the read back once its time is spent', function (int $elapsed, int $pages): void {
     $now = Date::now();
     $page = 0;
-    $router = static function (string $method) use (&$page, $now): ?HttpResponse {
+    $router = static function (string $method) use (&$page, $now, $elapsed): ?HttpResponse {
         if ($method === 'GET') {
             $page++;
-            // Each page takes longer than the read-back allows
-            Date::setTestNow($now->copy()->addSeconds(ReviewReplies::READ_BACK_SECONDS + 1));
+            // Each page ends this long after the read-back began
+            Date::setTestNow($now->copy()->addSeconds($elapsed));
 
             return FakeTransport::json(['reviews' => [], 'nextPageToken' => 'more']);
         }
@@ -262,16 +262,20 @@ it('starts no further page of the read back once its time is spent', function ()
     $result = $replies->post(REPLY_REVIEW, 'Thank you');
     Date::setTestNow();
 
-    expect($page)->toBe(1)
+    expect($page)->toBe($pages)
         ->and($result->status)->toBe(ReplyStatus::Sent)
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
-});
+})->with([
+    'a second short of the time' => [29, 3],
+    'exactly the time' => [30, 1],
+    'a second past the time' => [31, 1],
+]);
 
 it('lets a queued retry run for less than the locks around a send live', function (): void {
     $timeout = new ReflectionClass(RetryReviewReply::class)->getAttributes(Timeout::class);
 
     expect($timeout)->toHaveCount(1)
-        ->and($timeout[0]->newInstance()->timeout)->toBe(100)->toBeLessThan(120);
+        ->and($timeout[0]->newInstance()->timeout)->toBe(100)->toBe(RetryReviewReply::TIMEOUT_SECONDS)->toBeLessThan(120);
 });
 
 it('reports a reply for a review that is not stored as sent but not stored', function (): void {

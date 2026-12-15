@@ -216,7 +216,7 @@ it('refuses without sending when the pace would wait past the most it may', func
     $now += 20;
 
     // The oldest read ages out in 40 seconds
-    expect(fn (): array => $read(39))->toThrow(RateLimitedException::class, 'waits 40 seconds')
+    expect(fn (): array => $read(39))->toThrow(RateLimitedException::class, "The read waits 40 seconds for the minute's reads to age out, more than the 39 allowed.")
         ->and($waits)->toBe([])
         ->and($sent)->toBe(1);
 
@@ -250,5 +250,21 @@ it('counts the pace wait against the pauses before a retry', function (): void {
         }, 12);
     })->toThrow(RateLimitedException::class, 'slow down')
         ->and($waits)->toBe([10])
+        ->and($tries)->toBe(1);
+});
+
+it('takes what the pauses before it spent out of what the pace may wait', function (): void {
+    $now = 1000;
+    $waits = [];
+    $tries = 0;
+    $budget = pacedBudget(1, $now, $waits);
+
+    // The first try is refused and paused 5 seconds, so the retry waits 55 more for the minute, past the 53 left of 58
+    expect(function () use ($budget, &$tries): array {
+        return $budget->read(function () use (&$tries): array {
+            return ++$tries === 1 ? throw new RateLimitedException('slow down') : [];
+        }, 58);
+    })->toThrow(RateLimitedException::class, 'The read waits 55 seconds')
+        ->and($waits)->toBe([5])
         ->and($tries)->toBe(1);
 });

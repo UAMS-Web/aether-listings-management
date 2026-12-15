@@ -28,13 +28,16 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  * after it end well inside that, so an attempt is not killed between Google taking the reply and
  * the add-on recording it.
  */
-#[Timeout(100)]
+#[Timeout(self::TIMEOUT_SECONDS)]
 final class RetryReviewReply implements ShouldQueue
 {
     use Queueable;
 
     /** The most attempts, the first included. */
     public const int MAX_ATTEMPTS = 6;
+
+    /** The seconds a worker lets one attempt run. */
+    public const int TIMEOUT_SECONDS = 100;
 
     /**
      * @param  ReplyAction  $action  What to do.

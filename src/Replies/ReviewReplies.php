@@ -55,7 +55,10 @@ final readonly class ReviewReplies
     /**
      * The seconds one read of the read-back may spend waiting on the pace and on rate limits, short of ReadBudget's
      * first two pauses together (5 and 15), so a rate-limited read gives way to Google's answer to the write.
+     *
+     * Every value from 5 to 14 allows the first pause and refuses the second, so none of them can be told apart.
      */
+    // @pest-mutate-ignore: DecrementInteger, IncrementInteger
     public const int READ_BACK_MAX_WAIT = 10;
 
     /**
@@ -436,11 +439,7 @@ final readonly class ReviewReplies
         try {
             // Counting the other way never ends the loop, so the mutant times out and no test can say it died
             // @pest-mutate-ignore: PostIncrementToPostDecrement
-            for ($page = 0; $page < self::READ_BACK_PAGES; $page++) {
-                if ($page > 0 && Date::now()->getTimestamp() >= $stop) {
-                    break;
-                }
-
+            for ($page = 0; $page < self::READ_BACK_PAGES && Date::now()->getTimestamp() < $stop; $page++) {
                 $reviews = $this->reviews->page($parts['account'], $parts['location'], $token, self::READ_BACK_PAGE_SIZE, maxWait: self::READ_BACK_MAX_WAIT);
 
                 foreach ($reviews->reviews as $review) {
