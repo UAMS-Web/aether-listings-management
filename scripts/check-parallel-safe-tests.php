@@ -13,7 +13,7 @@ declare(strict_types=1);
  * (the `serial` group, or a per-worker `TEST_TOKEN` path); this script *enforces*
  * it so a new violation fails at author time instead of flaking weeks later.
  *
- * Five high-signal patterns are checked:
+ * Three high-signal patterns are checked:
  *
  *   Rule A  -  `Storage::fake(`: moves a disk to a new root to the shared, non-tokenized
  *            `storage/framework/testing/disks/<name>` and `cleanDirectory()`s it,
@@ -22,22 +22,6 @@ declare(strict_types=1);
  *            token (`uniqid`, `TEST_TOKEN`, `random_bytes`,
  *            `Str::random`, `bin2hex`) anywhere in the call: a fixed shared path
  *            two runs race.
- *   Rule C  -  a global-namespace `const`/`function` name declared in more than one
- *            parallel-group file (UAMS-Web/uams-statamic-archive#1471): namespace-less Pest files fatal
- *            ("Constant X already defined" / "Cannot redeclare X()") the instant
- *            paratest lands both in one worker. Rules A/B are per-file; this one is
- *            cross-file  -  the collision is invisible to any single-file scan.
- *            Namespaced declarations and nested (class-const / method / closure)
- *            symbols are exempt; a name in exactly one file is always fine.
- *   Rule D  -  a top-level single-segment `use X;` in a file with NO named
- *            namespace (UAMS-Web/uams-statamic-archive#1867): the import is a guaranteed no-op  -  the class is
- *            already global  -  and PHP raises `E_WARNING` "The use statement with
- *            non-compound name 'X' has no effect" at COMPILE time. Laravel's
- *            error handler promotes that to `ErrorException`, which under
- *            `--parallel` aborts the worker BEFORE the first test runs and takes
- *            the whole band with it. Invisible everywhere else: the file passes
- *            run alone, passes in the serial tail, and is green under Pint,
- *            Rector and Larastan. Only the parallel band turns the warning fatal.
  *   Rule E  -  an `assert(` or `\assert(` call anywhere under `tests/` (UAMS-Web/uams-statamic-archive#1865).
  *            Not a parallelism rule; it rides here because this is already the
  *            suite's token-level lint and its CI job. `assert()` was the suite's
@@ -49,6 +33,10 @@ declare(strict_types=1);
  *            matched the dominant fully-qualified form, and shipped no guard  -
  *            which is exactly why 157 of them survived. Narrow by control flow
  *            instead.
+ *
+ * Rules C and D (duplicated global test symbols, and a no-op `use` in a namespace-less file) are
+ * the shared `check-global-test-symbols.php`'s, which the CI chain's Pest job and
+ * `composer test:symbols` run. The letters are kept so that Rule E keeps its name.
  *
  * Detection runs over PHP tokens ({@see token_get_all}), not physical lines, so a
  * match inside a comment, docblock, or string literal is ignored, and a call
@@ -78,7 +66,7 @@ declare(strict_types=1);
  * path (forward slashes); each row lists the rules it exempts and a reason that
  * argues for each of them. A row suppresses only the rules it names: the file is
  * still scanned for every other rule, so a later change that trips one of those
- * is reported (UAMS-Web/uams-statamic-archive#2939). Only the parallelism rules A, B, C and D can be named;
+ * is reported (UAMS-Web/uams-statamic-archive#2939). Only the parallelism rules A and B can be named;
  * Rule E runs before this lookup, and a row naming any other rule is refused.
  * An entry that no longer matches its rules is a harmless no-op  -  prune it when
  * its reason is resolved.
@@ -94,7 +82,7 @@ const ALLOWLIST = [];
  *
  * @var list<string>
  */
-const ALLOWLIST_RULES = ['A', 'B', 'C', 'D'];
+const ALLOWLIST_RULES = ['A', 'B'];
 
 /**
  * Identifiers whose presence inside a `storage_path()` call makes the path
@@ -146,15 +134,6 @@ if (! is_dir($scanRoot)) {
 /** @var list<array{file: string, line: int, rule: string, snippet: string}> $violations */
 $violations = [];
 
-/**
- * Global-namespace `const`/`function` declarations across the parallel-group test
- * files, keyed by `"<kind> <name>"`. A name declared in more than one file is a
- * cross-file collision (Rule C).
- *
- * @var array<string, list<array{file: string, line: int}>> $globalSymbols
- */
-$globalSymbols = [];
-
 $iterator = new RecursiveIteratorIterator(
     new RecursiveDirectoryIterator($scanRoot, FilesystemIterator::SKIP_DOTS)
 );
@@ -197,33 +176,9 @@ foreach ($iterator as $fileInfo) {
 
         $violations[] = ['file' => $relative] + $violation;
     }
-
-    if (in_array('C', $exemptRules, true)) {
-        continue;
-    }
-
-    // Rule C  -  collect this file's global const/function declarations so a name
-    // declared in more than one parallel-group file can be flagged after the scan.
-    foreach (collectGlobalSymbols($contents) as $symbol) {
-        $globalSymbols[$symbol['kind'].' '.$symbol['name']][] = ['file' => $relative, 'line' => $symbol['line']];
-    }
 }
 
-/**
- * Symbols declared in more than one file  -  the load-order-dependent redeclare
- * fatal errors. Keyed identically to $globalSymbols.
- *
- * @var array<string, list<array{file: string, line: int}>> $duplicateSymbols
- */
-$duplicateSymbols = [];
-
-foreach ($globalSymbols as $key => $occurrences) {
-    if (count(array_unique(array_column($occurrences, 'file'))) > 1) {
-        $duplicateSymbols[$key] = $occurrences;
-    }
-}
-
-if ($violations === [] && $duplicateSymbols === []) {
+if ($violations === []) {
     echo "check-parallel-safe-tests: OK  -  no un-quarantined parallel-unsafe test patterns.\n";
     exit(0);
 }
@@ -251,13 +206,6 @@ if ($violations !== []) {
         hoisted to a local on a previous line does NOT satisfy the rule. Or
       - If it is provably safe, add it to ALLOWLIST in this script, naming the rule it
         exempts and a reason.
-    Rule D is a one-line delete, even though a quarantine would silence it:
-      - Remove the `use X;`. The file declares no namespace, so X already resolves
-        from the global namespace, and the import raises a warning whether or not
-        the file runs in parallel.
-      - A whole-file `serial` quarantine does stop the Rule D report, because the
-        warning is fatal only under --parallel and a quarantined file never runs
-        there. The import is still dead code; delete it rather than quarantine it.
     Rule E is the one rule nothing silences. Neither `serial` nor the ALLOWLIST
     exempts it, because it is a typing defect rather than a parallelism one:
       - Narrow by control flow (an explicit `if` that throws, or `expect(...)`) so
@@ -265,32 +213,6 @@ if ($violations !== []) {
       - For a genuine runtime invariant (not a type narrowing), write an explicit
         `if (! …) { throw new RuntimeException("…"); }` naming what went wrong.
     See the Tests section of AGENTS.md for the parallel-isolation convention.
-
-    HINT);
-}
-
-if ($duplicateSymbols !== []) {
-    ksort($duplicateSymbols);
-
-    fwrite(STDERR, "check-parallel-safe-tests: duplicate global test symbol(s) found:\n\n");
-
-    foreach ($duplicateSymbols as $symbol => $occurrences) {
-        usort($occurrences, fn (array $a, array $b): int => [$a['file'], $a['line']] <=> [$b['file'], $b['line']]);
-
-        $locations = implode(
-            "\n",
-            array_map(fn (array $o): string => sprintf('      %s:%d', $o['file'], $o['line']), $occurrences),
-        );
-
-        fwrite(STDERR, sprintf("  %s\n    declared in:\n%s\n\n", $symbol, $locations));
-    }
-
-    fwrite(STDERR, <<<'HINT'
-    Two parallel-group test files that declare the same global const/function fatal
-    ("Constant X already defined" / "Cannot redeclare X()") the instant paratest lands
-    both in one worker process. Fix each by:
-      - Renaming one declaration to a unique symbol, or
-      - Namespacing the file (namespaced symbols cannot collide at global scope).
 
     HINT);
 }
@@ -415,14 +337,6 @@ function scanForViolations(string $contents): array
         }
     }
 
-    foreach (singleSegmentGlobalImports($tokens) as $import) {
-        $violations[] = [
-            'line' => $import['line'],
-            'rule' => 'D (single-segment use in a namespace-less file; fatal under --parallel)',
-            'snippet' => trim($lines[$import['line'] - 1] ?? ''),
-        ];
-    }
-
     return $violations;
 }
 
@@ -523,89 +437,6 @@ function previousMeaningful(array $tokens, int $index): ?int
     }
 
     return null;
-}
-
-/**
- * Top-level single-segment `use X;` imports in a file that declares no named
- * namespace  -  each one a compile-time `E_WARNING` that the parallel band turns
- * fatal (Rule D).
- *
- * Only **import** statements count. A `use SomeTrait;` inside a class body is a
- * different construct and entirely legitimate, so collection is gated on brace
- * depth 0; indentation is not used, since it is style rather than syntax. A
- * closure's `use ($x)` is excluded the same way  -  it is never at depth 0  -  and
- * `use function foo;` / `use const BAR;` are included, because PHP raises the
- * identical warning for those.
- *
- * A file WITH a named namespace is exempt: there, importing a global class is
- * meaningful rather than a no-op.
- *
- * @param  array<int, array{0: int, 1: string, 2: int}|string>  $tokens
- * @return list<array{name: string, line: int}>
- */
-function singleSegmentGlobalImports(array $tokens): array
-{
-    if (fileHasNamedNamespace($tokens)) {
-        return [];
-    }
-
-    $count = count($tokens);
-    $depth = 0;
-
-    /** @var list<array{name: string, line: int}> $imports */
-    $imports = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $token = $tokens[$i];
-
-        if ($token === '{') {
-            $depth++;
-
-            continue;
-        }
-
-        if ($token === '}') {
-            $depth--;
-
-            continue;
-        }
-
-        if ($depth !== 0 || ! is_array($token) || $token[0] !== T_USE) {
-            continue;
-        }
-
-        $next = nextMeaningful($tokens, $i + 1);
-
-        if ($next === null) {
-            continue;
-        }
-
-        // `use function foo;` / `use const BAR;`  -  step past the modifier and
-        // judge the name that follows it.
-        if (is_array($tokens[$next]) && in_array($tokens[$next][0], [T_FUNCTION, T_CONST], true)) {
-            $next = nextMeaningful($tokens, $next + 1);
-
-            if ($next === null) {
-                continue;
-            }
-        }
-
-        // A qualified name (`Foo\Bar`) is compound and therefore meaningful. Only
-        // a bare `T_STRING` terminated by `;` is the no-op shape  -  a group use
-        // (`use Foo\{A, B};`) is qualified, and an aliased `use X as Y;` still
-        // warns but is vanishingly rare, so require the plain `;` terminator.
-        if (! is_array($tokens[$next]) || $tokens[$next][0] !== T_STRING) {
-            continue;
-        }
-
-        $terminator = nextMeaningful($tokens, $next + 1);
-
-        if ($terminator !== null && $tokens[$terminator] === ';') {
-            $imports[] = ['name' => $tokens[$next][1], 'line' => $tokens[$next][2]];
-        }
-    }
-
-    return $imports;
 }
 
 /**
@@ -728,188 +559,4 @@ function callHasUniquenessToken(array $callTokens): bool
     }
 
     return false;
-}
-
-/**
- * Collect the global-namespace, top-level `const` and `function` declarations in a
- * file (Rule C). Pest test files are namespace-less, so two files that each declare
- * the same such symbol fatal ("already defined" / "Cannot redeclare") when paratest
- * loads both in one worker.
- *
- * Exemptions match the redeclare semantics: a file under a *named* namespace
- * declares its symbols there (no global collision), so it yields nothing; and only
- * brace-depth-0 declarations are collected, so class constants / methods (nested)
- * and anonymous closures (`$x = function () {}`)  -  which never collide at global
- * scope  -  are ignored.
- *
- * Known limitation: a symbol inside an *unnamed* `namespace { … }` block is global
- * but is skipped (the block's opening brace makes it depth 1). Pest/PHPUnit test
- * files never use bracketed namespace blocks, so this is an accepted gap.
- *
- * @return list<array{kind: string, name: string, line: int}>
- */
-function collectGlobalSymbols(string $contents): array
-{
-    $tokens = token_get_all($contents);
-
-    if (fileHasNamedNamespace($tokens)) {
-        return [];
-    }
-
-    $count = count($tokens);
-    $depth = 0;
-
-    /** @var list<array{kind: string, name: string, line: int}> $symbols */
-    $symbols = [];
-
-    for ($i = 0; $i < $count; $i++) {
-        $token = $tokens[$i];
-
-        if ($token === '{') {
-            $depth++;
-
-            continue;
-        }
-
-        if ($token === '}') {
-            $depth--;
-
-            continue;
-        }
-
-        if (! is_array($token)) {
-            continue;
-        }
-
-        // String-interpolation braces (`"{$x}"` / `"${x}"`) open with these tokens
-        // and close with a plain `}`, so count them to keep the depth balanced.
-        if (in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true)) {
-            $depth++;
-
-            continue;
-        }
-
-        // Only top-level (global-scope) declarations can collide across files.
-        if ($depth !== 0) {
-            continue;
-        }
-
-        if ($token[0] === T_FUNCTION) {
-            // A named function: the next meaningful token (past an optional
-            // return-by-reference `&`) is the name. An anonymous function is
-            // followed by `(` (or `use`), so it is skipped. The `&` is matched via
-            // tokenText() because PHP 8.1+ tokenizes it as an array token
-            // (T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG), not the plain string `&`.
-            $next = nextMeaningful($tokens, $i + 1);
-
-            if ($next !== null && tokenText($tokens[$next]) === '&') {
-                $next = nextMeaningful($tokens, $next + 1);
-            }
-
-            if ($next !== null && is_array($tokens[$next]) && $tokens[$next][0] === T_STRING) {
-                $symbols[] = ['kind' => 'function', 'name' => $tokens[$next][1], 'line' => $token[2]];
-            }
-
-            continue;
-        }
-
-        if ($token[0] === T_CONST) {
-            foreach (constDeclarationNames($tokens, $i + 1) as $const) {
-                $symbols[] = ['kind' => 'const', 'name' => $const['name'], 'line' => $const['line']];
-            }
-        }
-    }
-
-    return $symbols;
-}
-
-/**
- * Whether the file declares a *named* (non-global) namespace, under which its
- * top-level const/function symbols cannot collide at global scope. An unnamed
- * `namespace { … }` global block is NOT a named namespace  -  its symbols are global.
- *
- * @param  array<int, array{0: int, 1: string, 2: int}|string>  $tokens
- */
-function fileHasNamedNamespace(array $tokens): bool
-{
-    $count = count($tokens);
-
-    for ($i = 0; $i < $count; $i++) {
-        if (is_array($tokens[$i]) && $tokens[$i][0] === T_NAMESPACE) {
-            $next = nextMeaningful($tokens, $i + 1);
-
-            // A name (`namespace Foo;` / `namespace Foo\Bar { … }`) means named; a
-            // `{` (the unnamed global block) does not.
-            return $next !== null
-                && is_array($tokens[$next])
-                && in_array($tokens[$next][0], [T_STRING, T_NAME_QUALIFIED], true);
-        }
-    }
-
-    return false;
-}
-
-/**
- * The declared constant names in a `const` statement, from just past the `const`
- * keyword up to the terminating `;`. Handles a multi-name `const A = 1, B = 2;`
- * (a name follows the `const` keyword or a *value-depth-0* `,`, never an `=`).
- *
- * Value nesting (`[`/`(`/`{`) is tracked so a comma *inside* an array/paren value  -
- * e.g. `const A = [User::class, Post::class]`  -  does not re-arm name collection and
- * mis-record the array value (`Post`) as a declared const. Only a comma at value
- * depth 0 separates real declarations.
- *
- * @param  array<int, array{0: int, 1: string, 2: int}|string>  $tokens
- * @return list<array{name: string, line: int}>
- */
-function constDeclarationNames(array $tokens, int $index): array
-{
-    $count = count($tokens);
-    $expectName = true;
-    $depth = 0;
-
-    /** @var list<array{name: string, line: int}> $names */
-    $names = [];
-
-    for ($i = $index; $i < $count; $i++) {
-        $token = $tokens[$i];
-
-        // The statement ends at a `;` in the const's own value scope.
-        if ($token === ';' && $depth === 0) {
-            break;
-        }
-
-        if ($token === '[' || $token === '(' || $token === '{') {
-            $depth++;
-
-            continue;
-        }
-
-        if ($token === ']' || $token === ')' || $token === '}') {
-            $depth--;
-
-            continue;
-        }
-
-        // Only a value-depth-0 `,` separates declarations; a comma inside a value
-        // (an array/call argument list) is not a declaration boundary.
-        if ($token === ',' && $depth === 0) {
-            $expectName = true;
-
-            continue;
-        }
-
-        if ($token === '=' && $depth === 0) {
-            $expectName = false;
-
-            continue;
-        }
-
-        if ($expectName && $depth === 0 && is_array($token) && $token[0] === T_STRING) {
-            $names[] = ['name' => $token[1], 'line' => $token[2]];
-            $expectName = false;
-        }
-    }
-
-    return $names;
 }

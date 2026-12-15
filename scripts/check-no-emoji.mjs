@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+// This copy stays beside the synced `.claude/skills/writing-comments/scripts/check-no-emoji.mjs` for
+// one reason: it sweeps `.github/`, which the synced script does not yet do
+// (UAMS-Web/uams-claude-skills#1217). `composer ci` runs both; remove this one when the synced
+// script covers `.github/`.
+
 // Fails the build when a durable record carries an emoji code point.
 //
 // Enforces .claude/rules/no-emoji-in-durable-records.md, which was documented
