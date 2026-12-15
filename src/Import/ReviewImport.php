@@ -297,7 +297,7 @@ final readonly class ReviewImport
         foreach ($page->reviews as $review) {
             ReviewImportSeenRecord::query()->updateOrCreate(
                 ['import_id' => $id, 'review_id' => $review->reviewId !== '' ? $review->reviewId : $review->name],
-                ['outcome' => $this->keep($review, $listing, $row, $now)],
+                ['outcome' => $this->keep($review, $listing, $row, $now, (int) Values::str($id))],
             );
         }
 
@@ -324,9 +324,10 @@ final readonly class ReviewImport
      * Store one review.
      *
      * @param  array<array-key, mixed>  $row  The listing's import row.
+     * @param  int  $run  The listing's row in this import run, which a reply missing from the list is noted under.
      * @return string What became of it.
      */
-    private function keep(Review $review, string $listing, array $row, DateTimeImmutable $now): string
+    private function keep(Review $review, string $listing, array $row, DateTimeImmutable $now, int $run): string
     {
         $fetched = $this->mapper->stored($review, $listing, $row);
 
@@ -334,7 +335,7 @@ final readonly class ReviewImport
             return self::UNUSABLE;
         }
 
-        return $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fetched, fn (): bool => $this->store->save($fetched, $now)) ? self::RETAINED : self::SKIPPED;
+        return $this->changes->saved($this->store, Values::str($row['account'] ?? null), $fetched, fn (): bool => $this->store->save($fetched, $now), $run) ? self::RETAINED : self::SKIPPED;
     }
 
     /**

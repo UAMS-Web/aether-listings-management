@@ -163,7 +163,7 @@ final class ReplyHistory
     /**
      * The newest step of one review's reply, or null where it has none.
      *
-     * @return ?array{comment: ?string, to: string}
+     * @return ?array{comment: ?string, to: string, at: DateTimeImmutable}
      */
     public function last(string $location, string $reviewId): ?array
     {
@@ -172,6 +172,7 @@ final class ReplyHistory
         return $row === null ? null : [
             'comment' => ($row['comment'] ?? null) === null ? null : Values::str($row['comment']),
             'to' => Values::str($row['to_state'] ?? null),
+            'at' => Timestamps::parse($row['changed_at'] ?? null),
         ];
     }
 
