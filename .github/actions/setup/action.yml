@@ -19,8 +19,9 @@ runs:
       with:
         php-version: ${{ inputs.php-version }}
         coverage: ${{ inputs.coverage }}
-        # The Windows runner's PHP does not enable it, and locked packages require it.
-        extensions: fileinfo
+        # The Windows runner enables neither by default: locked packages require `fileinfo`, and the
+        # Integration suite keeps its tables in SQLite.
+        extensions: fileinfo, pdo_sqlite, sqlite3
         tools: composer:v2
 
     - name: Determine Composer cache directory
