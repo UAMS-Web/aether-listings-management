@@ -53,6 +53,21 @@ final readonly class ReviewReplies
     private const int READ_BACK_PAGES = 3;
 
     /**
+     * The seconds one read of the read-back may spend waiting on the pace and on rate limits, short of ReadBudget's
+     * first two pauses together (5 and 15), so a rate-limited read gives way to Google's answer to the write.
+     */
+    public const int READ_BACK_MAX_WAIT = 10;
+
+    /**
+     * The seconds after which the read-back starts no further page.
+     *
+     * With a send's request and the page in flight at the deadline, each up to the client's 20-second timeout, and the
+     * longest wait above, a send and its read-back end inside RetryReviewReply::$timeout, which is inside the locks'
+     * 120 seconds.
+     */
+    public const int READ_BACK_SECONDS = 30;
+
+    /**
      * @param  ReviewsGateway  $reviews  Sends the reply and reads it back.
      * @param  ReviewStore  $store  The stored reviews.
      * @param  WriteGate  $gate  Says whether the account may be written to from this host, asked before every send.
@@ -416,12 +431,17 @@ final readonly class ReviewReplies
     private function readBack(array $parts, ReviewReply $sent): ReviewReply
     {
         $token = null;
+        $stop = Date::now()->getTimestamp() + self::READ_BACK_SECONDS;
 
         try {
             // Counting the other way never ends the loop, so the mutant times out and no test can say it died
             // @pest-mutate-ignore: PostIncrementToPostDecrement
             for ($page = 0; $page < self::READ_BACK_PAGES; $page++) {
-                $reviews = $this->reviews->page($parts['account'], $parts['location'], $token, self::READ_BACK_PAGE_SIZE);
+                if ($page > 0 && Date::now()->getTimestamp() >= $stop) {
+                    break;
+                }
+
+                $reviews = $this->reviews->page($parts['account'], $parts['location'], $token, self::READ_BACK_PAGE_SIZE, maxWait: self::READ_BACK_MAX_WAIT);
 
                 foreach ($reviews->reviews as $review) {
                     if ($review->reviewId === $parts['id'] && $review->reply instanceof ReviewReply) {

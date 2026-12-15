@@ -6,6 +6,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Replies;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Queue\NullQueue;
 use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Date;
@@ -21,7 +22,13 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\StoredReview;
  *
  * Each run queues the next attempt itself, with the next backoff, and gives up
  * once the attempts are spent.
+ *
+ * A worker ends an attempt after 100 seconds, inside the 120 the reply's locks live. A send, its
+ * read-back (ReviewReplies::READ_BACK_SECONDS and the page in flight at that point) and the records
+ * after it end well inside that, so an attempt is not killed between Google taking the reply and
+ * the add-on recording it.
  */
+#[Timeout(100)]
 final class RetryReviewReply implements ShouldQueue
 {
     use Queueable;

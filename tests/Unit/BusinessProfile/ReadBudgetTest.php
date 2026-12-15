@@ -167,3 +167,88 @@ it('sleeps for real when given no way to wait', function (): void {
 
     expect(microtime(true) - $before)->toBeGreaterThanOrEqual(0.9);
 });
+
+it('stops retrying once the next pause would pass the most it may wait', function (int $maxWait, array $paused, int $tries): void {
+    $now = 1000;
+    $waits = [];
+    $sent = 0;
+
+    expect(function () use (&$now, &$waits, &$sent, $maxWait): void {
+        pacedBudget(100, $now, $waits)->read(function () use (&$sent): never {
+            $sent++;
+
+            throw new RateLimitedException('slow down');
+        }, $maxWait);
+    })->toThrow(RateLimitedException::class, 'slow down')
+        ->and($waits)->toBe($paused)
+        ->and($sent)->toBe($tries);
+})->with([
+    'none left for the first pause' => [4, [], 1],
+    'room for the first pause only' => [10, [5], 2],
+    'room for the first two' => [20, [5, 15], 3],
+    'exactly the first pause' => [5, [5], 2],
+]);
+
+it('waits as long as it must when no most is given', function (): void {
+    $now = 1000;
+    $waits = [];
+
+    expect(function () use (&$now, &$waits): array {
+        return pacedBudget(100, $now, $waits)->read(fn (): never => throw new RateLimitedException('slow down'));
+    })->toThrow(RateLimitedException::class)
+        ->and($waits)->toBe(ReadBudget::BACKOFF);
+});
+
+it('refuses without sending when the pace would wait past the most it may', function (): void {
+    $now = 1000;
+    $waits = [];
+    $budget = pacedBudget(1, $now, $waits);
+    $sent = 0;
+    $read = function (?int $maxWait) use ($budget, &$sent): array {
+        return $budget->read(function () use (&$sent): array {
+            $sent++;
+
+            return [];
+        }, $maxWait);
+    };
+
+    $read(null);
+    $now += 20;
+
+    // The oldest read ages out in 40 seconds
+    expect(fn (): array => $read(39))->toThrow(RateLimitedException::class, 'waits 40 seconds')
+        ->and($waits)->toBe([])
+        ->and($sent)->toBe(1);
+
+    try {
+        $read(39);
+    } catch (RateLimitedException $rateLimitedException) {
+        expect($rateLimitedException->refused)->toBeFalse()
+            ->and($rateLimitedException->daily)->toBeFalse();
+    }
+
+    // Exactly the wait is allowed, and what it waits counts against the retries after it
+    expect($read(40))->toBe([])
+        ->and($waits)->toBe([40])
+        ->and($sent)->toBe(2);
+});
+
+it('counts the pace wait against the pauses before a retry', function (): void {
+    $now = 1000;
+    $waits = [];
+    $budget = pacedBudget(1, $now, $waits);
+    $budget->read(fn (): array => []);
+    $now += 50;
+    $tries = 0;
+
+    // 10 seconds to wait for the pace, then a first pause of 5 that no longer fits in 12
+    expect(function () use ($budget, &$tries): array {
+        return $budget->read(function () use (&$tries): never {
+            $tries++;
+
+            throw new RateLimitedException('slow down');
+        }, 12);
+    })->toThrow(RateLimitedException::class, 'slow down')
+        ->and($waits)->toBe([10])
+        ->and($tries)->toBe(1);
+});

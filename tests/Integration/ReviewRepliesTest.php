@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Queue\Attributes\Timeout;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -214,6 +215,63 @@ it('keeps the reply Google took when the read back fails, and logs it', function
     expect($result->status)->toBe(ReplyStatus::Sent)
         ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
     $log->shouldHaveReceived('warning')->with('The reply to locations/2/reviews/r1 was sent, but its state could not be read back: Google API GET failed (403): Backend error')->once();
+});
+
+it('gives way to the answer to the write when the read back is rate limited, after waiting only so long', function (): void {
+    $router = static fn (string $method): ?HttpResponse => match ($method) {
+        'PUT' => FakeTransport::json(['comment' => 'Thank you', 'updateTime' => '2026-01-06T10:00:00Z']),
+        'GET' => FakeTransport::json(['error' => ['message' => 'Too many requests']], 429),
+        default => null,
+    };
+    $transport = new FakeTransport($router);
+    $gateways = new Gateways;
+    $store = new InMemoryReviewStore(new FixedRetention(30));
+    $store->save(new StoredReview('locations/2', 'r1', 4, new DateTimeImmutable('2026-01-01'), new DateTimeImmutable('2026-01-02'), 'Kind staff'), new DateTimeImmutable('2026-01-05'));
+
+    $replies = new ReviewReplies(new V4ReviewsGateway($gateways->client($transport), $gateways->budget()), $store, new WriteGate(replySilos('live')));
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+
+    $reads = array_values(array_filter($transport->apiRequests(), static fn (array $request): bool => $request['method'] === 'GET'));
+
+    // The first pause fits in the most a read-back waits and the second does not, so there are two tries and one pause
+    expect($gateways->waits)->toBe([5])
+        ->and(array_sum($gateways->waits))->toBeLessThanOrEqual(ReviewReplies::READ_BACK_MAX_WAIT)
+        ->and($reads)->toHaveCount(2)
+        ->and($result->status)->toBe(ReplyStatus::Sent)
+        ->and($result->stored)->toBeTrue()
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+});
+
+it('starts no further page of the read back once its time is spent', function (): void {
+    $now = Date::now();
+    $page = 0;
+    $router = static function (string $method) use (&$page, $now): ?HttpResponse {
+        if ($method === 'GET') {
+            $page++;
+            // Each page takes longer than the read-back allows
+            Date::setTestNow($now->copy()->addSeconds(ReviewReplies::READ_BACK_SECONDS + 1));
+
+            return FakeTransport::json(['reviews' => [], 'nextPageToken' => 'more']);
+        }
+
+        return $method === 'PUT' ? FakeTransport::json(['comment' => 'Thank you']) : null;
+    };
+    [$replies, , $store] = replies($router);
+
+    $result = $replies->post(REPLY_REVIEW, 'Thank you');
+    Date::setTestNow();
+
+    expect($page)->toBe(1)
+        ->and($result->status)->toBe(ReplyStatus::Sent)
+        ->and($store->find('locations/2', 'r1')?->replyComment)->toBe('Thank you');
+});
+
+it('lets a queued retry run for less than the locks around a send live', function (): void {
+    $timeout = new ReflectionClass(RetryReviewReply::class)->getAttributes(Timeout::class);
+
+    expect($timeout)->toHaveCount(1)
+        ->and($timeout[0]->newInstance()->timeout)->toBe(100)->toBeLessThan(120);
 });
 
 it('reports a reply for a review that is not stored as sent but not stored', function (): void {

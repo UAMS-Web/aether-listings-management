@@ -35,10 +35,10 @@ final readonly class V4ReviewsGateway implements ReviewsGateway
      */
     public function __construct(private Client $client, private ReadBudget $budget = new ReadBudget) {}
 
-    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage
+    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null, ?int $maxWait = null): ReviewPage
     {
         $query = $this->paging($pageToken, $pageSize, $orderBy);
-        $data = $this->budget->read(fn (): array => $this->client->request('GET', self::URL.'/'.$account.'/'.$listing.'/reviews', $query));
+        $data = $this->budget->read(fn (): array => $this->client->request('GET', self::URL.'/'.$account.'/'.$listing.'/reviews', $query), $maxWait);
 
         $count = $data['totalReviewCount'] ?? null;
         $average = $data['averageRating'] ?? null;

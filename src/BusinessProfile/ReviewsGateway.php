@@ -20,8 +20,9 @@ interface ReviewsGateway
      * @param  ?string  $pageToken  The previous page's token; null for the first.
      * @param  ?int  $pageSize  The reviews wanted; null for the most the API gives.
      * @param  ?string  $orderBy  `updateTime desc`, `rating` or `rating desc`; null for the first of these.
+     * @param  ?int  $maxWait  The most seconds to wait for the read's pace and rate limits; null for no bound.
      */
-    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null): ReviewPage;
+    public function page(string $account, string $listing, ?string $pageToken = null, ?int $pageSize = null, ?string $orderBy = null, ?int $maxWait = null): ReviewPage;
 
     /**
      * One page of the reviews of several listings in one account group.
