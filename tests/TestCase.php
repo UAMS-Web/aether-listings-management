@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\Tests;
 
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Artisan;
 use Statamic\Facades\CP\Nav;
 use Statamic\Testing\AddonTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -30,6 +31,12 @@ abstract class TestCase extends AddonTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // A database engine's CI job keeps one database across tests, where SQLite in memory starts empty each time.
+        // Opt-in by name, because the wipe drops every table of whatever database the connection reaches.
+        if (getenv('ALM_WIPE_TEST_DATABASE') === '1') {
+            Artisan::call('db:wipe');
+        }
 
         config()->set('aether-listings-management.state_path', sys_get_temp_dir().'/alm-state-'.bin2hex(random_bytes(8)));
         // Statamic's test case stands a mock in for the navigation, which a second boot extends
