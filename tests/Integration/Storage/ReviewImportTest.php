@@ -18,6 +18,9 @@ use UAMSWeb\Aether\People\ListingsManagement\Import\ListingResult;
 use UAMSWeb\Aether\People\ListingsManagement\Import\Plan;
 use UAMSWeb\Aether\People\ListingsManagement\Import\ReviewImport;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyChanges;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyHistory;
+use UAMSWeb\Aether\People\ListingsManagement\Replies\ReplyRequests;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportRecord;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\ReviewImportSeenRecord;
@@ -748,4 +751,42 @@ test('a lock left behind does not stop a queue that runs the job at once', funct
     runImport();
 
     expect(importedCounts()[0])->toMatchArray(['status' => 'done', 'seen' => 1]);
+});
+
+test('a reply the import finds edited on Google adds a row to its history, and an unchanged one adds none', function (): void {
+    $reply = static fn (string $text, string $at): array => ['reviewReply' => ['comment' => $text, 'updateTime' => $at, 'reviewReplyState' => 'APPROVED']];
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks', '2026-01-03T00:00:00Z'))]);
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks, see you soon', '2026-01-04T00:00:00Z'))]);
+
+    // Read twice, so the second read finds the reply unchanged
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    expect(array_map(static fn (array $row): array => [$row['to'], $row['comment'], $row['by']], new ReplyHistory()->of('locations/1', 'a')))
+        ->toBe([['changed', 'Thanks, see you soon', null]]);
+});
+
+test('a read that meets a send to the same review stores it and leaves the rows to the send', function (): void {
+    app()->instance(ReplyChanges::class, new ReplyChanges(lockWait: 0));
+    $reply = static fn (string $text, string $at): array => ['reviewReply' => ['comment' => $text, 'updateTime' => $at, 'reviewReplyState' => 'APPROVED']];
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks', '2026-01-03T00:00:00Z'))]);
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    $this->google->page('locations/1', [googleReview('a', $reply('Thanks again', '2026-01-04T00:00:00Z'))]);
+    $lock = Cache::lock(ReplyRequests::lockKey('accounts/1/locations/1/reviews/a'), 60);
+    $lock->get();
+
+    reviewImport()->plan();
+    reviewImport()->read(5, now()->toDateTimeImmutable());
+
+    $lock->release();
+
+    expect(importedReview('a')->replyComment)->toBe('Thanks again')
+        ->and(new ReplyHistory()->of('locations/1', 'a'))->toBe([]);
 });

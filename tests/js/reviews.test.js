@@ -429,6 +429,10 @@ describe('the history of a reply', () => {
         expect(wrapper.findAll('[data-history] li')[1].text()).toBe('Sent to Google on 2026-03-20 10:00 UTC.');
     });
 
+    it('names a change made on Google with nobody beside it', () => {
+        expect(shown([step('posted', 'changed', { by: null })]).get('[data-history] li').text()).toContain('Changed on Google, outside this add-on, on 2026-03-20 10:00 UTC.');
+    });
+
     it('shows no history on a review with none', () => {
         expect(page().find('[data-history]').exists()).toBe(false);
     });
