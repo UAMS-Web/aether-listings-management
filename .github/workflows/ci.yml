@@ -8,7 +8,8 @@ name: CI
 # round). The shared setup lives in `.github/actions/setup/action.yml`.
 #
 # - The pinned reference: `uses:` names a tag, never a branch, so a change to the shared chain
-#   reaches this repository only when the tag here moves. Dependabot does not move it.
+#   reaches this repository only when the tag here moves. Dependabot's `github-actions` updates
+#   propose newer tags, and each one is merged like any other change.
 # - Inputs: `linux-only: true` keeps every job on `ubuntu-latest`, as this workflow ran before the
 #   call. Dropping it adds Windows and macOS legs to the jobs the chain classifies for all three
 #   platforms; that is a separate decision from this file. `mutate-paths` is the path the
@@ -54,7 +55,7 @@ permissions:
 jobs:
   # The shared chain.
   checks:
-    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.28.2
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.29.1
     with:
       linux-only: true
       mutate-paths: src
