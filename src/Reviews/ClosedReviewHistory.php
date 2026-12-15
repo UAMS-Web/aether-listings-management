@@ -46,7 +46,8 @@ final readonly class ClosedReviewHistory
             ->orderByDesc('id')
             ->paginate(self::PER_PAGE, ['*'], 'page', $number);
 
-        $found = $at(max($page, 1));
+        // The paginator reads a page before the first as the first
+        $found = $at($page);
 
         // A page past the end is the last one
         // Asking the last page for itself again reads the same rows

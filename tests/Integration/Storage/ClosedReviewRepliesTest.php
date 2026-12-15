@@ -10,9 +10,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
+use Mockery\MockInterface;
 use Statamic\Auth\File\Role as FileRole;
 use Statamic\Auth\File\User as FileUser;
 use Statamic\Contracts\Addons\SettingsRepository;
+use Statamic\Entries\Entry;
+use Statamic\Facades\Entry as Entries;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 use UAMSWeb\Aether\People\ListingsManagement\Access\EntryScope;
@@ -369,20 +372,27 @@ it('lists nothing, and still records, on a site that has not migrated for the en
     historyReader(null);
 
     expect(array_slice(closedSteps(), -1))->toBe(['submitted>removed nobody: Thank you (2)'])
-        ->and(closedListed())->toBe([]);
+        ->and(closedHistoryPage()['list'])->toBe(['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1]);
 });
 
-it('names a page past the end as the last one', function (): void {
-    for ($review = 1; $review <= ClosedReviewHistory::PER_PAGE + 1; $review++) {
+it('shows twenty-five reviews a page, and names a page past the end, or before the first, as the nearest one', function (string $query, int $page, int $rows): void {
+    for ($review = 1; $review <= 26; $review++) {
         ReplyHistoryRecord::query()->create(['location' => 'locations/2', 'review_id' => 'r'.$review, 'to_state' => 'removed', 'changed_at' => '2026-01-01 00:00:00']);
     }
 
     historyReader(null);
-    $list = Values::arr(closedHistoryPage('page=9')['list']);
+    $list = Values::arr(closedHistoryPage($query)['list']);
 
-    expect($list['page'])->toBe(2)->and($list['pages'])->toBe(2)->and($list['total'])->toBe(ClosedReviewHistory::PER_PAGE + 1)
-        ->and(Values::arr($list['rows']))->toHaveCount(1);
-});
+    expect($list['page'])->toBe($page)->and($list['pages'])->toBe(2)->and($list['total'])->toBe(26)
+        ->and(Values::arr($list['rows']))->toHaveCount($rows);
+})->with([
+    'the first' => ['page=1', 1, 25],
+    'none named' => ['', 1, 25],
+    'before the first' => ['page=0', 1, 25],
+    'below zero' => ['page=-3', 1, 25],
+    'the last' => ['page=2', 2, 1],
+    'past the end' => ['page=9', 2, 1],
+]);
 
 it('keeps listing a review to those in scope after a late retry records its end', function (): void {
     $transport = new FakeTransport(static fn (): null => null);
@@ -407,8 +417,10 @@ it('lists a provider review to those whose scope covers the provider', function 
     inProgressReply($review);
     closingStore()->delete('locations/2', 'r1');
 
+    closedTitles(['west' => 'West Clinic']);
     historyReader(['doctor']);
-    expect(closedListed())->toHaveCount(1);
+    expect(closedListed())->toHaveCount(1)
+        ->and(Values::arr(Values::arr(Values::arr(closedHistoryPage()['list'])['rows'])[0])['listings'])->toBe(['West Clinic', 'doctor']);
 
     historyReader(['west']);
     expect(closedListed())->toHaveCount(1);
@@ -503,4 +515,121 @@ it('backfills the entries of a review still stored from its newest version, and 
 
     expect(Schema::hasColumn('listings_reply_history', 'location_entry_id'))->toBeFalse()
         ->and(Schema::hasColumn('listings_reply_history', 'provider_entry_id'))->toBeFalse();
+});
+
+it('lists every deleted review to a super user, whatever the permissions and scope', function (): void {
+    inProgressReply(closingReview('r1', 'west'));
+    closingStore()->delete('locations/2', 'r1');
+    historyReader([], []);
+    $user = User::current();
+
+    if (! $user instanceof FileUser) {
+        throw new RuntimeException('The test application does not keep its users in files.');
+    }
+
+    $user->makeSuper();
+
+    expect(app(ClosedReviewHistory::class)->page($user, 1)['total'])->toBe(1);
+});
+
+it('lists nothing to a user who may not read reviews, even with no scope limit', function (): void {
+    inProgressReply(closingReview('r1', 'west'));
+    closingStore()->delete('locations/2', 'r1');
+    historyReader(null, []);
+    $user = User::current();
+
+    if ($user === null) {
+        throw new RuntimeException('No user is signed in.');
+    }
+
+    expect(app(ClosedReviewHistory::class)->page($user, 1))->toBe(['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1]);
+});
+
+it('closes a draft on its own, and only the review it is given', function (): void {
+    foreach (['r1', 'r2'] as $id) {
+        $review = closingReview($id);
+        new ReplyApproval()->save($review, 'Thank you', 0, 'writer');
+        ReviewAssignmentRecord::query()->create(['location' => 'locations/2', 'review_id' => $id, 'assignee' => 'ann', 'assigned_by' => 'lead', 'assigned_at' => '2026-01-02 00:00:00']);
+    }
+
+    // A draft saved before the history was kept has no step on record
+    ReplyHistoryRecord::query()->delete();
+    ReviewAssignmentRecord::query()->where('review_id', 'r1')->update(['assignee' => null]);
+
+    new ReplyCloseout()->close('locations/2', 'r1', ReplyHistory::REMOVED);
+
+    expect(closedSteps())->toBe(['draft>removed nobody: Thank you (1)'])
+        ->and(new ReplyApproval()->find('locations/2', 'r1'))->toBeNull()
+        ->and(new ReplyApproval()->find('locations/2', 'r2'))->not->toBeNull()
+        ->and(ReviewAssignmentRecord::query()->pluck('review_id')->all())->toBe(['r2']);
+});
+
+it('closes the review of one location only', function (): void {
+    closingReview();
+    new ReplyApproval()->save(closingReview(), 'Thank you', 0, 'writer');
+    $other = new StoredReview('locations/3', 'r1', 4, new DateTimeImmutable('2026-01-01 10:00:00 UTC'), new DateTimeImmutable('2026-01-01 10:00:00 UTC'), 'Kind staff');
+    closingStore()->save($other, new DateTimeImmutable('2026-01-01'));
+    new ReplyApproval()->save($other, 'Thanks', 0, 'writer');
+    ReviewAssignmentRecord::query()->create(['location' => 'locations/3', 'review_id' => 'r1', 'assignee' => 'ann', 'assigned_by' => 'lead', 'assigned_at' => '2026-01-02 00:00:00']);
+
+    new ReplyCloseout()->close('locations/2', 'r1', ReplyHistory::REMOVED);
+
+    expect(new ReplyApproval()->find('locations/3', 'r1'))->not->toBeNull()
+        ->and(ReviewAssignmentRecord::query()->count())->toBe(1);
+});
+
+/**
+ * Give these entries these titles; any other id finds no entry.
+ *
+ * @param  array<string, string>  $titles
+ */
+function closedTitles(array $titles): void
+{
+    Entries::shouldReceive('find')->andReturnUsing(static function (string $id) use ($titles): ?MockInterface {
+        if (! array_key_exists($id, $titles)) {
+            return null;
+        }
+
+        $entry = Mockery::mock(Entry::class);
+        $entry->shouldReceive('get')->with('title')->andReturn($titles[$id]);
+
+        return $entry;
+    });
+}
+
+it('reads only the closed review for its entries and its earlier steps', function (): void {
+    closingReview('r1', 'west');
+    // The same location's other review, and the same id at another location, are newer and named otherwise
+    closingReview('r2', 'east', updated: '2026-01-10 10:00:00 UTC');
+    closingStore()->save(new StoredReview('locations/3', 'r1', 4, new DateTimeImmutable('2026-01-01 10:00:00 UTC'), new DateTimeImmutable('2026-01-10 10:00:00 UTC'), 'Kind staff', locationEntryId: 'north'), new DateTimeImmutable('2026-01-01'));
+    new ReplyHistory()->record('locations/2', 'r2', 'Thanks', null, 'posted', 'sender');
+    new ReplyHistory()->record('locations/3', 'r1', 'Thanks', null, 'posted', 'sender');
+    ReviewAssignmentRecord::query()->create(['location' => 'locations/2', 'review_id' => 'r1', 'assignee' => 'ann', 'assigned_by' => 'lead', 'assigned_at' => '2026-01-02 00:00:00']);
+
+    closingStore()->delete('locations/2', 'r1');
+
+    expect(ReplyHistoryRecord::query()->where(['location' => 'locations/2', 'review_id' => 'r1'])->get(['to_state', 'location_entry_id'])->toArray())
+        ->toBe([['to_state' => 'removed', 'location_entry_id' => 'west']]);
+});
+
+it("takes a late retry's entries from the closed review's own rows", function (): void {
+    ReplyHistoryRecord::query()->insert([
+        ['location' => 'locations/2', 'review_id' => 'r1', 'to_state' => 'removed', 'location_entry_id' => 'west', 'changed_at' => '2026-01-01 00:00:00'],
+        ['location' => 'locations/2', 'review_id' => 'r2', 'to_state' => 'removed', 'location_entry_id' => 'east', 'changed_at' => '2026-01-02 00:00:00'],
+        ['location' => 'locations/3', 'review_id' => 'r1', 'to_state' => 'removed', 'location_entry_id' => 'north', 'changed_at' => '2026-01-02 00:00:00'],
+    ]);
+
+    new ReplyHistory()->record('locations/2', 'r1', 'Thank you', null, 'expired', null);
+
+    expect(ReplyHistoryRecord::query()->where(['location' => 'locations/2', 'review_id' => 'r1'])->orderByDesc('id')->value('location_entry_id'))->toBe('west');
+});
+
+it('records no reason for a review with nothing on record, whatever other reviews hold', function (): void {
+    closingReview('r1');
+    new ReplyHistory()->record('locations/2', 'r2', 'Thanks', null, 'posted', 'sender');
+    new ReplyHistory()->record('locations/3', 'r1', 'Thanks', null, 'posted', 'sender');
+
+    closingStore()->delete('locations/2', 'r1');
+
+    expect(closedSteps())->toBe([]);
 });

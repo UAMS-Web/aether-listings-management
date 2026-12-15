@@ -303,28 +303,6 @@ final class DatabaseReviewStore implements ReviewStore
                 ->delete();
         }, self::ATTEMPTS);
 
-        // An unsent reply is about a review, so it goes when the last version of the review does
-        if (ReplyDraftRecord::kept()) {
-            ReplyDraftRecord::query()
-                ->whereNotExists(function (Builder $versions): void {
-                    $versions->from('listings_review_versions')
-                        ->whereColumn('listings_review_versions.location', 'listings_reply_drafts.location')
-                        ->whereColumn('listings_review_versions.review_id', 'listings_reply_drafts.review_id');
-                })
-                ->delete();
-        }
-
-        // An assignment names people for a review, so it goes with the review too
-        if (ReviewAssignmentRecord::kept()) {
-            ReviewAssignmentRecord::query()
-                ->whereNotExists(function (Builder $versions): void {
-                    $versions->from('listings_review_versions')
-                        ->whereColumn('listings_review_versions.location', 'listings_review_assignments.location')
-                        ->whereColumn('listings_review_versions.review_id', 'listings_review_assignments.review_id');
-                })
-                ->delete();
-        }
-
         return $count;
     }
 
