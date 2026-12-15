@@ -51,7 +51,7 @@
         {
             // PHP-Parser token and Rector constant names the guard script matches by name.
             "filename": "**/scripts/check-parallel-safe-tests.php",
-            "words": ["ENCAPSED", "NULLSAFE", "VARARG"]
+            "words": ["ENCAPSED", "NULLSAFE"]
         },
         {
             // A product name in a recorded decision.
