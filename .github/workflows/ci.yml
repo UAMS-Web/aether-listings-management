@@ -1,5 +1,8 @@
 name: CI
 
+# cspell:ignore dbname isready pgsql proot
+# (`pgsql` is Laravel's driver name and PDO's, `pg_isready` and `-p` are the servers' own commands, and `dbname` is a DSN key.)
+
 # The shared job chain (Composer validate, synced files, no-emoji, aggregate-needs, Pint, Rector,
 # PHPStan, mutate-ignore, mutate and Pest) is called from UAMS-Web/uams-ci-workflows at a release
 # tag; its source is `.claude/skills/code-quality/templates/ci-reusable.yml` in
@@ -138,6 +141,60 @@ jobs:
       - run: composer test:parallel-safe
 
 
+  # The Pest suites run on SQLite, so the migrations and the locked purge are shown here on the two engines a
+  # host may use. Each service database lives for one job, and `ALM_WIPE_TEST_DATABASE` has the test case
+  # drop its tables before every test, as SQLite in memory starts empty. The suites chosen are the ones that
+  # read or write the database; the rest never reach it. The server's version is printed so a result names it.
+  database-engines:
+    name: Database engines (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: MySQL
+            connection: mysql
+            image: mysql:8.4
+            port: 3306
+            service-env: '{"MYSQL_ROOT_PASSWORD": "root", "MYSQL_DATABASE": "alm"}'
+            username: root
+            password: root
+            health: --health-cmd="mysqladmin ping -h 127.0.0.1 -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+          - engine: Postgres
+            connection: pgsql
+            image: postgres:17
+            port: 5432
+            service-env: '{"POSTGRES_PASSWORD": "postgres", "POSTGRES_DB": "alm"}'
+            username: postgres
+            password: postgres
+            health: --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=5s --health-retries=20
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env: ${{ fromJSON(matrix.service-env) }}
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: ${{ matrix.health }}
+    env:
+      DB_CONNECTION: ${{ matrix.connection }}
+      DB_HOST: 127.0.0.1
+      DB_PORT: ${{ matrix.port }}
+      DB_DATABASE: alm
+      DB_USERNAME: ${{ matrix.username }}
+      DB_PASSWORD: ${{ matrix.password }}
+      ALM_WIPE_TEST_DATABASE: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+
+      # Names the server and the PDO driver the tests ran against, and fails if the driver is missing.
+      - name: Show the database server
+        run: |
+          php -r '$pdo = new PDO(getenv("DB_CONNECTION") === "mysql" ? "mysql:host=127.0.0.1;port=3306;dbname=alm" : "pgsql:host=127.0.0.1;port=5432;dbname=alm", getenv("DB_USERNAME"), getenv("DB_PASSWORD")); echo $pdo->getAttribute(PDO::ATTR_DRIVER_NAME), " ", $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), PHP_EOL;'
+
+      - run: vendor/bin/pest tests/Integration/Storage tests/Integration/ReviewRepliesTest.php
+
   # The add-on promises `statamic/cms` at its `composer.json` constraint and PHP ^8.4, and every
   # job above runs one combination. These legs run the dependency-sensitive checks against the
   # others, Pest on both and Larastan on the lowest:
@@ -193,6 +250,7 @@ jobs:
       - decision-log
       - spell
       - parallel-safe
+      - database-engines
       - compatibility
     if: always()
     runs-on: ubuntu-latest
