@@ -84,11 +84,12 @@ follow for the command, and this section is corrected.
    requests in the target, so it needs the operator's authorization; a session that has not been
    given it prepares the manifest change and stops.
 7. **Session.** After the sync's pull request merges, check what it delivered against the README's
-   section 3: the rules and skills, the generated section of `AGENTS.md`, and
-   `.github/workflows/synced-checks.yml`, which carries the registered-patches job. Nothing is
-   restored by hand: the synced-files check and the mutation-instrument check run in the shared
-   chain the template's `ci.yml` calls (the second inside its `mutate` job), and a copy of a job
-   that already runs elsewhere runs the same check twice.
+   section 3: the rules and skills and the generated section of `AGENTS.md`. Nothing is
+   restored by hand: the synced-files check, the registered-patches check and the mutation-instrument
+   check run in the shared chain the template's `ci.yml` calls (the last inside its `mutate` job), and
+   a copy of a job that already runs elsewhere runs the same check twice. A repository still holding
+   `.github/workflows/synced-checks.yml` has the sync delete it when it is an unedited copy, and a
+   copy someone edited is named under Left alone (UAMS-Web/uams-claude-skills#1253).
 8. **Session.** Run the add-on's own gate once, from a clean clone, before the first feature is
    written. A skeleton that does not pass its own gate has a placeholder left over.
 9. **Human.** The steps the settings command leaves for a person (the wiki's first page, the tags,
