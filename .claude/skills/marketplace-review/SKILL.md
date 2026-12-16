@@ -7,7 +7,7 @@ description: Review a Statamic starter kit or add-on before marketplace submissi
   Edit it there, not here; the next sync overwrites this copy.
   Delivered to this repository through the profile(s): statamic-package.
 -->
-<!-- cspell:ignore reskin reskinning navigations fieldsets -->
+<!-- cspell:ignore reskin reskinning navigations fieldsets stablecoins -->
 
 # Statamic marketplace review
 
