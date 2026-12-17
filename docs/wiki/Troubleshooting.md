@@ -15,6 +15,10 @@ One entry per outcome reason, as it appears in the activity log: the message, it
 - [A category is missing from a listing](#a-category-is-missing-from-a-listing)
 - [A photo is refused](#a-photo-is-refused)
 - [A call to Google failed](#a-call-to-google-failed)
+- [Reviews or statistics show nothing to a user](#reviews-or-statistics-show-nothing-to-a-user)
+- [A reply cannot be sent](#a-reply-cannot-be-sent)
+- [A statistics total is marked partial](#a-statistics-total-is-marked-partial)
+- [A stored review is gone](#a-stored-review-is-gone)
 
 ## A live silo only reports a dry run
 
@@ -131,3 +135,35 @@ An `error` outcome whose reason is the HTTP status and Google's message.
 **Cause:** the credentials, an account group or the request is wrong, or Google is unavailable. A rate limit (HTTP 429, 500, 502, 503 or 504) has `retryable` true.
 
 **Fix:** for a retryable error, run again. Otherwise read Google's message in the reason. No credential or token appears in it.
+
+## Reviews or statistics show nothing to a user
+
+These are not outcome reasons. They are the questions people ask about the review and statistics screens.
+
+**Cause:** the user's scope. With no `Access\EntryScope` bound, only super users see anything, and others are told that scoping is not configured. With one bound, a review or a listing shows only where one of its entries is in the user's scope, and a review tied to no entry shows only to users no scope limits. A user also needs the permission for the screen.
+
+**Fix:** bind a scope, or give the role the permission. Setting `access.unscoped` shows everything to everyone holding the permission, which exposes review text and is a choice to make deliberately. See [Review and statistics access](Configuration.md#review-and-statistics-access).
+
+## A reply cannot be sent
+
+**Cause:** one of these, and the page says which where it can.
+
+- The silo is off or a dry run, or the site is not the production host, so nothing is sent. See [A live silo only reports a dry run](#a-live-silo-only-reports-a-dry-run).
+- The sweep or import has not yet recorded which Google account the listing belongs to.
+- The reply holds a word in braces, such as an unfilled `{provider}`, or is over 4096 bytes.
+- With approval on, the reply is not approved, or its text changed since it was.
+- The user lacks `create review replies`, `send review replies` or, for approval, `approve review replies`, or is not the one who may send.
+
+**Fix:** correct the cause. A send Google asked to slow down on is tried again by itself. See [Review replies](Review-replies.md).
+
+## A statistics total is marked partial
+
+**Cause:** the page counts a day as zero only where Google answered every metric for that listing and day. A listing not read yet, one whose read failed and one whose days expired under the retention limit leave a gap, and so does a day newer than seven days, which is not final.
+
+**Fix:** none needed for a recent day. For a listing not read or failed, run `listings-management:sync-metrics --report` to see where it stands. See [Performance metrics](Performance-metrics.md#listing-statistics).
+
+## A stored review is gone
+
+**Cause:** one of three. The retention limit purged it once it had been stored long enough. The hourly sweep read the complete list, asked Google for the review by name, and was told it does not exist. Or the user's scope no longer covers it.
+
+**Fix:** none for the first two: the review is kept only as long as the limit says, and a removal is Google's. A review that was edited after it was purged is stored again as a new version. See [Data retention](Configuration.md#data-retention) and [Keeping reviews in step](Reviews.md#keeping-reviews-in-step).

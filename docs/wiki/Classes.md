@@ -103,7 +103,7 @@ These are in `Storage\`. The provider binds the database stores only while the m
 
 ## Review import
 
-See [Importing existing reviews](Configuration.md#importing-existing-reviews).
+See [Importing existing reviews](Reviews.md#importing-existing-reviews).
 
 | Class | What it is for |
 | --- | --- |
@@ -121,7 +121,7 @@ See [Importing existing reviews](Configuration.md#importing-existing-reviews).
 
 ## Performance metrics
 
-See [Performance metrics](Configuration.md#performance-metrics).
+See [Performance metrics](Performance-metrics.md#the-daily-metrics-run).
 
 | Class | What it is for |
 | --- | --- |

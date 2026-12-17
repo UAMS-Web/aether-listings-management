@@ -15,6 +15,12 @@ This wiki holds the guides, the reference and troubleshooting. The [README](http
 - [Going live for a brand](Going-live-for-a-brand.md): move a silo from a dry run to writing, and the checks before it.
 - [Living with the daily create limit](Living-with-the-daily-create-limit.md): the create budget, deferred creates, and keeping the count between runs.
 
+## Reviews and statistics
+
+- [Reviews](Reviews.md): the Listings Reviews screen, the review import and the hourly sweep.
+- [Review replies](Review-replies.md): writing, approving and sending a reply, templates, assignment and the reply history.
+- [Performance metrics](Performance-metrics.md): the daily metrics run, the Listings Statistics screen and the CSV export.
+
 ## Troubleshooting
 
 - [Troubleshooting](Troubleshooting.md): one entry per outcome reason, with its cause and fix.
@@ -28,6 +34,7 @@ This wiki holds the guides, the reference and troubleshooting. The [README](http
 - [Photos](Photos.md): the logo, cover and other photos.
 - [Store codes](Store-codes.md): how a listing is recognized, and the comparison to run before a silo goes live.
 - [Classes](Classes.md): every class and what it is for.
+- [Google facts](Google-facts.md): what was confirmed about Google's APIs, with the source and date of each fact.
 
 ## Project
 

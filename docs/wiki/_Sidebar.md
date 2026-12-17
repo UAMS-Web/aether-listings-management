@@ -12,6 +12,12 @@
 - [Living with the daily create limit](Living-with-the-daily-create-limit.md)
 - [Review notification setup](Review-notification-setup.md)
 
+**Reviews and statistics**
+
+- [Reviews](Reviews.md)
+- [Review replies](Review-replies.md)
+- [Performance metrics](Performance-metrics.md)
+
 **Troubleshooting**
 
 - [Troubleshooting](Troubleshooting.md)
@@ -25,6 +31,7 @@
 - [Photos](Photos.md)
 - [Store codes](Store-codes.md)
 - [Classes](Classes.md)
+- [Google facts](Google-facts.md)
 - [README](https://github.com/UAMS-Web/aether-listings-management#readme)
 
 **Project**
