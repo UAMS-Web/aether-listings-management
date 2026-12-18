@@ -225,8 +225,9 @@ and the session reports the reading and stops.
    gh api repos/UAMS-Web/$R/contents/composer.json --jq .content | base64 -d | grep -c 'patches-pest-plugin-mutate'
    ```
 
-   Not met: anything but `2` (the `vcs` repository entry and the `require-dev` line both have to
-   be there). The `upstream-patch-lifecycle` skill owns how a patch package is registered.
+   Not met: `0` (the `require-dev` line has to be there). `1` is the current form, with no `repositories`
+   entry; `2` is an add-on from before `UAMS-Web/uams-claude-skills#1259`, still carrying the `vcs` entry its
+   own follow-up removes. The `upstream-patch-lifecycle` skill owns how a patch package is registered.
 
 6. **The mutation job is on. Session.** The template's `ci.yml` passes `mutate: false` until the
    add-on has code a mutator changes, and the input is deleted once it has.
