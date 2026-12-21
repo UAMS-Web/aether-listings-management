@@ -3,13 +3,14 @@ name: host-app-tests
 description: >-
   Run a package's host-app integration tests (the `Tests\TestCase`-derived classes in
   `tests/Feature/`) against a branch. These CANNOT run in the package's standalone Pest/PHPUnit
-  CI: they need the booted host application, so they run from a claimed host worktree slot with
+  CI: they need the booted host application, so they run either in a dispatched
+  `package-host-tests.yml` run in the host repository or from a claimed host worktree slot with
   the package pointed at your branch. Activate whenever the user asks to "run the host-app
   tests", "validate the change in the host app", "test the integration", or wants to confirm a
   package change end-to-end before merging, or when a change touches behavior only
   `tests/Feature/` exercises. For WHICH base class a test needs, defer to the
-  `statamic-package-conventions` skill; this skill is the slot SETUP + RUN + result-interpretation
-  procedure on top of it.
+  `statamic-package-conventions` skill; this skill is the RUN (dispatched or by hand) +
+  result-interpretation procedure on top of it.
 ---
 <!--
   Synced from UAMS-Web/uams-claude-skills: shared/.claude/skills/host-app-tests/SKILL.md
@@ -22,20 +23,64 @@ description: >-
 
 ## Why this exists
 
-The package's own CI runs only the standalone tests: the pure-unit classes (bare `PHPUnit\Framework\TestCase` or the package's own `TestCase`) and the ones that boot a minimal framework. The **host-app integration tests**, every class that `use Tests\TestCase;`, boot the full host application (config, container, real collections and blueprints, a test database). They are **not** registered in the host's `phpunit.xml`, which runs only the host's own `tests/Unit` and `tests/Feature`, so they are run **manually, by path**, from inside the host:
+The package's own CI runs only the standalone tests: the pure-unit classes (bare `PHPUnit\Framework\TestCase` or the package's own `TestCase`) and the ones that boot a minimal framework. The **host-app integration tests**, every class that `use Tests\TestCase;`, boot the full host application (config, container, real collections and blueprints, a test database). They are **not** registered in the host's `phpunit.xml`, which runs only the host's own `tests/Unit` and `tests/Feature`, so they are run **by path**, from inside the host, either by the host's dispatched workflow or by hand:
 
 ```
 cd /path/to/host
 php artisan test vendor/<vendor>/<package>/tests/Feature/<File>.php
 ```
 
-Neither the package's gate nor its static analysis exercises them. So a change that only alters behavior reachable through the host (anything a real run of the package inside the application would touch) is **not validated** until you run this subset in the host. That is this skill.
+Neither the package's gate nor its static analysis exercises them. So a change that only alters behavior reachable through the host (anything a real run of the package inside the application would touch) is **not validated** until this subset runs in the host. That is this skill.
 
-The *Choosing a base class* section of the [`statamic-package-conventions`](../statamic-package-conventions/SKILL.md) skill is the companion rule: it decides **which** base class a test needs. This skill is the **setup + run** procedure and does not restate that taxonomy.
+The *Choosing a base class* section of the [`statamic-package-conventions`](../statamic-package-conventions/SKILL.md) skill is the companion rule: it decides **which** base class a test needs. This skill is the **run** procedure and does not restate that taxonomy.
 
 ## When a run is obligatory
 
 This skill is the **how**. The **when** is the [`host-only-behavior-needs-a-host-run`](../rule-host-only-behavior-needs-a-host-run/SKILL.md) rule: a change to behavior that only `tests/Feature/` exercises must be run here before the PR is flipped to ready. Read it before deciding you do not need this procedure.
+
+## Start with a dispatched run
+
+`UAMS-Web/uams-statamic` has a manual-dispatch workflow, `package-host-tests.yml`, that installs the site, replaces the whole installed copy of a package with the ref you name, and runs that package's `tests/Feature/` files on GitHub. It covers any `uams-web/*` package the host installs, needs write access to the host repository, and ties up no slot and no machine. Use it unless one of the cases under *Run it by hand* applies. The host describes what the workflow runs in its [Continuous integration](https://github.com/UAMS-Web/uams-statamic/blob/main/docs/wiki/Continuous-integration.md) page.
+
+1. **Read the commit's changes before you start a run.** The run executes the package's code on a GitHub runner of the host repository, and a commit can come from a fork.
+2. **Pass the full 40-character SHA of the pull request's last commit**, not a branch name, so the result stays tied to what was read:
+
+   ```bash
+   gh workflow run package-host-tests.yml --repo UAMS-Web/uams-statamic \
+     -f package=uams-web/<package> -f ref=<40-character SHA>
+   ```
+
+3. **Find the run and wait for it.** Its title is `Host tests of <package> at <ref>`:
+
+   ```bash
+   gh run list --repo UAMS-Web/uams-statamic --workflow package-host-tests.yml --limit 5
+   ```
+
+4. **Read the result and the skipped count.** `Host tests result` passes only when every shard passed, and each shard's job name carries the commit it ran. The run summary lists pass or fail for each file but **not skipped tests**, so read those from the job logs:
+
+   ```bash
+   gh run view <run id> --repo UAMS-Web/uams-statamic --log |
+     perl -pe 's/(?:\e|\^\[)\[[0-9;]*m//g' |
+     grep -aE 'Tests: |\.php: (passed|failed)| WARN |Z +- .*[0-9]s *$'
+   ```
+
+   Each file's `Tests:` line comes before its `<File>.php: passed` line, a `WARN` line names a test class with a skip, and each `- ` line under it names a skipped test. Add up the `skipped` figures. The `perl` step strips color codes, which `gh` can print as raw escapes or as a literal `^[` (the latter measured with `gh` 2.92.0 on Windows; macOS is not yet measured).
+
+5. **Confirm the covering test passed.** In the unfiltered log, find it under its class header and check that it is marked as passed. A covering test can be absent without counting as skipped: it is marked todo or incomplete, it was deleted or renamed, or its file does not end in `Test.php` and so was never run. Long test names are cut off in the log, so match on how they start.
+
+**A dispatched run counts only when all three hold:** it ran on the pull request's last commit (a later push voids it), `Host tests result` passed and the pull request gives the number of skipped tests, and no skipped test is the one covering the change. Where the covering test is skipped, run it by hand.
+
+**When a dispatched run fails, find out whether the failure is the branch's.** Dispatch a second run of the package's `main`, again by full SHA (`gh api repos/UAMS-Web/<package repository>/commits/main --jq .sha`). A test that fails there too was already failing on `main`. One that fails only on the branch is the branch's. A dispatched run with a failure does not count either way, so for a failure that was already on `main`, run the files the change touches by hand. Each run takes the host's default branch as it is when dispatched, so compare the two host commits (`gh run view <run id> --repo UAMS-Web/uams-statamic --json headSha`): where they differ, a host change can explain the difference. Where they match, both runs share one host, and *Interpreting results* still applies to a failure that names the environment.
+
+## Run it by hand
+
+A dispatched run does not replace the manual run for:
+
+- behavior that depends on Windows or macOS: the workflow runs on Linux only;
+- a test that needs the exports corpus;
+- a change that needs other versions of the package's dependencies than the ones the host has installed;
+- a change whose covering test the dispatched run skips;
+- running one file repeatedly, or debugging.
 
 ## Setup: claim the host's package slot, then point it at your branch
 
