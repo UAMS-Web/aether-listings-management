@@ -32,11 +32,16 @@ The obvious heuristic, *"does this file have a standalone test?"*, returns the w
 
 2. **Treat a change to a host-only surface as triggering** unless you can name a standalone test that asserts the specific behavior. Command control flow and exit codes, entry or record creation and field mapping, asset and file handling, blueprint and notification mapping, and taxonomy or destination writes are the usual ones, because they need the booted application to mean anything.
 
-3. **Run it.** The [`host-app-tests`](../host-app-tests/SKILL.md) skill is the setup and run procedure. Scope to the files your change actually touches; these are multi-minute runs, and running the whole subset for a narrow change is waste.
+3. **Run it**, either way. The [`host-app-tests`](../host-app-tests/SKILL.md) skill carries both procedures.
+   - **A dispatched run** of the host's `package-host-tests.yml` workflow in `UAMS-Web/uams-statamic` runs the whole `tests/Feature/` directory on GitHub, for any `uams-web/*` package the host installs. It counts only when **all three** hold:
+     - it ran on **the pull request's last commit** (each shard's name carries the commit; a later push voids the run);
+     - **`Host tests result` passed**, and the pull request gives the **number of skipped tests**;
+     - **no skipped test is the one covering the change.**
+   - **A manual run** in the host's package slot, scoped to the files your change actually touches: these are multi-minute runs, and running the whole subset by hand for a narrow change is waste. It is the only way in the cases the skill lists, such as behavior that depends on Windows or macOS.
 
-4. **Say so in the PR's `## Test plan`**, with the result. "Host app: `<File>` - 25 passed, 247.70s" is the evidence; "CI green" is not, because the gate never ran it.
+4. **Say so in the PR's `## Test plan`**, with the result. For a manual run, "Host app: `<File>` - 25 passed, 247.70s" is the evidence. For a dispatched run, give the run link, the commit, the result and the skipped count: ``Host app: [dispatched run](RUN_URL) at `COMMIT_SHA`: `Host tests result` passed, 1 skipped``. "CI green" is not evidence, because the gate never ran it.
 
-5. **A red here is not automatically yours.** The subset carries pre-existing failures: revert-and-compare against the package's `origin/main` per the skill before attributing one to your branch.
+5. **A red here is not automatically yours.** The subset carries pre-existing failures: compare against the package's `origin/main` per the skill (a second dispatched run, or revert-and-compare by hand) before attributing one to your branch.
 
 ## What this does not require
 
