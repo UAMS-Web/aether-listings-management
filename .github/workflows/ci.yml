@@ -62,7 +62,7 @@ permissions:
 jobs:
   # The shared chain.
   checks:
-    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.30.1
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/ci.yml@v0.36.0
     with:
       linux-only: true
       windows-jobs: pest
