@@ -66,6 +66,9 @@ jobs:
     with:
       linux-only: true
       windows-jobs: pest
+      # Runs `composer stan` and `composer test` against the newest `statamic/cms` the constraint allows,
+      # in the runner only, so a release that breaks the add-on fails here before a host finds it.
+      compatibility-highest: true
       guard: true
       changed-tests-paths: tests/Unit tests/Integration tests/Support tests/Fixtures
       # Node 22 bundles npm 10.9.x, below the `engines.npm` floor that `.npmrc` enforces.
