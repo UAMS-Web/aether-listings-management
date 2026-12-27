@@ -120,6 +120,14 @@ it('keeps excluded, unpublished, unrelated and wrong-account listings out', func
     $log->shouldHaveReceived('notice')->with('Skipped a review for a listing without one configured account owner.')->once();
 });
 
+it("keeps a mobile unit's provider out whatever the providers toggle says", function (): void {
+    ListingContent::entry('clinical_locations', 'van', ['location_types' => ['mobile-unit'], 'google_business_profile_exclude_providers_query' => false]);
+    ListingContent::entry('people', 'jane', ['clinical_role_query' => true, 'clinical_locations' => ['clinical_locations-van']]);
+    inventory([['accounts/102', 'locations/17', 'jane_van']]);
+
+    expect(entriesFor('accounts/102/locations/17'))->toBeNull();
+});
+
 it('refuses a name that is not an account and location, and a listing Google gives no code for', function (): void {
     ListingContent::entry('clinical_locations', 'west');
     $google = inventory([['accounts/101', 'locations/1', ''], ['accounts/101', 'locations/2', 'west']]);

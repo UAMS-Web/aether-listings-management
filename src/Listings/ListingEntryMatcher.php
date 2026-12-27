@@ -143,7 +143,7 @@ final readonly class ListingEntryMatcher
     {
         $handles = Values::arr($this->mapping['location'] ?? null);
         $exclude = $handles['exclude'] ?? null;
-        $values = $this->mappedValues($entry, $exclude, $handles['exclude_providers'] ?? null, $handles['brand_query'] ?? null);
+        $values = $this->mappedValues($entry, $exclude, $handles['exclude_providers'] ?? null, $handles['brand_query'] ?? null, $handles['types'] ?? null);
         $brandField = Values::str($handles['brand'] ?? null);
         // A blank handle reads nothing, so entering here would change nothing
         // @pest-mutate-ignore: EmptyStringToNotEmpty
