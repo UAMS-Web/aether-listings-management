@@ -293,3 +293,15 @@ Oldest first, one entry per closed decision, so **a new entry is appended to the
 **Residual.** The real lag is unmeasured. A measurement can only shorten the window, and #317 holds it.
 
 **Companion.** `UAMS-Web/aether-listings-management#314`, after the decision of `UAMS-Web/aether-listings-management#311`.
+
+## 2026-12-27: A mobile unit's providers are left out of the Google listings automatically (UAMS-Web/aether-listings-management#362)
+
+**Decision.** A provider at a location that carries the `mobile-unit` term is excluded from the Google listings sync, whatever the `exclude_providers` toggle says. The mobile unit's own listing and `exclude_providers` for every other location are unchanged.
+
+**Why.** A provider listing carrying a vehicle's street address is the case the service-area work set out to prevent, and a mobile unit is the only location type with no fixed address to send. Option A relied on an editor switching each provider off.
+
+**Rejected.** Keeping the toggles as the only rule (option A). Excluding the providers of any excluded location (option C), which overrides `exclude_providers` silently for every other excluded location.
+
+**Residual.** Whether these providers should get a service-area listing of their own is not decided.
+
+**Companion.** `UAMS-Web/aether-listings-management#363`.
