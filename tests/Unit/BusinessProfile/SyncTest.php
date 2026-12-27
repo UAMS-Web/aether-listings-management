@@ -1151,17 +1151,17 @@ it('reports a service-area change as a dry run and writes nothing', function ():
         ->and($run['transport']->writes())->toBe([]);
 });
 
-it('skips an item the content cannot send whole, with the reason, and touches nothing', function (array $listings): void {
+it('skips an item the content cannot send whole, with the reason, and touches nothing', function (bool $listed): void {
     $item = new SyncItem('clinic', Kind::Location, 'main', false, syncServiceAreaFields(), [], [], [], [], 'Service area Saline County has no place ID');
-    $run = runSync([$item], $listings);
+    $run = runSync([$item], $listed ? [syncListing()] : []);
 
     expect($run['outcomes'][0]->action)->toBe(Action::Skip)
         ->and($run['outcomes'][0]->reason)->toBe('Service area Saline County has no place ID')
         ->and($run['log'])->toHaveCount(1)
         ->and($run['transport']->apiRequests())->toBe([]);
 })->with([
-    'no listing yet' => [[]],
-    'a listing that exists' => [[syncListing()]],
+    'no listing yet' => [false],
+    'a listing that exists' => [true],
 ]);
 
 it('lets exclusion and an off silo speak before a skip reason', function (bool $excluded, array $modes, string $reason): void {

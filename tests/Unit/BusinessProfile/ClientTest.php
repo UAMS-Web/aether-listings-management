@@ -532,7 +532,7 @@ it('clears attributes by sending each with no values and a mask naming exactly t
         ]]);
 });
 
-it('sends an empty address as an empty object, so the listing\'s own address is cleared', function (): void {
+it("sends an empty address as an empty object, so the listing's own address is cleared", function (): void {
     // Patch a service-area change that clears the address, and one that leaves it alone
     $transport = new FakeTransport;
     $client = clientWith($transport);
@@ -545,6 +545,6 @@ it('sends an empty address as an empty object, so the listing\'s own address is 
         ->and($second['body'])->toBe('{"phoneNumbers":[]}');
 });
 
-it('reads a listing\'s service area back with the rest of the comparison fields', function (): void {
+it("reads a listing's service area back with the rest of the comparison fields", function (): void {
     expect(explode(',', Client::READ_MASK))->toContain('serviceArea');
 });

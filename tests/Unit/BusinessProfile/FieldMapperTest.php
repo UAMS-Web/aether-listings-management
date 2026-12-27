@@ -768,6 +768,16 @@ function mobileUnitEntry(array $values = []): EntryData
     ], $values));
 }
 
+/**
+ * The places of an item's service area, each a name and an ID.
+ *
+ * @return array<array-key, mixed>
+ */
+function servicePlaces(SyncItem $item): array
+{
+    return Values::arr(Values::arr(Values::arr($item->fields['serviceArea'] ?? null)['places'] ?? null)['placeInfos'] ?? null);
+}
+
 it('sends a mobile unit with variable hours as a service-area listing: its places, each with its ID, and no address', function (): void {
     $item = mapper()->locationItem(mobileUnitEntry(), mapperSilos());
 
@@ -824,16 +834,16 @@ it('sends the most places Google takes', function (): void {
     $item = mapper()->locationItem(mobileUnitEntry(['service_areas' => $areas]), mapperSilos());
 
     expect($item->skipReason)->toBeNull()
-        ->and($item->fields['serviceArea']['places']['placeInfos'])->toHaveCount(20);
+        ->and(servicePlaces($item))->toHaveCount(20);
 });
 
 it('reads the types and places through the handles the configuration names', function (): void {
     $location = mobileUnitEntry(['kinds' => ['mobile-unit'], 'location_types' => ['clinic'], 'where' => [['name' => 'Faulkner County', 'place_id' => 'place-3']], 'service_areas' => []]);
 
-    expect(mapper(['types' => 'kinds', 'service_areas' => 'where'])->locationItem($location, mapperSilos())->fields['serviceArea']['places']['placeInfos'])->toBe([['placeName' => 'Faulkner County', 'placeId' => 'place-3']]);
+    expect(servicePlaces(mapper(['types' => 'kinds', 'service_areas' => 'where'])->locationItem($location, mapperSilos())))->toBe([['placeName' => 'Faulkner County', 'placeId' => 'place-3']]);
 });
 
-it('leaves the listings of a mobile unit\'s providers as they were', function (): void {
+it("leaves the listings of a mobile unit's providers as they were", function (): void {
     $fields = mapper()->providerItems(personEntry(), [mobileUnitEntry()], mapperSilos())[0]->fields;
 
     expect($fields)->not->toHaveKey('serviceArea')
