@@ -11,6 +11,7 @@ A location gives one listing.
 | Store code | The location's slug, or `<parent slug>_<child slug>` for a child. See [Store codes](Store-codes.md). |
 | Title | The entry's title with HTML entities decoded (`&amp;` is sent as `&`). It is prefixed with the silo's `location_prefix` (`UAMS Health - ` unless the silo sets another or none) when the entry, or its parent for a child, has the prefix toggle on. |
 | Address | The street, building, floor and suite, in that order, as address lines, with city, state, postal code, region `US` and language `en`. It is sent only when there is at least one line, a city, a state and a postal code. A child inherits its parent's address through the resolved handles unless it overrides it. |
+| Service area | For a mobile unit (the `mobile-unit` type term) with variable hours: the `service_areas` rows, each as a place name and place ID, and no address. See [Service-area listings](Outcomes-and-actions.md#service-area-listings). |
 | Coordinates | Both `lat` and `lng`, or neither. |
 | Phone | The location's own phone, never its parent's. |
 | Description | The first description handle with text, read from the parent for a child. A value of only non-breaking spaces counts as no text. |

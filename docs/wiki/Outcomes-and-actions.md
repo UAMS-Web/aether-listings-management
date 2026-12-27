@@ -42,7 +42,7 @@ A listing is an orphan when no published entry stands behind it: the entry is un
 
 ## Updates
 
-An update compares only the fields the sync owns: `title`, `storefrontAddress`, `phoneNumbers`, `websiteUri`, `categories`, `profile`, `regularHours` and `specialHours`. A field the content does not state is never compared, so the sync cannot clear it. The pin (`latlng`) is sent on a create and never on an update: Google refuses a pin update on a listing whose pin it manages, and one refused field fails the whole patch. Photos, posts and questions belong to people and are never touched, except that missing photos are added.
+An update compares only the fields the sync owns: `title`, `storefrontAddress`, `serviceArea`, `phoneNumbers`, `websiteUri`, `categories`, `profile`, `regularHours` and `specialHours`. A field the content does not state is never compared, so the sync cannot clear it. The pin (`latlng`) is sent on a create and never on an update: Google refuses a pin update on a listing whose pin it manages, and one refused field fails the whole patch. Photos, posts and questions belong to people and are never touched, except that missing photos are added.
 
 Values are compared after normalization, so a formatting difference is not a change:
 
@@ -59,9 +59,29 @@ When a write replaces special hours already on the listing for dates the content
 
 A photo goes only when its address has not been sent to that listing before. An unchanged image makes no call, and a changed image, being a new address, is sent. See [Photos](Photos.md).
 
+## Service-area listings
+
+A location with the `mobile-unit` type term and the variable-hours toggle on is a service-area listing, for a business that does not serve customers at its address. It sends its stored places and no address:
+
+- `serviceArea` has `businessType` `CUSTOMER_LOCATION_ONLY`, `regionCode` `US` and one place per stored row, each with its `placeName` (the row's `name`) and its `placeId` (the row's `place_id`). The places are compared by name and ID, in any order, so renaming a place or changing its ID is a change. The region code is not compared.
+- `storefrontAddress` is not sent. A listing that still has an address gets it cleared in the same update, so `storefrontAddress` and `serviceArea` both appear in the update mask, and a new listing is created with no address.
+- A mobile unit that states premises hours keeps its address and is sent as any other location, and so is a location without the term.
+- The add-on holds no Google Maps or Places credential and makes no call to a Places or Geocoding API. The place IDs are stored with the places and read from the entry.
+
+A service-area location is skipped, with the reason named in the activity log and nothing sent, when it cannot be sent whole. A list is never sent in part.
+
+| Reason | Cause |
+| --- | --- |
+| `Service area listing has no stored service areas` | The `service_areas` grid is empty. |
+| `Service area <name> has no place ID` | A row has a name and no `place_id`. |
+| `Service area place <place ID> has no name` | A row has no name. |
+| `Service area listing has <n> service areas, over the 20 Google allows` | More than 20 rows. |
+
+An excluded location and a silo that is off are reported as before, ahead of these reasons, and a location's providers stay excluded through `exclude_providers` only while that toggle is on for the location: the sync does not look at the `mobile-unit` term or at the location's own exclusion when it decides about a provider's listing.
+
 ## Creates
 
-A create needs `title`, `storefrontAddress` and `categories`. An item missing any of them is skipped with the reason `Cannot create, missing <fields>`. A new listing gets every photo, and its attributes are set right after it exists. If setting the attributes fails, the failure is reported with the listing already created, and the next run sets them as an update.
+A create needs `title`, `storefrontAddress` (or `serviceArea`, for a [service-area listing](#service-area-listings)) and `categories`. An item missing any of them is skipped with the reason `Cannot create, missing <fields>`. A new listing gets every photo, and its attributes are set right after it exists. If setting the attributes fails, the failure is reported with the listing already created, and the next run sets them as an update.
 
 Creates stop at the daily budget and pause after a per-day refusal from Google. See [Living with the daily create limit](Living-with-the-daily-create-limit.md).
 

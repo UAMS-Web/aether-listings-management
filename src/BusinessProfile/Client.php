@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
 
 use Closure;
+use stdClass;
 
 /**
  * The Google Business Profile API client.
@@ -35,7 +36,7 @@ final class Client
     public const int MAX_PAGES = 1000;
 
     /** The fields read back from a listing for the comparison. */
-    public const string READ_MASK = 'name,storeCode,title,storefrontAddress,latlng,phoneNumbers,websiteUri,categories,profile,regularHours,specialHours,metadata,openInfo';
+    public const string READ_MASK = 'name,storeCode,title,storefrontAddress,serviceArea,latlng,phoneNumbers,websiteUri,categories,profile,regularHours,specialHours,metadata,openInfo';
 
     /** The access token from the last exchange, or null before the first. */
     private ?string $token = null;
@@ -293,6 +294,11 @@ final class Client
     public function patch(string $listing, array $fields, string $mask, bool $validateOnly = false): array
     {
         $query = ['updateMask' => $mask] + ($validateOnly ? ['validateOnly' => 'true'] : []);
+
+        // An empty address clears the listing's own, as Google's service-area-only type requires; it goes out as an empty object, which an empty list would not
+        if (($fields['storefrontAddress'] ?? null) === []) {
+            $fields['storefrontAddress'] = new stdClass;
+        }
 
         return $this->request('PATCH', self::INFO_URL.'/'.$listing, $query, $fields);
     }

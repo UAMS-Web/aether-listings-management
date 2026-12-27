@@ -187,6 +187,7 @@ A silo is one brand's pair of Google account groups: one for provider listings a
 | `brand_query`, `brand` | `brand_organization_query`, `brand_organization` | The brand toggle and the brand chosen. |
 | `regular_hours`, `hours_variable` | `regular_hours`, `hours_variable_query` | See [Hours](Hours.md). |
 | `special_hours` | `special_hours` | See [Hours](Hours.md). |
+| `types`, `service_areas` | `location_types`, `service_areas` | The location's types, read for the `mobile-unit` term, and the grid of places a mobile unit serves (`name` and `place_id` per row). See [Service-area listings](Outcomes-and-actions.md#service-area-listings). |
 | `cover_photo`, `other_photos`, `wayfinding_photo` | `featured_image`, `gallery_image`, `wayfinding_image` | See [Photos](Photos.md). |
 | `photos_override`, `cover_photo_override`, `other_photos_override`, `wayfinding_photo_override` | `image_parent_override_query`, `featured_image_parent_override_query`, `gallery_image_parent_override_query`, `wayfinding_image_parent_override_query` | The toggles that let a child location use its own image instead of its parent's. |
 | `attributes` | four radio fields: `google_business_profile_has_wheelchair_accessible_entrance`, `..._has_wheelchair_accessible_restroom`, `..._has_restroom` and `..._requires_appointments` | Business Profile attributes `has_wheelchair_accessible_entrance`, `has_wheelchair_accessible_restroom`, `has_restroom` and `requires_appointments`, each answered true, false or not applicable. |
