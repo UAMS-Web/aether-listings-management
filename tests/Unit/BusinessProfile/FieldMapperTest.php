@@ -857,9 +857,23 @@ it('reads the types and places through the handles the configuration names', fun
     expect(servicePlaces(mapper(['types' => 'kinds', 'service_areas' => 'where'])->locationItem($location, mapperSilos())))->toBe([['placeName' => 'Faulkner County', 'placeId' => 'place-3']]);
 });
 
-it("leaves the listings of a mobile unit's providers as they were", function (): void {
-    $fields = mapper()->providerItems(personEntry(), [mobileUnitEntry()], mapperSilos())[0]->fields;
+it("excludes a mobile unit's providers, whatever its providers toggle says", function (array $values): void {
+    $items = mapper()->providerItems(personEntry(), [mobileUnitEntry($values)], mapperSilos());
 
-    expect($fields)->not->toHaveKey('serviceArea')
-        ->and($fields['storefrontAddress'])->toHaveKey('addressLines');
+    expect($items[0]->excluded)->toBeTrue()
+        ->and($items[0]->fields)->not->toHaveKey('serviceArea');
+})->with([
+    'toggle off' => [['google_business_profile_exclude_providers_query' => false]],
+    'toggle on' => [['google_business_profile_exclude_providers_query' => true]],
+    'toggle never saved' => [[]],
+    'hybrid with premises hours' => [['hours_variable_query' => false]],
+    'term stored with its taxonomy' => [['location_types' => ['location_types::mobile-unit']]],
+]);
+
+it("leaves the providers of a location without the mobile unit term to the toggles, and ignores its parent's term", function (): void {
+    $clinic = locationEntry('west-clinic', 'West Clinic', ['location_types' => ['clinic']]);
+    $child = locationEntry('van-bay', 'Van Bay', parent: mobileUnitEntry());
+    $items = mapper()->providerItems(personEntry(), [$clinic, $child], mapperSilos());
+
+    expect(array_map(fn (SyncItem $item): bool => $item->excluded, $items))->toBe([false, false]);
 });

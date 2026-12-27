@@ -226,11 +226,19 @@ final readonly class FieldMapper
         return $location->isOn($handle) || $location->parent?->isOn($handle) === true;
     }
 
-    /** Whether the provider or this location excludes the provider listing. */
+    /**
+     * Whether the provider or this location excludes the provider listing.
+     *
+     * A mobile unit's providers are always excluded, so a provider listing never
+     * carries a vehicle's address; for any other location the toggles decide.
+     */
     public function providerExcluded(EntryData $person, EntryData $location): bool
     {
+        $handles = $this->handles('location');
+
         return $person->isOn($this->handles('provider')['exclude'] ?? null)
-            || $location->isOn($this->handles('location')['exclude_providers'] ?? null);
+            || $location->isOn($handles['exclude_providers'] ?? null)
+            || $this->hasMobileUnitTerm($location, $handles);
     }
 
     /**
@@ -313,10 +321,19 @@ final readonly class FieldMapper
      */
     private function isServiceAreaListing(EntryData $location, array $handles): bool
     {
-        if (! $location->isOn($handles['hours_variable'] ?? null)) {
-            return false;
-        }
+        return $location->isOn($handles['hours_variable'] ?? null) && $this->hasMobileUnitTerm($location, $handles);
+    }
 
+    /**
+     * Whether a location carries the mobile unit type term.
+     *
+     * The location's own types are read, never its parent's.
+     *
+     * @param  EntryData  $location  The location.
+     * @param  array<array-key, mixed>  $handles  The location handles.
+     */
+    private function hasMobileUnitTerm(EntryData $location, array $handles): bool
+    {
         $types = $location->get($handles['types'] ?? null);
 
         foreach (is_array($types) ? $types : [$types] as $term) {

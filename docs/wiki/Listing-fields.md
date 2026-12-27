@@ -38,7 +38,7 @@ A provider gets one listing per location it practices at.
 | Hours | The hours of the location the listing is at. See [Hours](Hours.md). |
 | Photos | See [Photos](Photos.md). |
 
-A provider listing is excluded when the provider's exclude toggle is on, or when the location's `exclude_providers` toggle is on. A provider's listing has no attributes.
+A provider listing is excluded when the provider's exclude toggle is on, when the location's `exclude_providers` toggle is on, or when the location carries the `mobile-unit` term. A provider's listing has no attributes.
 
 ## Brand and silo
 
