@@ -324,6 +324,14 @@ it('finds no change in a service area Google returns in another order and withou
     expect(ListingDiff::changedFields(['serviceArea' => diffServiceArea()], ['serviceArea' => $live]))->toBe([]);
 });
 
+it('finds no change in a service area whose text differs only by the white space around it', function (array $live): void {
+    expect(ListingDiff::changedFields(['serviceArea' => diffServiceArea()], ['serviceArea' => $live]))->toBe([]);
+})->with([
+    'a padded place ID' => [diffServiceArea([['Pulaski County', ' place-1 '], ['Saline County', 'place-2']])],
+    'a padded place name' => [diffServiceArea([[' Pulaski County ', 'place-1'], ['Saline County', 'place-2']])],
+    'a padded business type' => [array_replace(diffServiceArea(), ['businessType' => ' CUSTOMER_LOCATION_ONLY '])],
+]);
+
 it('finds a change in a place name, a place ID, the places or the business type', function (array $live): void {
     expect(ListingDiff::changedFields(['serviceArea' => diffServiceArea()], ['serviceArea' => $live]))->toHaveKey('serviceArea');
 })->with([

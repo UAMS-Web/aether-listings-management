@@ -347,7 +347,7 @@ final readonly class FieldMapper
      */
     private function serviceArea(EntryData $location, array $handles): array
     {
-        $rows = array_values(Values::arr($location->get($handles['service_areas'] ?? null)));
+        $rows = Values::arr($location->get($handles['service_areas'] ?? null));
 
         if ($rows === []) {
             return ['fields' => [], 'skip' => 'Service area listing has no stored service areas'];

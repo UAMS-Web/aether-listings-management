@@ -74,7 +74,7 @@ The silo's mode is `live` and the log holds `Dry run, no write made` or `Dry run
 
 **Cause:** the location is a mobile unit with variable hours, so it is sent as a service-area listing, and its `service_areas` grid cannot be sent whole: Google requires a name and a place ID for every place, and takes at most 20.
 
-**Fix:** give each row a name and a place ID, remove rows past 20, or, for a mobile unit that does keep premises, turn off the variable-hours toggle and state its hours. See [Service-area listings](Outcomes-and-actions.md#service-area-listings).
+**Fix:** give each row a name and a place ID, remove rows past 20, or, for a mobile unit that does keep premises and has not yet been sent as a service-area listing, turn off the variable-hours toggle and state its hours. A listing that Google already holds as service-area only cannot be switched back to a street address by the sync. See [Service-area listings](Outcomes-and-actions.md#service-area-listings).
 
 ## Store code is over the 64 characters Google allows
 

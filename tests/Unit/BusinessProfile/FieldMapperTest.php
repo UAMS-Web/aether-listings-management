@@ -824,10 +824,24 @@ it('skips a service-area location it cannot send whole, naming the reason, and s
     'a place without an ID' => [[['name' => 'Pulaski County', 'place_id' => 'place-1'], ['name' => 'Saline County', 'place_id' => '']], 'Service area Saline County has no place ID'],
     'a place with a blank ID' => [[['name' => 'Saline County', 'place_id' => '  ']], 'Service area Saline County has no place ID'],
     'a place with no name' => [[['name' => '', 'place_id' => 'place-1']], 'Service area place place-1 has no name'],
+    'a place whose name is only white space' => [[['name' => '   ', 'place_id' => 'place-1']], 'Service area place place-1 has no name'],
     'a nameless place without an ID' => [[['name' => '', 'place_id' => '']], 'Service area place has no name'],
     'a place stored as plain text' => [['Pulaski County'], 'Service area Pulaski County has no place ID'],
     'more places than Google takes' => [array_map(static fn (int $n): array => ['name' => 'Place '.$n, 'place_id' => 'id-'.$n], range(1, 21)), 'Service area listing has 21 service areas, over the 20 Google allows'],
 ]);
+
+it('finds the mobile unit term after a type that is not text', function (): void {
+    $item = mapper()->locationItem(mobileUnitEntry(['location_types' => [7, null, 'mobile-unit']]), mapperSilos());
+
+    expect($item->skipReason)->toBeNull()
+        ->and($item->fields)->toHaveKey('serviceArea');
+});
+
+it('sends a place name and ID without the white space around them', function (): void {
+    $item = mapper()->locationItem(mobileUnitEntry(['service_areas' => [['name' => '  Pulaski County ', 'place_id' => ' place-1  ']]]), mapperSilos());
+
+    expect(servicePlaces($item))->toBe([['placeName' => 'Pulaski County', 'placeId' => 'place-1']]);
+});
 
 it('sends the most places Google takes', function (): void {
     $areas = array_map(static fn (int $n): array => ['name' => 'Place '.$n, 'place_id' => 'id-'.$n], range(1, FieldMapper::MAX_SERVICE_AREAS));

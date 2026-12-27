@@ -77,7 +77,7 @@ A service-area location is skipped, with the reason named in the activity log an
 | `Service area place <place ID> has no name` | A row has no name. |
 | `Service area listing has <n> service areas, over the 20 Google allows` | More than 20 rows. |
 
-An excluded location and a silo that is off are reported as before, ahead of these reasons, and the providers of an excluded or mobile unit stay excluded through `exclude_providers`.
+An excluded location and a silo that is off are reported as before, ahead of these reasons, and a location's providers stay excluded through `exclude_providers` only while that toggle is on for the location: the sync does not look at the `mobile-unit` term or at the location's own exclusion when it decides about a provider's listing.
 
 ## Creates
 
