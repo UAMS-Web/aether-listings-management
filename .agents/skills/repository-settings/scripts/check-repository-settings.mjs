@@ -282,7 +282,7 @@ export function matchingSnapshot(visibility) {
         dependabot_yml_status: 200,
         ci_workflow_status: 200,
         ci_workflow: { state: 'active' },
-        ci_workflow_file: { content: Buffer.from("if: vars.RUN_REMOTE_CI == 'true'\n").toString('base64') },
+        ci_workflow_file: { content: Buffer.from("if: vars.RUN_REMOTE_CI != 'false'\n").toString('base64') },
     }
 }
 
