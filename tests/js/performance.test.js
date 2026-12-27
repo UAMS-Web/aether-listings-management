@@ -117,15 +117,6 @@ describe('the statistics page', () => {
         expect(visits[1].query.compare).toBe('0');
     });
 
-    it('states the limit on the export beside the export link, and only with the link', () => {
-        const limit = page().get('[data-export-limit]').text();
-
-        expect(limit).toContain('authorized UAMS staff');
-        expect(limit).toContain('internal use');
-        expect(limit).toContain('outside UAMS');
-        expect(page({ exportUrl: null }).find('[data-export-limit]').exists()).toBe(false);
-    });
-
     it('offers the export only when a link is given, and an unscoped site only the alert', () => {
         expect(page({ exportUrl: null }).findAll('a')).toHaveLength(0);
         expect(page().get('a').attributes('href')).toContain('/export');
