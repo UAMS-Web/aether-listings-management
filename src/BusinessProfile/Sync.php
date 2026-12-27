@@ -96,6 +96,11 @@ final class Sync
             return new Outcome($item, $mode, Action::Skip, 'Silo '.$item->silo.' has no '.$item->kind->value.' account group');
         }
 
+        // Content Google would refuse, or take only in part, is never sent: the reason is the outcome
+        if ($item->skipReason !== null) {
+            return new Outcome($item, $mode, Action::Skip, $item->skipReason);
+        }
+
         // Google refuses a store code over its limit, so a person shortens it before anything is sent
         $length = mb_strlen($item->storeCode, 'UTF-8');
         if ($length > self::STORE_CODE_LIMIT) {
@@ -214,13 +219,18 @@ final class Sync
      */
     private function create(SyncItem $item, Mode $mode, string $account): Outcome
     {
-        $missing = array_diff(self::REQUIRED_FOR_CREATE, array_keys($item->fields));
+        // An empty address clears one on an existing listing; a new listing has none to clear, so none is sent
+        $send = array_filter($item->fields, static fn (mixed $value, string $field): bool => $field !== 'storefrontAddress' || $value !== [], ARRAY_FILTER_USE_BOTH);
+
+        // A service-area listing is created with its places in place of an address
+        $required = array_key_exists('serviceArea', $send) ? array_diff(self::REQUIRED_FOR_CREATE, ['storefrontAddress']) : self::REQUIRED_FOR_CREATE;
+        $missing = array_diff($required, array_keys($send));
 
         if ($missing !== []) {
             return new Outcome($item, $mode, Action::Skip, 'Cannot create, missing '.implode(', ', $missing));
         }
 
-        $fields = array_keys($item->fields);
+        $fields = array_keys($send);
         $attributeNames = array_keys($item->attributes);
 
         // A new listing gets every photo
@@ -242,7 +252,7 @@ final class Sync
         $this->quota->recordCreate();
 
         try {
-            $created = $this->client->create($account, $item->fields, $item->storeCode);
+            $created = $this->client->create($account, $send, $item->storeCode);
         } catch (RateLimitedException $rateLimitedException) {
             // A per-day refusal holds every create until the quota resets; a per-minute one is retried as usual
             if ($rateLimitedException->daily) {
@@ -256,7 +266,7 @@ final class Sync
 
         // Remember it, so the same store code later in the run is not created a second time
         $name = Values::str($created['name'] ?? null);
-        $this->index->add($account, ['name' => $name, 'storeCode' => $item->storeCode] + $item->fields);
+        $this->index->add($account, ['name' => $name, 'storeCode' => $item->storeCode] + $send);
 
         // The listing exists now; a failure setting its attributes is reported, and the next run sets them as an update
         $skipped = [];

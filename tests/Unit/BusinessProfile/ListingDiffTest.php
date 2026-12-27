@@ -296,3 +296,49 @@ it('names the dates from today on whose listing special hours the content would 
         ->and(ListingDiff::replacedSpecialDates([], $live, '2026-11-20'))->toBe([])
         ->and(ListingDiff::replacedSpecialDates($desired, [], '2026-11-20'))->toBe([]);
 });
+
+/**
+ * A service area as the content states it.
+ *
+ * @param  list<array{string, string}>  $places  Each place's name and ID.
+ * @return array<string, mixed>
+ */
+function diffServiceArea(array $places = [['Pulaski County', 'place-1'], ['Saline County', 'place-2']]): array
+{
+    return [
+        'businessType' => 'CUSTOMER_LOCATION_ONLY',
+        'regionCode' => 'US',
+        'places' => ['placeInfos' => array_map(static fn (array $place): array => ['placeName' => $place[0], 'placeId' => $place[1]], $places)],
+    ];
+}
+
+it('owns the service area, and names it in the mask after the address', function (): void {
+    expect(ListingDiff::OWNED_FIELDS)->toContain('serviceArea')
+        ->and(ListingDiff::updateMask(['serviceArea' => diffServiceArea(), 'storefrontAddress' => []]))->toBe('storefrontAddress,serviceArea');
+});
+
+it('finds no change in a service area Google returns in another order and without a region code', function (): void {
+    $live = diffServiceArea([['Saline County', 'place-2'], ['Pulaski County', 'place-1']]);
+    unset($live['regionCode']);
+
+    expect(ListingDiff::changedFields(['serviceArea' => diffServiceArea()], ['serviceArea' => $live]))->toBe([]);
+});
+
+it('finds a change in a place name, a place ID, the places or the business type', function (array $live): void {
+    expect(ListingDiff::changedFields(['serviceArea' => diffServiceArea()], ['serviceArea' => $live]))->toHaveKey('serviceArea');
+})->with([
+    'a renamed place' => [diffServiceArea([['Pulaski Co.', 'place-1'], ['Saline County', 'place-2']])],
+    'another place ID' => [diffServiceArea([['Pulaski County', 'place-9'], ['Saline County', 'place-2']])],
+    'a place missing' => [diffServiceArea([['Pulaski County', 'place-1']])],
+    'an extra place' => [diffServiceArea([['Pulaski County', 'place-1'], ['Saline County', 'place-2'], ['Faulkner County', 'place-3']])],
+    'a listing with no service area' => [[]],
+    'another business type' => [['businessType' => 'CUSTOMER_AND_BUSINESS_LOCATION'] + diffServiceArea()],
+]);
+
+it('treats an empty address as a change only where the listing has one', function (): void {
+    $address = diffFields()['storefrontAddress'];
+
+    expect(ListingDiff::changedFields(['storefrontAddress' => []], ['storefrontAddress' => $address]))->toBe(['storefrontAddress' => []])
+        ->and(ListingDiff::changedFields(['storefrontAddress' => []], []))->toBe([])
+        ->and(ListingDiff::changedFields(['storefrontAddress' => []], ['storefrontAddress' => []]))->toBe([]);
+});

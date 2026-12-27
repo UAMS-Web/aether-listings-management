@@ -1074,3 +1074,103 @@ it('sends a store code of exactly 64 characters, counted in characters rather th
     'ASCII' => [str_repeat('a', 64)],
     'two-byte letters' => [str_repeat('é', 64)],
 ]);
+
+/**
+ * The fields of a service-area listing: one place in place of an address, and an empty address.
+ *
+ * @return array<string, mixed>
+ */
+function syncServiceAreaFields(): array
+{
+    return array_replace(syncFields(), [
+        'storefrontAddress' => [],
+        'serviceArea' => ['businessType' => 'CUSTOMER_LOCATION_ONLY', 'regionCode' => 'US', 'places' => ['placeInfos' => [['placeName' => 'Pulaski County', 'placeId' => 'place-1']]]],
+    ]);
+}
+
+it('moves a listing from its address to a service area: the places set, the address cleared, both in the mask', function (): void {
+    // A listing that still has its address and no service area
+    $run = runSync([syncItem(fields: syncServiceAreaFields())], [syncListing()]);
+    $outcome = $run['outcomes'][0];
+
+    // Expect one patch that names both fields and sends the address as an empty object
+    $writes = $run['transport']->writes();
+    expect($outcome->action)->toBe(Action::Update)
+        ->and($outcome->fields)->toBe(['storefrontAddress', 'serviceArea'])
+        ->and($writes)->toHaveCount(1)
+        ->and($writes[0]['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/1?updateMask=storefrontAddress%2CserviceArea')
+        ->and((string) $writes[0]['body'])->toContain('"storefrontAddress":{}')
+        ->and(json_decode((string) $writes[0]['body'], true))->toMatchArray(['serviceArea' => syncServiceAreaFields()['serviceArea']]);
+});
+
+it('is a no-op for a service-area listing that already has its places and no address', function (): void {
+    // Google returns the place in its own order of keys, with no region code and no address
+    $live = array_diff_key(syncFields(), ['storefrontAddress' => true]) + ['serviceArea' => ['businessType' => 'CUSTOMER_LOCATION_ONLY', 'places' => ['placeInfos' => [['placeId' => 'place-1', 'placeName' => 'Pulaski County']]]]];
+    $run = runSync([syncItem(fields: syncServiceAreaFields())], [syncListing(fields: $live)]);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Noop)
+        ->and($run['transport']->apiRequests())->toBe([]);
+});
+
+it('updates the places of a service-area listing when a name or an ID changes', function (): void {
+    $live = array_diff_key(syncFields(), ['storefrontAddress' => true]) + ['serviceArea' => ['businessType' => 'CUSTOMER_LOCATION_ONLY', 'places' => ['placeInfos' => [['placeName' => 'Pulaski County', 'placeId' => 'old-place']]]]];
+    $run = runSync([syncItem(fields: syncServiceAreaFields())], [syncListing(fields: $live)]);
+
+    expect($run['outcomes'][0]->fields)->toBe(['serviceArea'])
+        ->and($run['transport']->writes()[0]['url'])->toBe('https://mybusinessbusinessinformation.googleapis.com/v1/locations/1?updateMask=serviceArea');
+});
+
+it('creates a service-area listing with its places and no address', function (): void {
+    $run = runSync([syncItem(code: 'mobile', fields: syncServiceAreaFields())], router: fn (string $method, string $url): ?HttpResponse => $method === 'POST' && str_contains($url, '/locations') ? FakeTransport::json(['name' => 'locations/77']) : null);
+    $outcome = $run['outcomes'][0];
+
+    // Expect a create whose body names the places and has no address key at all
+    $body = json_decode((string) $run['transport']->writes()[0]['body'], true);
+    expect($outcome->action)->toBe(Action::Create)
+        ->and($outcome->fields)->not->toContain('storefrontAddress')
+        ->and($outcome->fields)->toContain('serviceArea')
+        ->and($body)->not->toHaveKey('storefrontAddress')
+        ->and($body)->toMatchArray(['storeCode' => 'mobile', 'serviceArea' => syncServiceAreaFields()['serviceArea']]);
+});
+
+it('does not create a listing with neither an address nor a service area', function (): void {
+    $fields = syncServiceAreaFields();
+    unset($fields['serviceArea']);
+    $run = runSync([syncItem(fields: $fields)]);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Skip)
+        ->and($run['outcomes'][0]->reason)->toBe('Cannot create, missing storefrontAddress')
+        ->and($run['transport']->writes())->toBe([]);
+});
+
+it('reports a service-area change as a dry run and writes nothing', function (): void {
+    $run = runSync([syncItem(fields: syncServiceAreaFields())], [syncListing()], modes: ['main' => 'dry-run']);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Update)
+        ->and($run['outcomes'][0]->fields)->toBe(['storefrontAddress', 'serviceArea'])
+        ->and($run['transport']->writes())->toBe([]);
+});
+
+it('skips an item the content cannot send whole, with the reason, and touches nothing', function (array $listings): void {
+    $item = new SyncItem('clinic', Kind::Location, 'main', false, syncServiceAreaFields(), [], [], [], [], 'Service area Saline County has no place ID');
+    $run = runSync([$item], $listings);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Skip)
+        ->and($run['outcomes'][0]->reason)->toBe('Service area Saline County has no place ID')
+        ->and($run['log'])->toHaveCount(1)
+        ->and($run['transport']->apiRequests())->toBe([]);
+})->with([
+    'no listing yet' => [[]],
+    'a listing that exists' => [[syncListing()]],
+]);
+
+it('lets exclusion and an off silo speak before a skip reason', function (bool $excluded, array $modes, string $reason): void {
+    $item = new SyncItem('clinic', Kind::Location, 'main', $excluded, syncServiceAreaFields(), [], [], [], [], 'Service area listing has no stored service areas');
+    $run = runSync([$item], modes: $modes);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Skip)
+        ->and($run['outcomes'][0]->reason)->toBe($reason);
+})->with([
+    'an excluded location' => [true, ['main' => 'live'], 'Excluded from Google Business Profile by the content'],
+    'an off silo' => [false, ['main' => 'off'], 'Silo main is off'],
+]);
