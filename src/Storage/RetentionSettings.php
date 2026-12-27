@@ -38,7 +38,7 @@ final class RetentionSettings implements RetentionPolicy
                                     'field' => [
                                         'type' => 'toggle',
                                         'display' => 'Limit how long Google data is stored',
-                                        'instructions' => 'Reviews and performance metrics fetched from Google are deleted once they have been stored for the number of days below.',
+                                        'instructions' => 'Reviews and performance metrics fetched from Google are deleted once they have been stored for the number of days below. The default of 30 days rests on the content-storage text of the Google Business Profile API policies, so a longer limit, or none, is this site\'s own choice.',
                                         'default' => true,
                                     ],
                                 ],

@@ -110,6 +110,8 @@ const measureLabels = computed(() => (props.report?.measures ?? []).map((measure
         <Button v-if="exportUrl" :href="exportUrl" text="Export CSV" />
     </Header>
 
+    <p v-if="exportUrl" class="mb-4 text-sm" data-export-limit>The export is for authorized UAMS staff analyzing data for internal use. Do not pass the file outside UAMS.</p>
+
     <Alert v-if="unconfigured" variant="error" text="Review scoping is not configured on this site, so only super users can see listing statistics." />
 
     <template v-if="report">
