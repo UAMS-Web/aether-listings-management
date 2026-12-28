@@ -38,6 +38,7 @@ final readonly class ListingSyncRunner
         private CreateQuotaStore $quotaStore,
         private ActivityLog $log,
         private OrphanRecords $records,
+        private ListingRecords $kept,
     ) {}
 
     /**
@@ -185,7 +186,8 @@ final readonly class ListingSyncRunner
         $sync = new Sync($this->google, $silos, $index, quota: $quota);
 
         foreach ($pending as [$item, $account, $mode, $key, $fingerprint, $entryId]) {
-            $state = Values::arr(Cache::get($key));
+            // The name and the wait are kept where a cache clear does not reach them. The fingerprint is not: losing it only costs a check with Google
+            $state = [...$this->kept->listing($key), ...array_intersect_key(Values::arr(Cache::get($key)), ['fingerprint' => true])];
             $listings = $index->find($item->storeCode);
             $name = Values::str($listings[0]['listing']['name'] ?? null);
             $awaitingInventory = ($state['awaiting_inventory'] ?? false) === true;
@@ -209,26 +211,25 @@ final readonly class ListingSyncRunner
 
             $photosKey = 'gbp-listings:photos:'.hash('sha256', $name);
             // A listing yet to be created has no name, and nothing is kept under it
-            $item = $item->withPhotosSent([$name => self::addresses(Values::arr(Cache::get($photosKey)))]);
+            $item = $item->withPhotosSent([$name => $this->kept->photos($photosKey)]);
 
             // A failed or interrupted live update can leave some changes in Google.
             if ($settles && $mode === Mode::Live && isset($state['fingerprint'])) {
-                unset($state['fingerprint']);
-                Cache::forever($key, $state);
+                Cache::forget($key);
             }
 
             [$outcome] = $sync->run([$item]);
             // A create that is written but not settled failed after Google named the listing
             if ($mode === Mode::Live && $listings === [] && $outcome->written && ! $outcome->isSettled()) {
                 // Google accepted the create before a later step failed.
-                Cache::forever($key, ['listing' => $outcome->listingName, 'awaiting_inventory' => true]);
+                $this->kept->keepListing($key, ['listing' => $outcome->listingName, 'awaiting_inventory' => true]);
             }
 
             Log::info('Listing sync outcome.', ['entry' => $entryId, ...$outcome->toArray()]);
             // Photos are only sent to a listing that has a name
             if ($outcome->photosSent !== []) {
                 $sentKey = 'gbp-listings:photos:'.hash('sha256', $outcome->listingName);
-                Cache::forever($sentKey, self::addresses([...Values::arr(Cache::get($sentKey)), ...$outcome->photosSent]));
+                $this->kept->keepPhotos($sentKey, self::addresses([...$this->kept->photos($sentKey), ...$outcome->photosSent]));
             }
 
             if ($mode === Mode::Live && $outcome->isSettled() && $outcome->action !== Action::Skip && $outcome->listingName !== '') {
@@ -236,7 +237,12 @@ final readonly class ListingSyncRunner
                 // fingerprint already kept stays as it was
                 $previous = isset($state['fingerprint']) ? ['fingerprint' => $state['fingerprint']] : [];
                 $kept = $settles ? ['fingerprint' => $fingerprint] : $previous;
-                Cache::forever($key, [...$kept, 'listing' => $outcome->listingName]);
+                $this->kept->keepListing($key, ['listing' => $outcome->listingName]);
+                if ($kept === []) {
+                    Cache::forget($key);
+                } else {
+                    Cache::forever($key, $kept);
+                }
             }
 
             yield $this->logged(new SyncStep($item, $mode, $outcome, null, false), $entryId);

@@ -60,9 +60,9 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 
 ## 9. Keep the state directory and share the cache
 
-- **Where:** the saved modes and the activity log are two files in `storage/statamic/listings-management`, or in the directory `state_path` names. The create count and any pause are kept in the default cache.
-- **Without it:** a deploy that replaces the directory loses the saved modes (every silo is off while they cannot be read) and the log. A cache that a deploy clears, or that workers do not share, loses the day's create count.
-- **Confirm:** save a mode, deploy, and read the mode back on the Listings Sync page. The web server, the queue worker and the scheduler all need to read and write the directory. Servers that do not share storage each keep their own, unless the site binds `Listings\ModeStore` and `Listings\ActivityLog`.
+- **Where:** the saved modes, the activity log and the listing records (the name Google gave each listing, and the photos sent to it) are files in `storage/statamic/listings-management`, or in the directory `state_path` names. They survive `php artisan cache:clear`. The create count, any pause and the settled fingerprints are kept in the default cache; a clear resets them without harm, as a restarted count only paces creates, and a lost fingerprint only makes the next run check each listing with Google again.
+- **Without it:** a deploy that replaces the directory loses the saved modes (every silo is off while they cannot be read), the log, and the listing records: a listing created but not yet shown by Google can then be created a second time, and photos already sent are sent again. A cache that a deploy clears, or that workers do not share, loses the day's create count.
+- **Confirm:** save a mode, deploy, and read the mode back on the Listings Sync page. The web server, the queue worker and the scheduler all need to read and write the directory. Servers that do not share storage each keep their own, unless the site binds `Listings\ModeStore`, `Listings\ActivityLog` and `Listings\ListingRecords`.
 - **Explained in:** [Configuration](Configuration.md#the-dashboard-widget) and [Living with the daily create limit](Living-with-the-daily-create-limit.md).
 
 ## 10. Switch on the automatic sync

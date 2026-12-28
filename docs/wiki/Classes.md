@@ -48,6 +48,7 @@ See [Syncing a saved entry](Configuration.md#syncing-a-saved-entry).
 | `Listings\QueueAllListings` | `queue()` queues every published location and provider, spaced out. |
 | `Listings\ListingSyncQueue`, `Listings\SyncStep` | The configured queue, and what a run did with one listing. Internal. |
 | `Console\SyncListings` | `php please listings-management:sync`. |
+| `Listings\ListingRecords`, `Laravel\FileListingRecords` | What the sync keeps about the listings it has written: the name Google gave each, whether it is yet to appear in the inventory, and the photo addresses sent. `FileListingRecords` keeps them in a file under storage, so a cache clear does not reach them, and takes over what an earlier version left in the cache on first use. |
 | `Listings\OrphanListings`, `OrphanRecords`, `FileOrphanRecords` | `check()` records which listings no published entry stands behind and reports each with its cause and days left; `close()` closes those past 14 days (a dry run only logs). `OrphanRecords` keeps where each listing came from and when each orphan was first found; `FileOrphanRecords` keeps them in a file under storage. `ListingCloser` writes the closure and never deletes. |
 | `Listings\ListingSyncRunner` | `run($entryId)` syncs one saved entry, one run at a time. A run whose inputs have not changed since a settled one makes no request. |
 | `Listings\ModeStore` | The modes saved in the Control Panel. The container is given `Laravel\FileModeStore`. |
@@ -141,4 +142,4 @@ See [Performance metrics](Performance-metrics.md#the-daily-metrics-run).
 - The Google credentials, the account groups for each silo, and the collection handles. See [Configuration](Configuration.md).
 - A queue worker for the listing sync, review import, or metrics jobs the site enables.
 - `Listings\ProviderEligibility` to apply the site's eligibility rules and `Listings\SpecialHoursSource` to supply holiday hours and closures.
-- Shared cache storage for the listing history and create quota, and persistent storage for the saved modes and activity log.
+- Shared cache storage for the create quota and the settled fingerprints, and persistent storage for the saved modes, the activity log, and the listing names and sent photos.
