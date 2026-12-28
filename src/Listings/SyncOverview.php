@@ -101,7 +101,7 @@ final readonly class SyncOverview
         }
 
         if (array_filter($on, static fn (Mode $mode): bool => $mode === Mode::Live) === []) {
-            return self::state('dry-run', 'Dry run');
+            return self::state('dry-run', 'Dry run', $this->silos->capReason());
         }
 
         return $running ? self::state('running', 'Running') : self::state('idle', 'Idle');

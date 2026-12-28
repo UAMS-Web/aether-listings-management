@@ -281,3 +281,39 @@ it('keeps only the fingerprint and the name for a listing now visible', function
     expect(Cache::get(handKey('accounts/101', 'west')))->toBe(['fingerprint' => 'before'])
         ->and(app(ListingRecords::class)->listing(handKey('accounts/101', 'west')))->toBe(['listing' => 'locations/1']);
 });
+
+it('names the reason before and in a dry run it did not ask for', function (): void {
+    config()->set('aether-listings-management.production_host', 'other.example.test');
+    $google = janeAtBoth();
+
+    [$status, $output] = syncByHand(['entries' => ['people-jane']]);
+
+    expect($status)->toBe(0)
+        ->and($output)->toStartWith("A live silo runs as a dry run here: the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST.\n")
+        ->toContain('jane_east  uams  dry-run  create  Dry run, no listing created (the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST)')
+        ->toContain('jane_west  uams  dry-run  update  Dry run, no write made (the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST)')
+        ->and($google->writes())->toBe([]);
+
+    // Asked for, a dry run needs no reason
+    expect(syncByHand(['entries' => ['people-jane'], '--dry-run' => true])[1])->not->toContain('APP_URL');
+});
+
+it('says nothing about production where no silo is live, or on production', function (): void {
+    janeAtBoth();
+    expect(syncByHand(['entries' => ['people-jane']])[1])->not->toContain('runs as a dry run here');
+
+    config()->set(['aether-listings-management.production_host' => '', 'aether-listings-management.modes' => ['uams' => 'dry-run']]);
+    expect(syncByHand(['entries' => ['people-jane']])[1])->not->toContain('runs as a dry run here');
+});
+
+it('writes nothing from a copy that kept the production settings, and says what the live site has to set', function (): void {
+    config()->set('aether-listings-management.production_marker', '');
+    $google = janeAtBoth();
+
+    [$status, $output] = syncByHand(['entries' => ['people-jane']]);
+
+    expect($status)->toBe(0)
+        ->and($output)->toStartWith('A live silo runs as a dry run here: BUSINESS_PROFILE_PRODUCTION_MARKER is not set. If this is the live site, put the line ')
+        ->toContain('Dry run, no write made (BUSINESS_PROFILE_PRODUCTION_MARKER is not set)', 'Dry run, no listing created (BUSINESS_PROFILE_PRODUCTION_MARKER is not set)')
+        ->and($google->writes())->toBe([]);
+});

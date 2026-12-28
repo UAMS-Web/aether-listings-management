@@ -146,5 +146,6 @@ it('ships no silo, no mode and credentials read only from the environment', func
         ->and($source)->toContain("env('GOOGLE_BUSINESS_PROFILE_CLIENT_ID', '')")
         ->and($source)->toContain("env('GOOGLE_BUSINESS_PROFILE_CLIENT_SECRET', '')")
         ->and($source)->toContain("env('GOOGLE_BUSINESS_PROFILE_REFRESH_TOKEN', '')")
-        ->and($source)->toContain("env('BUSINESS_PROFILE_PRODUCTION_HOST', '')");
+        ->and($source)->toContain("env('BUSINESS_PROFILE_PRODUCTION_HOST', '')")
+        ->and($source)->toContain("env('BUSINESS_PROFILE_PRODUCTION_MARKER', '')");
 });

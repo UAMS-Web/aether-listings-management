@@ -32,8 +32,8 @@ Steps 1 to 6 are enough for a dry run. Steps 7 to 11 switch on the automatic syn
 
 ## 5. Set the modes and the production host
 
-- **Where:** `modes` in the configuration file, or the Listings Sync page. A mode saved on that page wins over the one in the file. `BUSINESS_PROFILE_PRODUCTION_HOST` names the host a live silo writes from.
-- **Without it:** `modes` ships empty, and a silo with no mode is off. With no production host, nothing is ever written, and a live silo on any other host runs as a dry run.
+- **Where:** `modes` in the configuration file, or the Listings Sync page. A mode saved on that page wins over the one in the file. `BUSINESS_PROFILE_PRODUCTION_HOST` names the host a live silo writes from, and `BUSINESS_PROFILE_PRODUCTION_MARKER` names a file outside the site's folder whose first line is the folder the live site is in. **Create that file before upgrading a live site**, or its live silos run as dry runs until it exists.
+- **Without it:** `modes` ships empty, and a silo with no mode is off. With no production host or no marker, nothing is ever written, and a live silo on any other host, or in a copy of the site, runs as a dry run.
 - **Confirm:** a dry run reports what it would do: `php please listings-management:sync <entry id> --silo=<name> --dry-run`.
 - **Explained in:** [Your first dry run](Your-first-dry-run.md) and [Going live for a brand](Going-live-for-a-brand.md).
 

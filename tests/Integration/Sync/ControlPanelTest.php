@@ -155,8 +155,18 @@ it('shows each silo with its mode and says only whether the credentials are set'
         ['name' => 'partner', 'brand' => 'partner', 'providerAccount' => 'accounts/202', 'locationAccount' => 'accounts/201', 'mode' => 'off'],
     ])
         ->and([$props['credentialsSet'], $props['production'], $props['unreadable']])->toBe([true, true, false])
+        ->and([$props['notProduction'], $props['productionFix']])->toBe(['', ''])
         ->and([$props['saveUrl'], $props['queueUrl'], $props['activityUrl']])->toBe([panelUrl('settings.update'), panelUrl('queue-all'), panelUrl('activity')])
         ->and(json_encode($props))->not->toContain('client-id-value', 'client-secret-value', 'refresh-token-value');
+});
+
+it('says why the site is not production', function (): void {
+    panelUser('manage listing sync');
+    config()->set('aether-listings-management.production_host', '');
+
+    $props = pageProps(panelUrl('settings'), 'Settings');
+
+    expect([$props['production'], $props['notProduction'], $props['productionFix']])->toBe([false, 'BUSINESS_PROFILE_PRODUCTION_HOST is not set', '']);
 });
 
 it('has a mode saved on the page take effect on the next run', function (): void {

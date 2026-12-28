@@ -181,7 +181,7 @@ final class Sync
         $note = $replaced === [] ? '' : "; replaces the listing's special hours on ".implode(', ', $replaced);
 
         if ($mode !== Mode::Live) {
-            return new Outcome($item, $mode, Action::Update, 'Dry run, no write made'.$note, $fields, $attributeNames, $name, photos: $urls, attributesSkipped: $skipped);
+            return new Outcome($item, $mode, Action::Update, 'Dry run, no write made'.$this->silos->capNote($item->silo).$note, $fields, $attributeNames, $name, photos: $urls, attributesSkipped: $skipped);
         }
 
         // Whether the fields went through, so a failure writing the attributes after them still reports a write
@@ -238,7 +238,7 @@ final class Sync
         $urls = Photo::urls($photos);
 
         if ($mode !== Mode::Live) {
-            return new Outcome($item, $mode, Action::Create, 'Dry run, no listing created', $fields, $attributeNames, photos: $urls);
+            return new Outcome($item, $mode, Action::Create, 'Dry run, no listing created'.$this->silos->capNote($item->silo), $fields, $attributeNames, photos: $urls);
         }
 
         // Wait while Google's daily limit is paused or today's budget is spent

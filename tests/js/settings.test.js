@@ -36,6 +36,15 @@ describe('the sync settings screen', () => {
         expect([...none.get('div.space-y-6').element.children].map((child) => child.tagName)).toEqual(['SECTION', 'SECTION']);
     });
 
+    it('says why the site is not production, and what to set where it may be the live one', () => {
+        const alert = (overrides) => settings({ production: false, ...overrides }).get('[role="alert"]').text();
+        const always = 'This site is not production: a silo set to Live runs as a dry run here.';
+
+        expect(alert({ notProduction: '', productionFix: '' })).toBe(always);
+        expect(alert({ notProduction: 'X is not set', productionFix: '' })).toBe(`${always} The reason: X is not set.`);
+        expect(alert({ notProduction: 'X is not set', productionFix: 'Set X to a<b.' })).toBe(`${always} The reason: X is not set. Set X to a<b.`);
+    });
+
     it('holds the silos table and the queue action in a card each', () => {
         const [silos, queue] = settings().findAll('section');
 

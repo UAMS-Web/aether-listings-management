@@ -164,6 +164,10 @@ it('picks one status', function (Closure $set, string $state, string $label, str
     'a job being run' => [static fn () => widgetJob(0, reserved: now()->getTimestamp()), 'running', 'Running'],
     'every silo off, with nothing queued' => [static fn () => app(ModeStore::class)->save(['uams' => 'off', 'partner' => 'off']), 'off', 'Off'],
     'no silo live' => [static fn () => app(ModeStore::class)->save(['uams' => 'dry-run']), 'dry-run', 'Dry run'],
+    'a live silo off production' => [
+        static fn () => config()->set('aether-listings-management.production_host', ''),
+        'dry-run', 'Dry run', 'BUSINESS_PROFILE_PRODUCTION_HOST is not set',
+    ],
     'a refused run' => [static fn () => app(SyncBackoff::class)->record(now()->getTimestamp() + 60), 'backed-off', 'Backed off until Mar 10, 12:01 PM CDT'],
     'a wait that ends now' => [static fn () => Cache::put('gbp-listings:backed-off-until', now()->getTimestamp()), 'idle', 'Idle'],
     'a queue that cannot be read' => [static fn () => Schema::drop('jobs'), 'idle', 'Idle'],

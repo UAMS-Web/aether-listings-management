@@ -42,6 +42,12 @@ it('blocks the notification setting of an account that is not live on the produc
     'no mode' => ['', true, 'The silo uams is off, so the notification setting is not sent to Google.'],
 ]);
 
+it('says why this is not the production host', function (): void {
+    $gate = new WriteGate(new Silos(['uams' => gateSilo('accounts/1', 'accounts/2')], ['uams' => 'live'], false, 'a reason'));
+
+    expect($gate->forReply('accounts/1'))->toEqual(WriteDecision::block('This is not the production host (a reason), so a reply is not sent to Google for the silo uams.'));
+});
+
 it('blocks an account no silo owns', function (string $account): void {
     $gate = new WriteGate(new Silos(['uams' => gateSilo('accounts/1', 'accounts/2')], ['uams' => 'live'], true));
 
