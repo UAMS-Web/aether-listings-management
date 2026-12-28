@@ -329,6 +329,7 @@ test('the filter choices list each clinic, provider and service line once, sorte
     $report = statsReport(statsListings(), [])->build(statsSuper(), statsQuery(), $this->now);
 
     expect($report['options'])->toBe([
+        'owners' => [['value' => '', 'label' => 'Listings']],
         'clinics' => [['value' => 'east', 'label' => 'East Clinic'], ['value' => 'west', 'label' => 'West Clinic']],
         'providers' => [['value' => 'ann', 'label' => 'Ann Lee'], ['value' => 'bo', 'label' => 'Bo Kim']],
         'serviceLines' => [['value' => 'Cardiology', 'label' => 'Cardiology'], ['value' => PerformanceReport::NO_LINE, 'label' => 'No service line'], ['value' => 'Oncology', 'label' => 'Oncology']],
@@ -345,9 +346,9 @@ test('the daily rows hold only final days, a row per listing, measure and day, i
     ])->rows(statsSuper(), statsQuery(provider: 'ann'), $this->now), false);
 
     expect($rows)->toBe([
-        ['2026-03-03', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Listing impressions', 11],
-        ['2026-03-03', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', 1],
-        ['2026-03-04', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', 2],
+        ['2026-03-03', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Listing impressions', 11, ''],
+        ['2026-03-03', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', 1, ''],
+        ['2026-03-04', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', 2, ''],
     ]);
 });
 
@@ -397,6 +398,138 @@ test('the query string carries only what was chosen', function (): void {
         ->toBe(['from' => '2026-03-01', 'to' => '2026-03-14', 'compare' => '1', 'clinic' => 'west', 'provider' => 'ann', 'service_line' => 'Oncology', 'type' => 'provider']);
 });
 
+/**
+ * The listings the tests count, the west clinic's two owned by `north` and the east clinic's two by `south`.
+ *
+ * @return list<ListingInfo>
+ */
+function statsOwnedListings(): array
+{
+    return array_map(static fn (ListingInfo $listing): ListingInfo => new ListingInfo(
+        $listing->listing,
+        $listing->locationEntryId,
+        $listing->providerEntryId,
+        $listing->clinic,
+        $listing->provider,
+        $listing->serviceLines,
+        $listing->readThrough,
+        $listing->locationEntryId === 'west' ? 'north' : 'south',
+        $listing->locationEntryId === 'west' ? 'North Health' : 'South Health',
+    ), statsListings());
+}
+
+/**
+ * The calls each listing has, so every owner and every listing has a total of its own.
+ *
+ * @return list<DailyMetric>
+ */
+function statsOwnedFigures(): array
+{
+    return [
+        statsMetric('locations/1', 'CALL_CLICKS', '2026-03-05', 3),
+        statsMetric('locations/2', 'CALL_CLICKS', '2026-03-05', 4),
+        statsMetric('locations/3', 'CALL_CLICKS', '2026-03-05', 100),
+        statsMetric('locations/4', 'CALL_CLICKS', '2026-03-06', 200),
+    ];
+}
+
+/**
+ * The rows of a rollup as label => the calls it counts.
+ *
+ * @param  list<array{id: string, label: string, listings: int, totals: array<string, int>}>  $rollup
+ * @return array<string, int>
+ */
+function statsCalls(array $rollup): array
+{
+    $calls = [];
+
+    foreach ($rollup as $row) {
+        $calls[$row['label']] = $row['totals']['calls'];
+    }
+
+    return $calls;
+}
+
+test('listings of two owners are never totalled together', function (): void {
+    $report = statsReport(statsOwnedListings(), statsOwnedFigures())->build(statsSuper(), statsQuery(compare: false), $this->now);
+
+    // No chart, and no number anywhere that is the 307 the four listings add up to
+    expect($report['combined'])->toBeFalse()
+        ->and($report['measures'])->toBe([])
+        ->and(statsCalls($report['owners']))->toBe(['North Health' => 7, 'South Health' => 300])
+        ->and(statsCalls($report['clinics']))->toBe(['East Clinic (South Health)' => 300, 'West Clinic (North Health)' => 7])
+        ->and(statsCalls($report['locations']))->toBe(['Ann Lee at West Clinic (North Health)' => 4, 'Bo Kim at East Clinic (South Health)' => 100, 'East Clinic (South Health)' => 200, 'West Clinic (North Health)' => 3])
+        ->and(array_column($report['measureColumns'], 'key'))->toBe(['impressions', 'website', 'calls', 'directions', 'bookings'])
+        ->and(array_map(static fn (array $row): int => $row['listings'], $report['owners']))->toBe([2, 2])
+        ->and(array_column($report['options']['owners'], 'label'))->toBe(['North Health', 'South Health']);
+
+    foreach ([...$report['owners'], ...$report['clinics'], ...$report['serviceLines'], ...$report['locations']] as $row) {
+        expect($row['totals']['calls'])->not->toBe(307);
+    }
+});
+
+test('a service line shared by two owners is one row for each, never one for both', function (): void {
+    $report = statsReport(statsOwnedListings(), statsOwnedFigures())->build(statsSuper(), statsQuery(compare: false), $this->now);
+
+    // Oncology is on the west clinic's listing (north) and the east clinic's (south)
+    expect(statsCalls($report['serviceLines']))->toBe(['Cardiology (North Health)' => 7, 'No service line (South Health)' => 100, 'Oncology (North Health)' => 3, 'Oncology (South Health)' => 200]);
+});
+
+test('choosing one owner gives it a chart of its own listings only', function (): void {
+    $report = statsReport(statsOwnedListings(), statsOwnedFigures())->build(statsSuper(), new PerformanceQuery('2026-03-01', '2026-03-14', false, owner: 'south'), $this->now);
+
+    expect($report['combined'])->toBeTrue()
+        ->and($report['listings'])->toBe(2)
+        ->and(statsMeasure($report, 'calls')['total'])->toBe(300)
+        ->and(statsCalls($report['clinics']))->toBe(['East Clinic' => 300])
+        ->and(statsCalls($report['owners']))->toBe(['South Health' => 300]);
+});
+
+test('listings with no owner known count as one owner', function (): void {
+    $report = statsReport(statsListings(), statsOwnedFigures())->build(statsSuper(), statsQuery(compare: false), $this->now);
+
+    expect($report['combined'])->toBeTrue()
+        ->and(statsMeasure($report, 'calls')['total'])->toBe(307)
+        ->and(statsCalls($report['owners']))->toBe(['Listings' => 307]);
+});
+
+test('the owner is read from the request and kept in the query', function (): void {
+    $query = PerformanceQuery::fromRequest(Request::create('/', 'GET', ['owner' => 'south', 'from' => '2026-03-01', 'to' => '2026-03-14']), $this->now);
+
+    expect($query->owner)->toBe('south')
+        ->and($query->toQuery()['owner'])->toBe('south')
+        ->and(PerformanceQuery::fromRequest(Request::create('/', 'GET'), $this->now)->toQuery())->not->toHaveKey('owner')
+        ->and($query->keeps(statsOwnedListings()[0]))->toBeFalse()
+        ->and($query->keeps(statsOwnedListings()[2]))->toBeTrue();
+});
+
+test('an export of two owners totals each owner on its own', function (): void {
+    app()->instance(PerformanceReport::class, statsReport(statsOwnedListings(), statsOwnedFigures()));
+    test()->actingAs(statsSuper());
+
+    $body = test()->get(Values::str(cp_route('listings-management.performance.export')).'?from=2026-03-01&to=2026-03-14&rollup=1')->assertOk()->streamedContent();
+    [$csv] = explode("\n\nCoverage\n", $body, 2);
+
+    expect($csv)->toBe("Date,Owner,Measure,Value\n2026-03-05,\"North Health\",Calls,7\n2026-03-05,\"South Health\",Calls,100\n2026-03-06,\"South Health\",Calls,200");
+});
+
+test('the directory gives both account groups of a silo one owner, and any other group its own', function (): void {
+    config()->set('aether-listings-management.silos', [
+        'uams' => ['brand' => null, 'accounts' => ['location' => 'accounts/1', 'provider' => 'accounts/2']],
+        'partner' => ['brand' => 'partner', 'accounts' => ['location' => 'accounts/3', 'provider' => 'accounts/3']],
+        'rival' => ['brand' => 'rival', 'accounts' => ['location' => 'accounts/3', 'provider' => 'accounts/5']],
+    ]);
+
+    foreach (['accounts/1' => 'locations/1', 'accounts/2' => 'locations/2', 'accounts/3' => 'locations/3', 'accounts/4' => 'locations/4'] as $account => $listing) {
+        MetricSyncRecord::query()->create(['account' => $account, 'listing' => $listing, 'status' => 'pending']);
+    }
+
+    $owners = array_map(static fn (ListingInfo $listing): array => [$listing->owner, $listing->ownerLabel], app(ListingDirectory::class)->listings());
+
+    // accounts/3 is claimed by two silos, so nothing says which owns it
+    expect($owners)->toBe([['uams', 'uams'], ['uams', 'uams'], ['accounts/3', 'accounts/3'], ['accounts/4', 'accounts/4']]);
+});
+
 test('a listing is called by its provider and clinic, or the clinic alone', function (): void {
     expect(statsListings()[1]->label())->toBe('Ann Lee at West Clinic')
         ->and(statsListings()[0]->label())->toBe('West Clinic')
@@ -420,10 +553,10 @@ test('the directory names each listing and its service lines from the entries it
 
     expect($listings)->toHaveCount(4)
         ->and(app(ListingDirectory::class))->toBeInstanceOf(EntryListingDirectory::class)
-        ->and($listings[3])->toEqual(new ListingInfo('locations/4', 'missing', 'people-bo', 'locations/4', 'Bo Kim', ['Oncology'], null))
-        ->and($listings[0])->toEqual(new ListingInfo('locations/1', 'clinical_locations-west', null, 'West Clinic', null, ['Oncology', 'Heart Care'], '2026-03-10'))
-        ->and($listings[1])->toEqual(new ListingInfo('locations/2', 'clinical_locations-west', 'people-ann', 'West Clinic', 'Ann Lee', ['Cardiology'], null))
-        ->and($listings[2])->toEqual(new ListingInfo('locations/3', null, null, 'locations/3', null, [], null));
+        ->and($listings[3])->toEqual(new ListingInfo('locations/4', 'missing', 'people-bo', 'locations/4', 'Bo Kim', ['Oncology'], null, 'accounts/2', 'accounts/2'))
+        ->and($listings[0])->toEqual(new ListingInfo('locations/1', 'clinical_locations-west', null, 'West Clinic', null, ['Oncology', 'Heart Care'], '2026-03-10', 'accounts/1', 'accounts/1'))
+        ->and($listings[1])->toEqual(new ListingInfo('locations/2', 'clinical_locations-west', 'people-ann', 'West Clinic', 'Ann Lee', ['Cardiology'], null, 'accounts/2', 'accounts/2'))
+        ->and($listings[2])->toEqual(new ListingInfo('locations/3', null, null, 'locations/3', null, [], null, 'accounts/2', 'accounts/2'));
 });
 
 test('the page is shown to a user holding the permission', function (): void {
@@ -448,7 +581,7 @@ test('the page is shown to a user holding the permission', function (): void {
         ->and(Values::arr($props['filters'] ?? null)['clinic'])->toBe('west')
         ->and($props['exportUrl'])->toBeNull()
         ->and($props['url'])->toBe(Values::str(cp_route('listings-management.performance')))
-        ->and($props['filters'])->toBe(['from' => '2026-03-01', 'to' => '2026-03-14', 'compare' => true, 'clinic' => 'west', 'provider' => '', 'service_line' => '', 'type' => ''])
+        ->and($props['filters'])->toBe(['from' => '2026-03-01', 'to' => '2026-03-14', 'compare' => true, 'clinic' => 'west', 'provider' => '', 'service_line' => '', 'type' => '', 'owner' => ''])
         ->and($props['unconfigured'])->toBeFalse()
         ->and($props['lagDays'])->toBe(PerformanceReport::LAG_DAYS)
         ->and($props['noServiceLine'])->toBe(PerformanceReport::NO_LINE);
@@ -498,7 +631,7 @@ test('the figures of the last final day count in the totals, the roll-ups and th
     $rows = iterator_to_array($report->rows(statsSuper(), statsQuery(), $this->now), false);
 
     expect(array_column(array_column($built['clinics'], 'totals'), 'calls'))->toBe([0, 2])
-        ->and($rows)->toBe([['2026-03-13', 'West Clinic', '', 'location', 'Cardiology; Oncology', 'Calls', 2]]);
+        ->and($rows)->toBe([['2026-03-13', 'West Clinic', '', 'location', 'Cardiology; Oncology', 'Calls', 2, '']]);
 });
 
 test('numeric ids and names stay text, and the choices sort by name without regard to case', function (): void {
@@ -623,9 +756,9 @@ test('an export has a header and the daily rows of the range', function (): void
     ]);
 
     expect($rows)->toBe([
-        ['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value'],
-        ['2026-03-05', 'West Clinic', '', 'location', 'Cardiology; Oncology', 'Calls', '3'],
-        ['2026-03-02', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', '2'],
+        ['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value', 'Owner'],
+        ['2026-03-05', 'West Clinic', '', 'location', 'Cardiology; Oncology', 'Calls', '3', ''],
+        ['2026-03-02', 'West Clinic', 'Ann Lee', 'provider', 'Cardiology', 'Calls', '2', ''],
     ]);
 });
 
@@ -661,7 +794,7 @@ test('an export with the totals option gives one row per day and measure', funct
         statsMetric('locations/1', 'WEBSITE_CLICKS', '2026-03-05', 1),
     ]);
 
-    expect($rows)->toBe([['Date', 'Measure', 'Value'], ['2026-03-02', 'Calls', '5'], ['2026-03-05', 'Calls', '7'], ['2026-03-05', 'Website clicks', '1']]);
+    expect($rows)->toBe([['Date', 'Owner', 'Measure', 'Value'], ['2026-03-02', '', 'Calls', '5'], ['2026-03-05', '', 'Calls', '7'], ['2026-03-05', '', 'Website clicks', '1']]);
 });
 
 test('an export is named for its range, and for its totals', function (): void {
@@ -731,7 +864,7 @@ test('an export neutralizes a formula in a clinic name and keeps the numbers as 
     PerformanceExport::write($stream, PerformanceExport::DAILY_HEADER, $rows);
     rewind($stream);
 
-    expect(stream_get_contents($stream))->toBe("Date,Clinic,Provider,\"Listing type\",\"Service lines\",Measure,Value\n2026-03-05,\"'=HYPERLINK(\"\"x\"\")\",,location,'+Cardiology,Calls,3\n");
+    expect(stream_get_contents($stream))->toBe("Date,Clinic,Provider,\"Listing type\",\"Service lines\",Measure,Value,Owner\n2026-03-05,\"'=HYPERLINK(\"\"x\"\")\",,location,'+Cardiology,Calls,3,\n");
 });
 
 test('a long export is written a row at a time', function (): void {
@@ -842,7 +975,7 @@ test('a user who sees one of two listings gets the coverage of that one, and the
     expect($dashboard['coverage']['current']['listings'])->toBe(2)
         ->and($dashboard['coverage']['current']['listingsCovered'])->toBe(1)
         ->and($export['notes'])->toBe([...$dashboard['coverage']['summary'], 'Days after 2026-03-13 are not final, so this file leaves them out.'])
-        ->and($export['rows'])->toBe([['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value']]);
+        ->and($export['rows'])->toBe([['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value', 'Owner']]);
 });
 
 test('an export with no rows still says what it covers, and a totals export does too', function (): void {
@@ -851,7 +984,7 @@ test('an export with no rows still says what it covers, and a totals export does
 
     expect($daily['rows'])->toHaveCount(1)
         ->and($daily['notes'][0])->toBe('This period (2026-03-01 to 2026-03-14): only 1 of 2 listings have every settled day. Figures are missing, not zero, for 2026-03-01, 2026-03-02, 2026-03-03, 2026-03-04, 2026-03-05 and 8 more days.')
-        ->and($totals['rows'])->toBe([['Date', 'Measure', 'Value']])
+        ->and($totals['rows'])->toBe([['Date', 'Owner', 'Measure', 'Value']])
         ->and($totals['notes'][0])->toBe('This period (2026-03-01 to 2026-03-14): every one of the 4 listings has every settled day.');
 });
 

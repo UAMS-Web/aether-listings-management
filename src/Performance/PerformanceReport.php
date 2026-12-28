@@ -17,10 +17,14 @@ use UAMSWeb\Aether\People\ListingsManagement\Storage\MetricStore;
  * @phpstan-type Choices list<array{value: string, label: string}>
  * @phpstan-type Period array{from: string, to: string, settledDays: int, listings: int, listingsCovered: int, gapDays: list<string>, complete: bool}
  * @phpstan-type Coverage array{current: Period, previous: ?Period, comparable: bool, summary: list<string>}
- * @phpstan-type Report array{coverage: Coverage, from: string, to: string, previousFrom: ?string, previousTo: ?string, finalThrough: string, provisionalDays: list<string>, listings: int, unread: int, measures: list<Measure>, clinics: Rollup, serviceLines: Rollup, locations: Rollup, options: array{clinics: Choices, providers: Choices, serviceLines: Choices}}
+ * @phpstan-type Report array{coverage: Coverage, from: string, to: string, previousFrom: ?string, previousTo: ?string, finalThrough: string, provisionalDays: list<string>, listings: int, unread: int, combined: bool, measureColumns: list<array{key: string, label: string}>, measures: list<Measure>, owners: Rollup, clinics: Rollup, serviceLines: Rollup, locations: Rollup, options: array{owners: Choices, clinics: Choices, providers: Choices, serviceLines: Choices}}
  *
  * The statistics the dashboard and the export show: each listing's figures summed over a range,
  * for the listings a user may see and the filters they chose.
+ *
+ * A total combines listings of one owner only. Where the listings chosen belong to more than one owner there is no
+ * total over all of them: `combined` is false, `measures` is empty, `owners` holds one total per owner, and every
+ * other rollup is split by owner, so a row never counts the listings of two owners.
  */
 final readonly class PerformanceReport
 {
@@ -101,6 +105,7 @@ final readonly class PerformanceReport
         }
 
         $coverage = $this->coverage($chosen, $days, $previousDays, $finalThrough);
+        $combined = count(array_unique(array_map(static fn (ListingInfo $listing): string => $listing->owner, $chosen))) <= 1;
 
         return [
             'coverage' => $coverage,
@@ -112,12 +117,16 @@ final readonly class PerformanceReport
             'provisionalDays' => self::where($days, static fn (string $day): bool => $day > $finalThrough),
             'listings' => count($chosen),
             'unread' => count(self::where($chosen, static fn (ListingInfo $listing): bool => $listing->readThrough === null)),
-            'measures' => $this->measures($chosen, $perListing, $days, $previousDays, $finalThrough),
-            'clinics' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->locationEntryId ?? '' => $listing->clinic]),
+            'combined' => $combined,
+            'measureColumns' => array_map(static fn (string $key, array $measure): array => ['key' => $key, 'label' => $measure['label']], array_keys(self::MEASURES), self::MEASURES),
+            // With more than one owner there is no total over them all, so no chart is drawn
+            'measures' => $combined ? $this->measures($chosen, $perListing, $days, $previousDays, $finalThrough) : [],
+            'owners' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->owner => $listing->ownerLabel === '' ? 'Listings' : $listing->ownerLabel], false),
+            'clinics' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->locationEntryId ?? '' => $listing->clinic], ! $combined),
             'serviceLines' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => $listing->serviceLines === []
                 ? [self::NO_LINE => 'No service line']
-                : array_combine($listing->serviceLines, $listing->serviceLines)),
-            'locations' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->listing => $listing->label()]),
+                : array_combine($listing->serviceLines, $listing->serviceLines), ! $combined),
+            'locations' => $this->rollup($chosen, $perListing, $days, $finalThrough, static fn (ListingInfo $listing): array => [$listing->listing => $listing->label()], ! $combined),
             'options' => self::options($visible),
         ];
     }
@@ -130,7 +139,7 @@ final readonly class PerformanceReport
      * @param  User  $user  Who is asking.
      * @param  PerformanceQuery  $query  The range and filters.
      * @param  DateTimeImmutable  $today  The current time.
-     * @return iterable<int, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: int}> Rows of day, clinic, provider, listing type, service lines, measure and value.
+     * @return iterable<int, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: int, 7: string}> Rows of day, clinic, provider, listing type, service lines, measure, value and owner.
      */
     public function rows(User $user, PerformanceQuery $query, DateTimeImmutable $today): iterable
     {
@@ -154,7 +163,7 @@ final readonly class PerformanceReport
 
                     foreach ($values as $day => $value) {
                         if ($day <= $finalThrough) {
-                            yield [$day, $listing->clinic, $listing->provider ?? '', $listing->isProvider() ? 'provider' : 'location', implode('; ', $listing->serviceLines), $measure['label'], $value];
+                            yield [$day, $listing->clinic, $listing->provider ?? '', $listing->isProvider() ? 'provider' : 'location', implode('; ', $listing->serviceLines), $measure['label'], $value, $listing->ownerLabel];
                         }
                     }
                 }
@@ -336,19 +345,23 @@ final readonly class PerformanceReport
     /**
      * Totals by group, each listing counted once in every group it belongs to.
      *
+     * Where the groups are split by owner, a group is one owner's listings in it, so no row adds the listings of two owners.
+     *
      * @param  list<ListingInfo>  $listings
      * @param  array<string, array<string, array<string, int>>>  $perListing
      * @param  list<string>  $days
      * @param  callable(ListingInfo): array<string, string>  $groups  Group id => name, per listing.
+     * @param  bool  $byOwner  Whether each group is split into one per owner.
      * @return Rollup
      */
-    private function rollup(array $listings, array $perListing, array $days, string $finalThrough, callable $groups): array
+    private function rollup(array $listings, array $perListing, array $days, string $finalThrough, callable $groups, bool $byOwner): array
     {
         $rows = [];
 
         foreach ($listings as $listing) {
             foreach ($groups($listing) as $id => $label) {
-                $id = (string) $id;
+                $id = $byOwner ? $listing->owner.'|'.$id : (string) $id;
+                $label = $byOwner && $listing->ownerLabel !== '' ? $label.' ('.$listing->ownerLabel.')' : $label;
                 $rows[$id] ??= ['id' => $id, 'label' => $label, 'listings' => 0, 'totals' => array_fill_keys(array_keys(self::MEASURES), 0)];
                 $rows[$id]['listings']++;
 
@@ -393,15 +406,18 @@ final readonly class PerformanceReport
      * What each filter offers: only entries the user may see.
      *
      * @param  list<ListingInfo>  $visible
-     * @return array{clinics: Choices, providers: Choices, serviceLines: Choices}
+     * @return array{owners: Choices, clinics: Choices, providers: Choices, serviceLines: Choices}
      */
     private static function options(array $visible): array
     {
+        $owners = [];
         $clinics = [];
         $providers = [];
         $lines = [];
 
         foreach ($visible as $listing) {
+            $owners[$listing->owner] = $listing->ownerLabel === '' ? 'Listings' : $listing->ownerLabel;
+
             if ($listing->locationEntryId !== null) {
                 $clinics[$listing->locationEntryId] = $listing->clinic;
             }
@@ -421,6 +437,6 @@ final readonly class PerformanceReport
             return array_map(static fn (string|int $value, string $label): array => ['value' => (string) $value, 'label' => $label], array_keys($options), $options);
         };
 
-        return ['clinics' => $shape($clinics), 'providers' => $shape($providers), 'serviceLines' => $shape($lines)];
+        return ['owners' => $shape($owners), 'clinics' => $shape($clinics), 'providers' => $shape($providers), 'serviceLines' => $shape($lines)];
     }
 }

@@ -7,6 +7,7 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Performance;
 use Illuminate\Support\Str;
 use Statamic\Entries\Entry;
 use Statamic\Facades\Entry as Entries;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ContentSettings;
 use UAMSWeb\Aether\People\ListingsManagement\Storage\Models\MetricSyncRecord;
@@ -18,8 +19,9 @@ final readonly class EntryListingDirectory implements ListingDirectory
 {
     /**
      * @param  ContentSettings  $content  Names the field that holds each entry's service lines.
+     * @param  Silos  $silos  Says which silo's account groups a listing is read under, which is its owner.
      */
-    public function __construct(private ContentSettings $content) {}
+    public function __construct(private ContentSettings $content, private Silos $silos) {}
 
     public function listings(): array
     {
@@ -32,6 +34,7 @@ final readonly class EntryListingDirectory implements ListingDirectory
                 'location' => self::entryId($row['location_entry_id'] ?? null),
                 'provider' => self::entryId($row['provider_entry_id'] ?? null),
                 'through' => self::entryId($row['read_through'] ?? null),
+                'account' => Values::str($row['account'] ?? null),
             ];
         }
 
@@ -62,10 +65,27 @@ final readonly class EntryListingDirectory implements ListingDirectory
                 $provider instanceof Entry ? Values::str($provider->get('title')) : null,
                 $source instanceof Entry ? $this->serviceLines($source, $titles) : [],
                 $row['through'],
+                ...$this->owner($row['account']),
             );
         }
 
         return $listings;
+    }
+
+    /**
+     * Who owns the listings read under an account group.
+     *
+     * A silo is one brand's pair of account groups, so both of its groups have the one owner. A group no silo claims, or
+     * more than one does, is its own owner, because nothing then says it shares one with another group.
+     *
+     * @return array{owner: string, ownerLabel: string}
+     */
+    private function owner(string $account): array
+    {
+        $silos = $this->silos->owners($account);
+        $owner = count($silos) === 1 ? $silos[0] : $account;
+
+        return ['owner' => $owner, 'ownerLabel' => $owner];
     }
 
     /**

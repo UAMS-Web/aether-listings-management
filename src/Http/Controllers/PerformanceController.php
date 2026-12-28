@@ -41,6 +41,7 @@ final class PerformanceController extends CpController
                 'provider' => $query->provider,
                 'service_line' => $query->serviceLine,
                 'type' => $query->type,
+                'owner' => $query->owner,
             ],
             'noServiceLine' => PerformanceReport::NO_LINE,
             'url' => cp_route('listings-management.performance'),

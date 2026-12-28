@@ -28,7 +28,10 @@ const report = (overrides = {}) => ({
     finalThrough: '2026-11-02',
     listings: 2,
     unread: 0,
-    options: { clinics: [{ value: 'c1', label: 'West Clinic' }], providers: [{ value: 'p1', label: 'Ann' }], serviceLines: [{ value: 's1', label: 'Cardiology' }] },
+    combined: true,
+    measureColumns: [{ key: 'search_impressions', label: 'Search impressions' }],
+    owners: [{ id: 'north', label: 'North Health', listings: 2, totals: { search_impressions: 12 } }],
+    options: { owners: [{ value: 'north', label: 'North Health' }], clinics: [{ value: 'c1', label: 'West Clinic' }], providers: [{ value: 'p1', label: 'Ann' }], serviceLines: [{ value: 's1', label: 'Cardiology' }] },
     measures: [measure()],
     clinics: [{ id: 'c1', label: 'West Clinic', listings: 2, totals: { search_impressions: 12 } }],
     serviceLines: [],
@@ -36,7 +39,7 @@ const report = (overrides = {}) => ({
     ...overrides,
 });
 
-const filters = (overrides = {}) => ({ from: '2026-11-01', to: '2026-11-03', compare: true, clinic: '', provider: '', service_line: '', type: '', ...overrides });
+const filters = (overrides = {}) => ({ from: '2026-11-01', to: '2026-11-03', compare: true, clinic: '', provider: '', service_line: '', type: '', owner: '', ...overrides });
 
 const page = (props = {}) =>
     mount(Performance, {
@@ -124,6 +127,34 @@ describe('the statistics page', () => {
         const unscoped = page({ unconfigured: true, report: null });
         expect(unscoped.get('[role="alert"]').text()).toContain('only super users');
         expect(unscoped.find('form').exists()).toBe(false);
+    });
+
+    it('draws no chart and says so where the listings belong to more than one owner', () => {
+        const wrapper = page({
+            report: report({
+                combined: false,
+                measures: [],
+                owners: [
+                    { id: 'north', label: 'North Health', listings: 1, totals: { search_impressions: 7 } },
+                    { id: 'south', label: 'South Health', listings: 1, totals: { search_impressions: 300 } },
+                ],
+                options: { owners: [{ value: 'north', label: 'North Health' }, { value: 'south', label: 'South Health' }], clinics: [], providers: [], serviceLines: [] },
+            }),
+        });
+
+        expect(wrapper.find('svg').exists()).toBe(false);
+        expect(wrapper.get('[role="alert"]').text()).toContain('more than one owner, so no figure adds them together');
+        expect(wrapper.text()).toContain('By owner');
+        expect(wrapper.text()).toContain('North Health');
+        expect(wrapper.text()).toContain('South Health');
+        // Never the 307 the two owners add up to
+        expect(wrapper.text()).not.toContain('307');
+        expect(wrapper.find('[aria-label="Owner"]').exists()).toBe(true);
+    });
+
+    it('offers an owner choice only where there is more than one, and requests it', () => {
+        expect(page().find('[aria-label="Owner"]').exists()).toBe(false);
+        expect(page().text()).toContain('all belong to one owner');
     });
 
     it('says when no listing matches a roll-up', () => {
