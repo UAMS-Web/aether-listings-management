@@ -13,6 +13,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\InMemoryCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
@@ -118,4 +119,42 @@ it('listens for no entry event where the sync is switched off', function (): voi
     foreach ([EntrySaved::class, EntryScheduleReached::class] as $event) {
         expect($listeners[$event] ?? [])->not->toContain(DispatchListingSync::class);
     }
+});
+
+it('takes the reason a site is not production from its settings', function (): void {
+    config()->set('aether-listings-management.production_host', '');
+
+    expect(app(Silos::class)->isProduction)->toBeFalse()
+        ->and(app(Silos::class)->notProduction)->toBe('BUSINESS_PROFILE_PRODUCTION_HOST is not set')
+        ->and(app(ProductionCheck::class)->reason)->toBe('BUSINESS_PROFILE_PRODUCTION_HOST is not set');
+});
+
+it('runs a live silo as a dry run for a copy that kept the URL, the host and the credentials', function (?string $marker, string $reason): void {
+    config()->set('aether-listings-management.production_marker', $marker === null ? '' : ($marker === '' ? sys_get_temp_dir().'/alm-no-such-marker' : ListingContent::marker($marker)));
+
+    expect(app(Silos::class)->mode('uams'))->toBe(Mode::DryRun)
+        ->and(app(Silos::class)->notProduction)->toBe($reason)
+        ->and(app(ProductionCheck::class)->fix)->toContain('put the line '.str_replace('\\', '/', base_path()).' in a file');
+})->with([
+    'with no marker set' => [null, 'BUSINESS_PROFILE_PRODUCTION_MARKER is not set'],
+    'with a marker file that is not there' => ['', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not exist or cannot be read'],
+    'with a marker that names another folder' => ['/home/another-site', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not name this folder'],
+]);
+
+it('runs a live silo as a dry run while the marker is inside the site\'s folder', function (): void {
+    $inside = base_path('alm-marker-'.bin2hex(random_bytes(4)));
+    file_put_contents($inside, base_path());
+    config()->set('aether-listings-management.production_marker', $inside);
+
+    try {
+        expect(app(Silos::class)->mode('uams'))->toBe(Mode::DryRun)
+            ->and(app(Silos::class)->notProduction)->toBe('the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site\'s folder');
+    } finally {
+        unlink($inside);
+    }
+});
+
+it('writes as live where the marker names the site\'s folder', function (): void {
+    expect(app(Silos::class)->mode('uams'))->toBe(Mode::Live)
+        ->and(app(Silos::class)->notProduction)->toBe('');
 });

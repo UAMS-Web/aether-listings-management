@@ -21,11 +21,13 @@ final readonly class Silos
      * @param  array<array-key, array{brand: ?string, title_brand?: string, location_prefix?: ?string, accounts: array{provider: string, location: string}}>  $silos  Silo name (an integer key when the name is numeric) => the brand it serves (null for the default brand), the brand its provider titles lead with, the prefix its location titles take (null for the default, empty for none) and its two account groups.
      * @param  array<array-key, string>  $modes  Silo name => configured mode; a silo with none is off.
      * @param  bool  $isProduction  Whether this is the production host.
+     * @param  string  $notProduction  Why it is not, as `ProductionCheck` words it; empty on production, and for a dry run that was asked for.
      */
     public function __construct(
         public array $silos,
         public array $modes,
         public bool $isProduction,
+        public string $notProduction = '',
     ) {}
 
     /**
@@ -133,6 +135,29 @@ final readonly class Silos
     public function mode(string $silo): Mode
     {
         return Mode::effective($this->modes[$silo] ?? null, $this->isProduction);
+    }
+
+    /**
+     * Why a silo set to live runs as a dry run here, in parentheses to end an outcome's reason with.
+     *
+     * @param  ?string  $silo  The silo name, or null for a location with no silo.
+     * @return string Empty where the silo runs in the mode it is set to.
+     */
+    public function capNote(?string $silo): string
+    {
+        return $silo !== null && $this->notProduction !== '' && ($this->modes[$silo] ?? null) === Mode::Live->value
+            ? ' ('.$this->notProduction.')'
+            : '';
+    }
+
+    /**
+     * Why any silo set to live runs as a dry run here.
+     *
+     * @return string Empty where every silo runs in the mode it is set to.
+     */
+    public function capReason(): string
+    {
+        return array_any(array_keys($this->silos), fn (int|string $silo): bool => $this->capNote((string) $silo) !== '') ? $this->notProduction : '';
     }
 
     /**

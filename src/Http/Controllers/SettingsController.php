@@ -13,6 +13,7 @@ use Statamic\Facades\CP\Toast;
 use Statamic\Http\Controllers\CP\CpController;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
@@ -26,7 +27,7 @@ final class SettingsController extends CpController
     /**
      * Show the silos as configured. Credentials are only said to be set or not.
      */
-    public function edit(Silos $silos, Credentials $credentials, ModeStore $modes): Response
+    public function edit(Silos $silos, Credentials $credentials, ModeStore $modes, ProductionCheck $production): Response
     {
         $rows = [];
 
@@ -45,6 +46,8 @@ final class SettingsController extends CpController
         return Inertia::render('listings-management::Settings', [
             'silos' => $rows,
             'production' => $silos->isProduction,
+            'notProduction' => $production->reason,
+            'productionFix' => $production->fix,
             'credentialsSet' => $credentials->isComplete(),
             'unreadable' => $modes->all() === null,
             'saveUrl' => cp_route('listings-management.settings.update'),

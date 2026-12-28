@@ -59,7 +59,7 @@ final readonly class WriteGate
             Mode::Live => WriteDecision::allow(),
             Mode::DryRun => WriteDecision::block($this->silos->isProduction
                 ? 'The silo '.$silo.' is a dry run, so '.$what.' is not sent to Google.'
-                : 'This is not the production host, so '.$what.' is not sent to Google for the silo '.$silo.'.'),
+                : 'This is not the production host'.($this->silos->notProduction === '' ? '' : ' ('.$this->silos->notProduction.')').', so '.$what.' is not sent to Google for the silo '.$silo.'.'),
             Mode::Off => WriteDecision::block('The silo '.$silo.' is off, so '.$what.' is not sent to Google.'),
         };
     }

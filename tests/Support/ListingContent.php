@@ -22,6 +22,19 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ProviderEligibility;
 final class ListingContent
 {
     /**
+     * Write a production marker file outside the site's folder, and give its path.
+     *
+     * @param  string  $content  What the file holds.
+     */
+    public static function marker(string $content): string
+    {
+        $path = sys_get_temp_dir().'/alm-marker-'.bin2hex(random_bytes(8));
+        file_put_contents($path, $content);
+
+        return $path;
+    }
+
+    /**
      * Set up a site with locations and providers, whose providers qualify by a toggle.
      */
     public static function site(): void
@@ -32,6 +45,7 @@ final class ListingContent
             'app.url' => 'https://sync.example.test',
             'cache.default' => 'array',
             'aether-listings-management.production_host' => 'sync.example.test',
+            'aether-listings-management.production_marker' => self::marker(base_path()),
             'aether-listings-management.credentials' => ['client_id' => 'id', 'client_secret' => 'secret', 'refresh_token' => 'refresh'],
             'aether-listings-management.modes' => ['uams' => 'live'],
             'aether-listings-management.silos' => [

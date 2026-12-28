@@ -192,3 +192,18 @@ it('schedules the closing daily at five, without overlap, once the credentials a
 
     expect($events[0]->filtersPass(app()))->toBeFalse();
 });
+
+it('names the reason before and in a dry run it did not ask for', function (): void {
+    config()->set('aether-listings-management.production_host', 'other.example.test');
+    $google = unpublishedJane(15);
+
+    [$status, $output] = orphansByHand();
+
+    expect($status)->toBe(0)
+        ->and($output)->toContain("A live silo runs as a dry run here: the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST.\n")
+        ->toContain("jane_west  dry-run  close  Dry run, no write made (the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST): unpublished for 14 days\n")
+        ->and($google->writes())->toBe([])
+        // Asked for, a dry run needs no reason, and a report closes nothing anywhere
+        ->and(orphansByHand(['--dry-run' => true])[1])->not->toContain('APP_URL')
+        ->and(orphansByHand(['--report' => true])[1])->not->toContain('APP_URL');
+});
