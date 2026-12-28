@@ -10,10 +10,10 @@ namespace UAMSWeb\Aether\People\ListingsManagement\Performance;
 final class PerformanceExport
 {
     /** The columns of an export of every day of every listing. */
-    public const array DAILY_HEADER = ['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value'];
+    public const array DAILY_HEADER = ['Date', 'Clinic', 'Provider', 'Listing type', 'Service lines', 'Measure', 'Value', 'Owner'];
 
-    /** The columns of an export of each day's total over the listings chosen. */
-    public const array ROLLUP_HEADER = ['Date', 'Measure', 'Value'];
+    /** The columns of an export of each day's total over the listings of each owner chosen. */
+    public const array ROLLUP_HEADER = ['Date', 'Owner', 'Measure', 'Value'];
 
     /**
      * A cell a spreadsheet would read as text however it begins.
@@ -61,28 +61,34 @@ final class PerformanceExport
     }
 
     /**
-     * The total of every day and measure over the listings the rows are of, oldest day first and each day's measures by name.
+     * The total of every day and measure over the listings of each owner, oldest day first, then by owner, then by measure.
      *
-     * @param  iterable<int, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: int}>  $rows  Rows of day, clinic, provider, listing type, service lines, measure and value.
-     * @return list<array{0: string, 1: string, 2: int}> Rows of day, measure and total.
+     * Listings of different owners are never added together: each owner has its own rows.
+     *
+     * @param  iterable<int, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string, 6: int, 7: string}>  $rows  Rows of day, clinic, provider, listing type, service lines, measure, value and owner.
+     * @return list<array{0: string, 1: string, 2: string, 3: int}> Rows of day, owner, measure and total.
      */
     public static function rollup(iterable $rows): array
     {
-        /** @var array<string, array<string, int>> $totals */
+        /** @var array<string, array<string, array<string, int>>> $totals */
         $totals = [];
 
         foreach ($rows as $row) {
-            $totals[$row[0]][$row[5]] = ($totals[$row[0]][$row[5]] ?? 0) + $row[6];
+            $totals[$row[0]][$row[7]][$row[5]] = ($totals[$row[0]][$row[7]][$row[5]] ?? 0) + $row[6];
         }
 
         ksort($totals);
         $rolled = [];
 
-        foreach ($totals as $day => $measures) {
-            ksort($measures);
+        foreach ($totals as $day => $owners) {
+            ksort($owners);
 
-            foreach ($measures as $measure => $total) {
-                $rolled[] = [$day, $measure, $total];
+            foreach ($owners as $owner => $measures) {
+                ksort($measures);
+
+                foreach ($measures as $measure => $total) {
+                    $rolled[] = [$day, (string) $owner, $measure, $total];
+                }
             }
         }
 

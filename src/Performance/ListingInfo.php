@@ -17,6 +17,8 @@ final readonly class ListingInfo
      * @param  ?string  $provider  The provider's name, for a provider's listing.
      * @param  list<string>  $serviceLines  The service lines of the provider for a provider's listing, otherwise of the location.
      * @param  ?string  $readThrough  The last day Google's figures were read to, `YYYY-MM-DD`, or null before the first read.
+     * @param  string  $owner  Who owns the listing: the silo whose account groups it is read under, else its account group. Totals combine listings of one owner only; empty for a listing whose owner is not known, which counts as one owner.
+     * @param  string  $ownerLabel  What a person calls the owner.
      */
     public function __construct(
         public string $listing,
@@ -26,6 +28,8 @@ final readonly class ListingInfo
         public ?string $provider,
         public array $serviceLines,
         public ?string $readThrough,
+        public string $owner = '',
+        public string $ownerLabel = '',
     ) {}
 
     /**

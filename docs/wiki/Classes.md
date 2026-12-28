@@ -129,10 +129,10 @@ See [Performance metrics](Performance-metrics.md#the-daily-metrics-run).
 | `Performance\MetricSync` | `plan()` marks every synced listing to be read, `read()` reads and stores a number of them, and `results()` says where each stands. |
 | `Performance\MetricPlan` | What a plan found. |
 | `Performance\SyncMetrics` | The queued job that carries the run on. |
-| `Performance\PerformanceReport` | `build()` gives the dashboard's charts, comparison and roll-ups for a range, filters and user, and `rows()` the daily rows an export holds. |
-| `Performance\PerformanceExport` | Writes statistics rows as CSV a row at a time: `write()` the header and rows to a stream, `rollup()` the totals of each day and measure, and `safe()` a cell so a spreadsheet reads it as text. |
+| `Performance\PerformanceReport` | `build()` gives the dashboard's charts, comparison and roll-ups for a range, filters and user, one total per owner and no combined total where the listings belong to more than one owner, and `rows()` the daily rows an export holds, each with its owner. |
+| `Performance\PerformanceExport` | Writes statistics rows as CSV a row at a time: `write()` the header and rows to a stream, `rollup()` the totals of each day, owner and measure, and `safe()` a cell so a spreadsheet reads it as text. |
 | `Performance\PerformanceQuery` | The range and filters a person chose, read from a request. |
-| `Performance\ListingDirectory`, `Performance\EntryListingDirectory`, `Performance\ListingInfo` | The synced listings with their entries, names and service lines. The add-on reads them from the entries; a site can bind its own directory. |
+| `Performance\ListingDirectory`, `Performance\EntryListingDirectory`, `Performance\ListingInfo` | The synced listings with their entries, names, service lines and owner (the silo whose account groups the listing is read under). The add-on reads them from the entries; a site can bind its own directory. |
 | `Import\SyncedListings` | The listings of every silo's account groups that the site matches to an entry. The review import uses it too. |
 
 `Http\Controllers\PerformanceController` is the Listings Statistics page. `Console\SyncPerformanceMetrics` is the `listings-management:sync-metrics` command. With performance on, the provider also binds `PerformanceGateway` and `MetricSync`, each only where the site has not.
