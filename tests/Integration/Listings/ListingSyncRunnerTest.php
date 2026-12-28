@@ -603,15 +603,13 @@ it('keeps each photo address once, and only addresses', function (): void {
 
 it('does not create a listing again after the cache is cleared while the first is not yet in the inventory', function (): void {
     ListingContent::entry('clinical_locations', 'west', ListingContent::address() + ['google_business_profile_has_wheelchair_accessible_entrance' => true]);
-    $google = ListingContent::google(static function (string $method, string $path): ?HttpResponse {
-        return match (true) {
-            $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
-            $path === '/v1/attributes' => FakeTransport::json(['attributeMetadata' => [['valueType' => 'BOOL', 'parent' => 'attributes/has_wheelchair_accessible_entrance']]]),
-            $path === '/v1/accounts/101/locations' && $method === 'POST' => FakeTransport::json(['name' => 'locations/9']),
-            $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => []]),
-            $method === 'GET' => FakeTransport::json(['attributes' => []]),
-            default => FakeTransport::json(['error' => ['message' => 'Per-minute limit']], 429),
-        };
+    $google = ListingContent::google(static fn (string $method, string $path): HttpResponse => match (true) {
+        $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+        $path === '/v1/attributes' => FakeTransport::json(['attributeMetadata' => [['valueType' => 'BOOL', 'parent' => 'attributes/has_wheelchair_accessible_entrance']]]),
+        $path === '/v1/accounts/101/locations' && $method === 'POST' => FakeTransport::json(['name' => 'locations/9']),
+        $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => []]),
+        $method === 'GET' => FakeTransport::json(['attributes' => []]),
+        default => FakeTransport::json(['error' => ['message' => 'Per-minute limit']], 429),
     });
     $run = static fn (): ?int => runListings('clinical_locations-west');
 
