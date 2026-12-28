@@ -47,6 +47,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\ReviewsController;
 use UAMSWeb\Aether\People\ListingsManagement\Http\Controllers\SettingsController;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\CacheCreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileActivityLog;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileListingRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileOrphanRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\HttpClientTransport;
@@ -57,6 +58,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\DispatchListingSync;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ModeStore;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanListings;
@@ -380,6 +382,7 @@ class ServiceProvider extends AddonServiceProvider
         });
 
         $this->app->bindIf(OrphanRecords::class, static fn (): OrphanRecords => new FileOrphanRecords(self::stateFile('orphans.json')));
+        $this->app->bindIf(ListingRecords::class, static fn (): ListingRecords => new FileListingRecords(self::stateFile('listings.json')));
         $this->app->bindIf(OrphanListings::class, static fn (Application $app): OrphanListings => new OrphanListings(
             $app->make(OrphanRecords::class),
             $app->make(ListingSyncEntries::class),

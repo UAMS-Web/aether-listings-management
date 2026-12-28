@@ -13,6 +13,9 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
+use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileListingRecords;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
@@ -24,11 +27,27 @@ use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
  *
  * @command  vendor/bin/pest tests/Integration/Listings/ListingSyncRunnerTest.php
  */
-covers(ListingSyncRunner::class, ListingSyncEntries::class);
+covers(ListingSyncRunner::class, ListingSyncEntries::class, FileListingRecords::class);
 
 beforeEach(function (): void {
     ListingContent::site();
 });
+
+/**
+ * @return array{listing?: string, awaiting_inventory?: bool}
+ */
+function keptListing(string $key): array
+{
+    return app(ListingRecords::class)->listing($key);
+}
+
+/**
+ * @return list<string>
+ */
+function keptPhotos(string $key): array
+{
+    return app(ListingRecords::class)->photos($key);
+}
 
 function runListings(string $id): ?int
 {
@@ -266,7 +285,7 @@ it('repairs a partial update after an editor restores the previously settled tit
     expect($run)->toThrow(RateLimitedException::class);
     expect($remote['title'])->toBe('Changed clinic title')
         // A listing that was already there is never waited for as a new one
-        ->and(Cache::get(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/9']);
+        ->and(keptListing(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/9']);
 
     $entry->set('title', $previous);
     $entry->set('google_business_profile_has_wheelchair_accessible_entrance', null);
@@ -308,7 +327,7 @@ it('remembers the photos sent to a listing', function (): void {
     runListings('clinical_locations-west');
     $sent = array_values(array_filter($google->writes(), static fn (array $request): bool => str_ends_with($request['url'], '/media')));
     expect($sent)->toHaveCount(1)
-        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe(['https://uamshealth.com/logo.png']);
+        ->and(keptPhotos('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe(['https://uamshealth.com/logo.png']);
 
     $entry->set('title', 'Changed');
     $entry->saveQuietly();
@@ -375,12 +394,12 @@ it('retries only the photo Google refused after accepting the first one', functi
 
     $key = 'gbp-listings:photos:'.hash('sha256', 'locations/1');
     expect(listingPhotoUploads($google, 'locations/1'))->toBe([$logo, $cover])
-        ->and(Cache::get($key))->toBe([$logo]);
+        ->and(keptPhotos($key))->toBe([$logo]);
 
     $reply->refuseCover = false;
     expect(runListings('clinical_locations-west'))->toBeNull()
         ->and(listingPhotoUploads($google, 'locations/1'))->toBe([$logo, $cover, $cover])
-        ->and(Cache::get($key))->toBe([$logo, $cover]);
+        ->and(keptPhotos($key))->toBe([$logo, $cover]);
 })->with(['refused' => 400, 'rate limited' => 429]);
 
 it('uploads a photo-only change and gives a replacement listing its own photo history', function (): void {
@@ -414,8 +433,8 @@ it('uploads a photo-only change and gives a replacement listing its own photo hi
     $listing = 'locations/2';
     app(ListingSyncRunner::class)->run('clinical_locations-west', recheck: true);
     expect(listingPhotoUploads($google, 'locations/2'))->toBe([$second, $cover])
-        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/2')))->toBe([$second, $cover])
-        ->and(Cache::get('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([$first, $cover, $second]);
+        ->and(keptPhotos('gbp-listings:photos:'.hash('sha256', 'locations/2')))->toBe([$second, $cover])
+        ->and(keptPhotos('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([$first, $cover, $second]);
 });
 
 it('sends no photos for a provider whose location entry is missing', function (): void {
@@ -459,8 +478,8 @@ it('keeps what a settled update sent, under the account and store code', functio
 
     expect(Cache::get(settledKey('accounts/101', 'west')))->toBe([
         'fingerprint' => hash('sha256', json_encode(['accounts/101', $item], JSON_THROW_ON_ERROR)),
-        'listing' => 'locations/1',
-    ])->and(Cache::has('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBeFalse();
+    ])->and(keptListing(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/1'])
+        ->and(keptPhotos('gbp-listings:photos:'.hash('sha256', 'locations/1')))->toBe([]);
 });
 
 it('writes the other listings of a provider when the first is in a silo that is off', function (): void {
@@ -579,5 +598,71 @@ it('keeps each photo address once, and only addresses', function (): void {
 
     runListings('clinical_locations-west');
 
-    expect(Cache::get($key))->toBe(['https://old.example.test/a.png', 'https://uamshealth.com/logo.png']);
+    expect(keptPhotos($key))->toBe(['https://old.example.test/a.png', 'https://uamshealth.com/logo.png']);
+});
+
+it('does not create a listing again after the cache is cleared while the first is not yet in the inventory', function (): void {
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address() + ['google_business_profile_has_wheelchair_accessible_entrance' => true]);
+    $google = ListingContent::google(static function (string $method, string $path): ?HttpResponse {
+        return match (true) {
+            $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+            $path === '/v1/attributes' => FakeTransport::json(['attributeMetadata' => [['valueType' => 'BOOL', 'parent' => 'attributes/has_wheelchair_accessible_entrance']]]),
+            $path === '/v1/accounts/101/locations' && $method === 'POST' => FakeTransport::json(['name' => 'locations/9']),
+            $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => []]),
+            $method === 'GET' => FakeTransport::json(['attributes' => []]),
+            default => FakeTransport::json(['error' => ['message' => 'Per-minute limit']], 429),
+        };
+    });
+    $run = static fn (): ?int => runListings('clinical_locations-west');
+
+    expect($run)->toThrow(RateLimitedException::class);
+    expect(ListingContent::sent($google, 'POST', '/locations'))->toHaveCount(1)
+        ->and(keptListing(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/9', 'awaiting_inventory' => true]);
+
+    Cache::flush();
+
+    expect($run)->toThrow(RateLimitedException::class);
+    expect(ListingContent::sent($google, 'POST', '/locations'))->toHaveCount(1);
+});
+
+it('does not send a photo again after the cache is cleared', function (): void {
+    config()->set('aether-listings-management.mapping.logo', 'https://uamshealth.com/logo.png');
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    $google = ListingContent::google(static fn (string $method, string $path): HttpResponse => match (true) {
+        $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+        str_ends_with($path, '/media') && $method === 'GET' => FakeTransport::json(['mediaItems' => []]),
+        str_ends_with($path, '/media') => FakeTransport::json(['name' => 'media/1']),
+        $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old']]]),
+        default => FakeTransport::json(['name' => 'locations/1', 'attributes' => []]),
+    });
+
+    runListings('clinical_locations-west');
+    Cache::flush();
+    runListings('clinical_locations-west');
+
+    expect(listingPhotoUploads($google, 'locations/1'))->toBe(['https://uamshealth.com/logo.png']);
+});
+
+it('takes over a record the cache holds and keeps it through a clear', function (): void {
+    $key = settledKey('accounts/101', 'west');
+    $photos = 'gbp-listings:photos:'.hash('sha256', 'locations/9');
+    Cache::forever($key, ['fingerprint' => 'earlier', 'listing' => 'locations/9', 'awaiting_inventory' => true]);
+    Cache::forever($photos, ['https://old.example.test/a.png']);
+
+    expect(keptListing($key))->toBe(['listing' => 'locations/9', 'awaiting_inventory' => true])
+        ->and(keptPhotos($photos))->toBe(['https://old.example.test/a.png']);
+
+    Cache::flush();
+
+    expect(keptListing($key))->toBe(['listing' => 'locations/9', 'awaiting_inventory' => true])
+        ->and(keptPhotos($photos))->toBe(['https://old.example.test/a.png']);
+});
+
+it('stops the run rather than treat unreadable records as empty', function (): void {
+    $path = Values::str(config('aether-listings-management.state_path'));
+    mkdir($path, 0777, true);
+    file_put_contents($path.'/listings.json', 'not json');
+
+    expect(static fn (): array => keptListing('gbp-listings:settled:x'))->toThrow(RuntimeException::class)
+        ->and(static fn (): array => keptPhotos('gbp-listings:photos:x'))->toThrow(RuntimeException::class);
 });

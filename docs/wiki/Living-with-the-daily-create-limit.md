@@ -10,6 +10,8 @@ Google counts listing creates per day in Pacific time and refuses the rest of th
 
 ## Keep the count between runs
 
+**The count does not have to survive a cache clear.** It paces creates under Google's own daily limit, and a clear can only let one day send up to the budget twice; Google's refusal then sets the pause again. What a clear must not lose is the name of a listing already created, which is what stops a second one being created, and the add-on keeps that in its state directory instead (see [Host setup checklist](Host-setup-checklist.md)).
+
 `Listings\ListingSyncRunner` uses the shared cache through `Laravel\CacheCreateQuotaStore` by default. This preserves the count and pause across runs. Code that builds `Sync` directly can pass the same store through `CreateQuota` to preserve its count:
 
 ```php

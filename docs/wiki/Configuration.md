@@ -26,7 +26,7 @@ No credential or account group identifier belongs in the file shipped with the a
 | `sync.enabled` | boolean | `BUSINESS_PROFILE_SYNC_ENABLED`, else `false` | Enables queueing on entry events, the sync pages, and the dashboard widget display. |
 | `sync.queue.connection`, `sync.queue.name` | connection and queue names | `BUSINESS_PROFILE_SYNC_QUEUE_CONNECTION` and `BUSINESS_PROFILE_SYNC_QUEUE`, else the application's defaults | The queue the add-on uses for listing sync jobs. |
 | `sync.per_minute` | positive whole number | `4` | The maximum number of jobs the queue-all action schedules per minute. |
-| `state_path` | directory | `storage/statamic/listings-management` | Persistent storage for saved modes and the activity log. |
+| `state_path` | directory | `storage/statamic/listings-management` | Persistent storage for saved modes, the activity log, and the listing names and sent photos. |
 | `reviews.enabled` | boolean | `BUSINESS_PROFILE_REVIEWS_ENABLED`, else `false` | Switches on review storage. See [Data retention](#data-retention). |
 | `reviews.approval` | boolean | `BUSINESS_PROFILE_REVIEWS_APPROVAL`, else `false` | Makes every reply take the [approval path](Review-replies.md#reply-approval). |
 | `reviews.queue.connection`, `reviews.queue.name` | connection and queue names | `BUSINESS_PROFILE_REVIEWS_QUEUE_CONNECTION` and `BUSINESS_PROFILE_REVIEWS_QUEUE`, else the application's defaults | Where a rate-limited review reply waits to be sent again. |
@@ -65,7 +65,7 @@ The widget appears when `sync.enabled` is on and the user has the `manage listin
 
 The widget makes no call to Google and does not refresh itself.
 
-The saved modes and the log are two files in `storage/statamic/listings-management`, or in the directory `state_path` names. A deploy has to keep that directory, and servers that do not share storage each keep their own: bind `Listings\ModeStore` and `Listings\ActivityLog` to keep them elsewhere. While the saved modes cannot be read, every silo is off. The web server, the queue worker and the scheduler all need to read and write that directory, as they do the rest of `storage`. A run that cannot reach Google at all leaves each of its listings in error.
+The saved modes, the log and the listing records are files in `storage/statamic/listings-management`, or in the directory `state_path` names. The listing records (`listings.json`) hold the name Google gave each listing the sync wrote, whether it is yet to appear in Google's inventory, and the photo addresses sent to it. A deploy has to keep that directory, and servers that do not share storage each keep their own: bind `Listings\ModeStore`, `Listings\ActivityLog` and `Listings\ListingRecords` to keep them elsewhere. While the saved modes cannot be read, every silo is off. The web server, the queue worker and the scheduler all need to read and write that directory, as they do the rest of `storage`. A run that cannot reach Google at all leaves each of its listings in error.
 
 `Listings\QueueAllListings::queue()` queues every published location and provider, spaced so that no more than `sync.per_minute` jobs (4 by default) start in a minute. Each of those jobs checks Google even where nothing changed here since the listing was last settled. It returns how many entries the pass covers, 0 with every silo off, or null where the queue connection keeps no jobs. An entry still waiting from an earlier pass is not queued again, and a save is queued as usual while a pass is waiting.
 
