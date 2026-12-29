@@ -129,7 +129,8 @@ Changing the limit takes a site-wide administrator permission, read as Statamic'
 - The days count from when a copy was first stored. Fetching it again does not restart the count.
 - A copy is one version of a review, told apart by when its author last changed it, or one metric value for a location, metric and day. A new reply, a changed reviewer name or photo, or a revised metric value updates the stored copy and keeps its date. A reply kept on a later edit of the review without being read again with it expires when the copy it came from would have.
 - A purged copy is not stored again while the limit is on, even when Google still returns it. The add-on keeps a one-way hash to recognize it. An edited review is a new copy and is stored.
-- Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. A longer window, or no limit, is the site owner's call.
+- Google's [Business Profile API policies](https://developers.google.com/my-business/content/policies) speak of 30 calendar days. The 30-day default rests on that content-storage text, as recorded in [UAMS-Web/aether-listings-management#169](https://github.com/UAMS-Web/aether-listings-management/issues/169), and the settings page says so beside the limit. A longer window, or no limit, is the site owner's call, made knowing that basis.
+- The export of the statistics page is for authorized UAMS staff analyzing the data for internal use, and a downloaded file is not to be passed outside UAMS. See [Performance metrics](Performance-metrics.md).
 
 Reviews are fetched by [the review import](Reviews.md#importing-existing-reviews), and metrics by [the metrics run](Performance-metrics.md#the-daily-metrics-run).
 
@@ -186,6 +187,7 @@ A silo is one brand's pair of Google account groups: one for provider listings a
 | `brand_query`, `brand` | `brand_organization_query`, `brand_organization` | The brand toggle and the brand chosen. |
 | `regular_hours`, `hours_variable` | `regular_hours`, `hours_variable_query` | See [Hours](Hours.md). |
 | `special_hours` | `special_hours` | See [Hours](Hours.md). |
+| `types`, `service_areas` | `location_types`, `service_areas` | The location's types, read for the `mobile-unit` term, and the grid of places a mobile unit serves (`name` and `place_id` per row). See [Service-area listings](Outcomes-and-actions.md#service-area-listings). |
 | `cover_photo`, `other_photos`, `wayfinding_photo` | `featured_image`, `gallery_image`, `wayfinding_image` | See [Photos](Photos.md). |
 | `photos_override`, `cover_photo_override`, `other_photos_override`, `wayfinding_photo_override` | `image_parent_override_query`, `featured_image_parent_override_query`, `gallery_image_parent_override_query`, `wayfinding_image_parent_override_query` | The toggles that let a child location use its own image instead of its parent's. |
 | `attributes` | four radio fields: `google_business_profile_has_wheelchair_accessible_entrance`, `..._has_wheelchair_accessible_restroom`, `..._has_restroom` and `..._requires_appointments` | Business Profile attributes `has_wheelchair_accessible_entrance`, `has_wheelchair_accessible_restroom`, `has_restroom` and `requires_appointments`, each answered true, false or not applicable. |

@@ -750,3 +750,130 @@ it('reads photos through the handles the configuration names', function (): void
     expect(Photo::urls($mapper->locationItem($location, mapperSilos())->photos))->toBe(['https://x.test/hero.jpg', 'https://x.test/m.jpg'])
         ->and(Photo::urls($mapper->providerItems(personEntry(['banner' => 'https://x.test/b.jpg']), [$location], mapperSilos())[0]->photos))->toBe(['https://x.test/b.jpg', 'https://x.test/d.jpg']);
 });
+
+/**
+ * A mobile unit that states variable hours, with two places and their IDs.
+ *
+ * @param  array<array-key, mixed>  $values  Value overrides.
+ */
+function mobileUnitEntry(array $values = []): EntryData
+{
+    return locationEntry('mobile-clinic', 'Mobile Clinic', array_replace([
+        'location_types' => ['mobile-unit'],
+        'hours_variable_query' => true,
+        'service_areas' => [
+            ['name' => 'Pulaski County', 'place_id' => 'place-1', 'place_id_checked' => '2026-12-20'],
+            ['name' => 'Saline County', 'place_id' => 'place-2', 'place_id_checked' => null],
+        ],
+    ], $values));
+}
+
+/**
+ * The places of an item's service area, each a name and an ID.
+ *
+ * @return array<array-key, mixed>
+ */
+function servicePlaces(SyncItem $item): array
+{
+    return Values::arr(Values::arr(Values::arr($item->fields['serviceArea'] ?? null)['places'] ?? null)['placeInfos'] ?? null);
+}
+
+it('sends a mobile unit with variable hours as a service-area listing: its places, each with its ID, and no address', function (): void {
+    $item = mapper()->locationItem(mobileUnitEntry(), mapperSilos());
+
+    expect($item->fields['serviceArea'])->toBe([
+        'businessType' => 'CUSTOMER_LOCATION_ONLY',
+        'regionCode' => 'US',
+        'places' => ['placeInfos' => [
+            ['placeName' => 'Pulaski County', 'placeId' => 'place-1'],
+            ['placeName' => 'Saline County', 'placeId' => 'place-2'],
+        ]],
+    ])
+        ->and($item->fields['storefrontAddress'])->toBe([])
+        ->and($item->skipReason)->toBeNull();
+});
+
+it('keeps the address of a mobile unit that states premises hours, and of a location without the term', function (array $values): void {
+    $item = mapper()->locationItem(mobileUnitEntry($values + ['regular_hours' => weekdayHours()]), mapperSilos());
+
+    expect($item->fields)->not->toHaveKey('serviceArea')
+        ->and($item->fields['storefrontAddress'])->toHaveKey('addressLines')
+        ->and($item->skipReason)->toBeNull();
+})->with([
+    'a mobile unit with premises hours' => [['hours_variable_query' => false]],
+    'variable hours without the term' => [['location_types' => ['clinic']]],
+    'variable hours with no types' => [['location_types' => null]],
+]);
+
+it('reads the mobile unit term as a slug, a taxonomy-qualified slug or one of several', function (mixed $types): void {
+    expect(mapper()->locationItem(mobileUnitEntry(['location_types' => $types]), mapperSilos())->fields)->toHaveKey('serviceArea');
+})->with([
+    'one slug' => ['mobile-unit'],
+    'a taxonomy-qualified slug' => [['location_types::mobile-unit']],
+    'among others' => [['clinic', 'mobile-unit']],
+]);
+
+it('skips a service-area location it cannot send whole, naming the reason, and sends no partial list', function (mixed $areas, string $reason): void {
+    $item = mapper()->locationItem(mobileUnitEntry(['service_areas' => $areas]), mapperSilos());
+
+    expect($item->skipReason)->toBe($reason)
+        ->and($item->fields)->not->toHaveKey('serviceArea');
+})->with([
+    'no places stored' => [[], 'Service area listing has no stored service areas'],
+    'no value stored' => [null, 'Service area listing has no stored service areas'],
+    'a place without an ID' => [[['name' => 'Pulaski County', 'place_id' => 'place-1'], ['name' => 'Saline County', 'place_id' => '']], 'Service area Saline County has no place ID'],
+    'a place with a blank ID' => [[['name' => 'Saline County', 'place_id' => '  ']], 'Service area Saline County has no place ID'],
+    'a place with no name' => [[['name' => '', 'place_id' => 'place-1']], 'Service area place place-1 has no name'],
+    'a place whose name is only white space' => [[['name' => '   ', 'place_id' => 'place-1']], 'Service area place place-1 has no name'],
+    'a nameless place without an ID' => [[['name' => '', 'place_id' => '']], 'Service area place has no name'],
+    'a place stored as plain text' => [['Pulaski County'], 'Service area Pulaski County has no place ID'],
+    'more places than Google takes' => [array_map(static fn (int $n): array => ['name' => 'Place '.$n, 'place_id' => 'id-'.$n], range(1, 21)), 'Service area listing has 21 service areas, over the 20 Google allows'],
+]);
+
+it('finds the mobile unit term after a type that is not text', function (): void {
+    $item = mapper()->locationItem(mobileUnitEntry(['location_types' => [7, null, 'mobile-unit']]), mapperSilos());
+
+    expect($item->skipReason)->toBeNull()
+        ->and($item->fields)->toHaveKey('serviceArea');
+});
+
+it('sends a place name and ID without the white space around them', function (): void {
+    $item = mapper()->locationItem(mobileUnitEntry(['service_areas' => [['name' => '  Pulaski County ', 'place_id' => ' place-1  ']]]), mapperSilos());
+
+    expect(servicePlaces($item))->toBe([['placeName' => 'Pulaski County', 'placeId' => 'place-1']]);
+});
+
+it('sends the most places Google takes', function (): void {
+    $areas = array_map(static fn (int $n): array => ['name' => 'Place '.$n, 'place_id' => 'id-'.$n], range(1, FieldMapper::MAX_SERVICE_AREAS));
+    $item = mapper()->locationItem(mobileUnitEntry(['service_areas' => $areas]), mapperSilos());
+
+    expect($item->skipReason)->toBeNull()
+        ->and(servicePlaces($item))->toHaveCount(20);
+});
+
+it('reads the types and places through the handles the configuration names', function (): void {
+    $location = mobileUnitEntry(['kinds' => ['mobile-unit'], 'location_types' => ['clinic'], 'where' => [['name' => 'Faulkner County', 'place_id' => 'place-3']], 'service_areas' => []]);
+
+    expect(servicePlaces(mapper(['types' => 'kinds', 'service_areas' => 'where'])->locationItem($location, mapperSilos())))->toBe([['placeName' => 'Faulkner County', 'placeId' => 'place-3']]);
+});
+
+it("excludes a mobile unit's providers, whatever its providers toggle says", function (array $values): void {
+    $items = mapper()->providerItems(personEntry(), [mobileUnitEntry($values)], mapperSilos());
+
+    expect($items[0]->excluded)->toBeTrue()
+        ->and($items[0]->fields)->not->toHaveKey('serviceArea');
+})->with([
+    'toggle off' => [['google_business_profile_exclude_providers_query' => false]],
+    'toggle on' => [['google_business_profile_exclude_providers_query' => true]],
+    'toggle never saved' => [[]],
+    'hybrid with premises hours' => [['hours_variable_query' => false]],
+    'term stored with its taxonomy' => [['location_types' => ['location_types::mobile-unit']]],
+]);
+
+it("leaves the providers of a location without the mobile unit term to the toggles, and ignores its parent's term", function (): void {
+    $clinic = locationEntry('west-clinic', 'West Clinic', ['location_types' => ['clinic']]);
+    $child = locationEntry('van-bay', 'Van Bay', parent: mobileUnitEntry());
+    $items = mapper()->providerItems(personEntry(), [$clinic, $child], mapperSilos());
+
+    expect(array_map(fn (SyncItem $item): bool => $item->excluded, $items))->toBe([false, false]);
+});

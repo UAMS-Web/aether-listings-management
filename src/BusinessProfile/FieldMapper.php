@@ -31,6 +31,12 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  *   first other photo when the provider has a wide portrait, and as the cover
  *   when not (UAMS-Web/uams-statamic#709, #129). A child location uses its
  *   parent's image of each kind unless it overrides that kind.
+ * - A location with the mobile unit term and variable hours is a service-area
+ *   listing: it sends its stored places, each with its place ID, and no
+ *   storefront address, and clears the address a listing already has. A
+ *   mobile unit with premises hours keeps its address. A service-area location
+ *   with no places, or a place without an ID, is skipped with the reason named,
+ *   never sent with a partial list (UAMS-Web/aether-listings-management#329).
  */
 final readonly class FieldMapper
 {
@@ -39,6 +45,12 @@ final readonly class FieldMapper
 
     /** The most additional categories a listing is given, after its primary category. */
     public const int MAX_ADDITIONAL_CATEGORIES = 9;
+
+    /** The type term that marks a location as a mobile unit. */
+    public const string MOBILE_UNIT_TERM = 'mobile-unit';
+
+    /** The most service areas Google takes on one listing. */
+    public const int MAX_SERVICE_AREAS = 20;
 
     /**
      * @param  array<array-key, mixed>  $config  The add-on's `mapping` setting: `location` and `provider` handles, `default_categories`, `tracking` and `logo`.
@@ -124,6 +136,17 @@ final readonly class FieldMapper
         $lines = [$location->text($handles['street'] ?? null), $location->text($handles['facility'] ?? null), $location->text($handles['facility_level'] ?? null), $location->text($handles['suite'] ?? null)];
         $fields += $this->placeFields($location, $lines, $handles);
 
+        // A mobile unit without premises hours sends its places and no address
+        $skipReason = null;
+        if ($this->isServiceAreaListing($location, $handles)) {
+            $serviceArea = $this->serviceArea($location, $handles);
+            $skipReason = $serviceArea['skip'];
+
+            // An empty address is a statement: it clears the one a listing already has, and a create sends none
+            $fields['storefrontAddress'] = [];
+            $fields += $serviceArea['fields'];
+        }
+
         $description = $this->description($source, $handles['description'] ?? null);
         if ($description !== '') {
             $fields['profile'] = ['description' => $description];
@@ -140,6 +163,7 @@ final readonly class FieldMapper
             $this->attributes($source),
             $unresolved,
             $this->locationPhotos($location),
+            skipReason: $skipReason,
         );
     }
 
@@ -202,11 +226,19 @@ final readonly class FieldMapper
         return $location->isOn($handle) || $location->parent?->isOn($handle) === true;
     }
 
-    /** Whether the provider or this location excludes the provider listing. */
+    /**
+     * Whether the provider or this location excludes the provider listing.
+     *
+     * A mobile unit's providers are always excluded, so a provider listing never
+     * carries a vehicle's address; for any other location the toggles decide.
+     */
     public function providerExcluded(EntryData $person, EntryData $location): bool
     {
+        $handles = $this->handles('location');
+
         return $person->isOn($this->handles('provider')['exclude'] ?? null)
-            || $location->isOn($this->handles('location')['exclude_providers'] ?? null);
+            || $location->isOn($handles['exclude_providers'] ?? null)
+            || $this->hasMobileUnitTerm($location, $handles);
     }
 
     /**
@@ -275,6 +307,96 @@ final readonly class FieldMapper
         }
 
         return $fields;
+    }
+
+    /**
+     * Whether a location is a service-area listing: a mobile unit with variable hours.
+     *
+     * A mobile unit that states premises hours is a hybrid and keeps its storefront
+     * address, so the term alone does not make it one. The location's own types are
+     * read, never its parent's.
+     *
+     * @param  EntryData  $location  The location.
+     * @param  array<array-key, mixed>  $handles  The location handles.
+     */
+    private function isServiceAreaListing(EntryData $location, array $handles): bool
+    {
+        return $location->isOn($handles['hours_variable'] ?? null) && $this->hasMobileUnitTerm($location, $handles);
+    }
+
+    /**
+     * Whether a location carries the mobile unit type term.
+     *
+     * The location's own types are read, never its parent's.
+     *
+     * @param  EntryData  $location  The location.
+     * @param  array<array-key, mixed>  $handles  The location handles.
+     */
+    private function hasMobileUnitTerm(EntryData $location, array $handles): bool
+    {
+        $types = $location->get($handles['types'] ?? null);
+
+        foreach (is_array($types) ? $types : [$types] as $term) {
+            if (! is_string($term)) {
+                continue;
+            }
+
+            // A term can be stored as its slug or as `taxonomy::slug`
+            $parts = explode('::', $term);
+
+            if (end($parts) === self::MOBILE_UNIT_TERM) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The service area a mobile unit sends, or why it cannot be sent.
+     *
+     * Google requires a name and a place ID for every place, so a list with any
+     * row missing either is never sent in part.
+     *
+     * @param  EntryData  $location  The service-area location.
+     * @param  array<array-key, mixed>  $handles  The location handles.
+     * @return array{fields: array<string, mixed>, skip: ?string}
+     */
+    private function serviceArea(EntryData $location, array $handles): array
+    {
+        $rows = Values::arr($location->get($handles['service_areas'] ?? null));
+
+        if ($rows === []) {
+            return ['fields' => [], 'skip' => 'Service area listing has no stored service areas'];
+        }
+
+        if (count($rows) > self::MAX_SERVICE_AREAS) {
+            return ['fields' => [], 'skip' => 'Service area listing has '.count($rows).' service areas, over the '.self::MAX_SERVICE_AREAS.' Google allows'];
+        }
+
+        $places = [];
+
+        foreach ($rows as $row) {
+            // A place stored before IDs were kept is a bare name
+            $parts = is_string($row) ? ['name' => $row] : Values::arr($row);
+            $name = trim(Values::str($parts['name'] ?? null));
+            $id = trim(Values::str($parts['place_id'] ?? null));
+
+            if ($name === '') {
+                return ['fields' => [], 'skip' => 'Service area place '.($id === '' ? '' : $id.' ').'has no name'];
+            }
+
+            if ($id === '') {
+                return ['fields' => [], 'skip' => 'Service area '.$name.' has no place ID'];
+            }
+
+            $places[] = ['placeName' => $name, 'placeId' => $id];
+        }
+
+        return [
+            'fields' => ['serviceArea' => ['businessType' => 'CUSTOMER_LOCATION_ONLY', 'regionCode' => 'US', 'places' => ['placeInfos' => $places]]],
+            'skip' => null,
+        ];
     }
 
     /**

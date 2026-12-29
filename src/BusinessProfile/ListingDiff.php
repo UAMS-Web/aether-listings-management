@@ -18,7 +18,7 @@ use DateTimeImmutable;
 final class ListingDiff
 {
     /** The Business Profile fields the sync owns, in the order an update mask names them. */
-    public const array OWNED_FIELDS = ['title', 'storefrontAddress', 'latlng', 'phoneNumbers', 'websiteUri', 'categories', 'profile', 'regularHours', 'specialHours'];
+    public const array OWNED_FIELDS = ['title', 'storefrontAddress', 'serviceArea', 'latlng', 'phoneNumbers', 'websiteUri', 'categories', 'profile', 'regularHours', 'specialHours'];
 
     /**
      * Owned fields a create sends and an update never does.
@@ -106,9 +106,15 @@ final class ListingDiff
             return null;
         }
 
+        // An empty address is the statement that a listing has none, the same as a listing with none
+        if ($field === 'storefrontAddress' && $value === []) {
+            return null;
+        }
+
         $parts = Values::arr($value);
 
         return match ($field) {
+            'serviceArea' => self::normalizeServiceArea($parts),
             'title' => is_string($value) ? self::collapseWhitespace($value) : $value,
             'phoneNumbers' => ['primaryPhone' => self::normalizePhone(Values::str($parts['primaryPhone'] ?? null))],
             // The parts the content states, trimmed; the region and language codes are Google's defaults
@@ -123,6 +129,29 @@ final class ListingDiff
             'regularHours' => self::normalizeHours($parts),
             default => is_string($value) ? trim($value) : $value,
         };
+    }
+
+    /**
+     * A service area as its business type and its places, each a place ID and a name, in a fixed order.
+     *
+     * The region code is needed to write a service area and is not compared, so
+     * a listing Google returns without one is not a change.
+     *
+     * @param  array<array-key, mixed>  $area  A `serviceArea` field.
+     * @return array{businessType: string, places: list<array{string, string}>}
+     */
+    private static function normalizeServiceArea(array $area): array
+    {
+        $places = [];
+
+        foreach (Values::arr(Values::arr($area['places'] ?? null)['placeInfos'] ?? null) as $info) {
+            $info = Values::arr($info);
+            $places[] = [trim(Values::str($info['placeId'] ?? null)), trim(Values::str($info['placeName'] ?? null))];
+        }
+
+        sort($places);
+
+        return ['businessType' => trim(Values::str($area['businessType'] ?? null)), 'places' => $places];
     }
 
     /**

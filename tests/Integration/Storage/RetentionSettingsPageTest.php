@@ -50,6 +50,12 @@ it('shows the settings page', function (): void {
         ->assertSee('retention_days');
 });
 
+it('states on the page what the 30-day default rests on', function (): void {
+    $this->get(settingsUrl('edit'))
+        ->assertOk()
+        ->assertSee('rests on the content-storage text of the Google Business Profile API policies', false);
+});
+
 it('applies the limit saved on the page', function (array $submitted, ?int $days): void {
     $this->patchJson(settingsUrl('update'), $submitted)->assertOk();
 
