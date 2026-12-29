@@ -15,6 +15,10 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
  * that every worker shares and that is not cleared on each deploy, or the day's
  * count starts again. The database and Redis stores add one atomically. The file
  * store does not, so there two runs that overlap can count one create for two.
+ *
+ * A cache clear resets the count and the pause. That is accepted: the count only paces creates under Google's own
+ * limit, and a refusal sets the pause again. What stops a duplicate create is the listing's name, which the sync
+ * keeps in `ListingRecords`, not here.
  */
 final readonly class CacheCreateQuotaStore implements CreateQuotaStore
 {

@@ -28,7 +28,7 @@ A child location uses its parent's image of each kind unless it overrides that k
 
 ## Photo history
 
-The add-on keeps the addresses from `photos_sent` in the shared cache by Google listing resource name. This includes photos accepted before a later photo fails. The runner uses the same history for queued jobs and manual runs. Keep the cache across deployments so the next run can skip addresses already sent.
+The add-on keeps the addresses from `photos_sent` by Google listing resource name, in the `listings.json` file of the state directory, so `php artisan cache:clear` does not reach them. This includes photos accepted before a later photo fails. The runner uses the same history for queued jobs and manual runs. A history an earlier version left in the cache is taken over the first time the listing is run. Keep the state directory across deployments so the next run can skip addresses already sent.
 
 ## Failures
 

@@ -10,6 +10,7 @@ use Statamic\Structures\CollectionTree;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\Console\SyncListings;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
@@ -124,9 +125,12 @@ it('writes live, runs a listing once however often it is asked for, and keeps th
         ->and(substr_count($output, 'jane_west  '))->toBe(1)
         ->and(substr_count($output, 'jane_east  '))->toBe(1)
         ->and(ListingContent::sent($google, 'PATCH', '/locations/2'))->toHaveCount(1)
-        ->and(Cache::get(handKey('accounts/102', 'jane_west')))->toBe(['fingerprint' => 'before', 'listing' => 'locations/2'])
+        // The fingerprint stays in the cache and the listing's name in the records that outlive a cache clear
+        ->and(Cache::get(handKey('accounts/102', 'jane_west')))->toBe(['fingerprint' => 'before'])
+        ->and(app(ListingRecords::class)->listing(handKey('accounts/102', 'jane_west')))->toBe(['listing' => 'locations/2'])
         // The new listing's name is kept, so nothing creates it twice
-        ->and(Cache::get(handKey('accounts/102', 'jane_east')))->toBe(['listing' => 'locations/100']);
+        ->and(Cache::has(handKey('accounts/102', 'jane_east')))->toBeFalse()
+        ->and(app(ListingRecords::class)->listing(handKey('accounts/102', 'jane_east')))->toBe(['listing' => 'locations/100']);
 });
 
 it("covers a parent location's child locations and their providers, each listing once", function (array $ids): void {
@@ -274,5 +278,6 @@ it('keeps only the fingerprint and the name for a listing now visible', function
 
     syncByHand(['entries' => ['clinical_locations-west']]);
 
-    expect(Cache::get(handKey('accounts/101', 'west')))->toBe(['fingerprint' => 'before', 'listing' => 'locations/1']);
+    expect(Cache::get(handKey('accounts/101', 'west')))->toBe(['fingerprint' => 'before'])
+        ->and(app(ListingRecords::class)->listing(handKey('accounts/101', 'west')))->toBe(['listing' => 'locations/1']);
 });
