@@ -459,7 +459,13 @@ test('listings of two owners are never totalled together', function (): void {
         ->and(statsCalls($report['owners']))->toBe(['North Health' => 7, 'South Health' => 300])
         ->and(statsCalls($report['clinics']))->toBe(['East Clinic (South Health)' => 300, 'West Clinic (North Health)' => 7])
         ->and(statsCalls($report['locations']))->toBe(['Ann Lee at West Clinic (North Health)' => 4, 'Bo Kim at East Clinic (South Health)' => 100, 'East Clinic (South Health)' => 200, 'West Clinic (North Health)' => 3])
-        ->and(array_column($report['measureColumns'], 'key'))->toBe(['impressions', 'website', 'calls', 'directions', 'bookings'])
+        ->and($report['measureColumns'])->toBe([
+            ['key' => 'impressions', 'label' => 'Listing impressions'],
+            ['key' => 'website', 'label' => 'Website clicks'],
+            ['key' => 'calls', 'label' => 'Calls'],
+            ['key' => 'directions', 'label' => 'Direction requests'],
+            ['key' => 'bookings', 'label' => 'Bookings'],
+        ])
         ->and(array_map(static fn (array $row): int => $row['listings'], $report['owners']))->toBe([2, 2])
         ->and(array_column($report['options']['owners'], 'label'))->toBe(['North Health', 'South Health']);
 
@@ -472,7 +478,9 @@ test('a service line shared by two owners is one row for each, never one for bot
     $report = statsReport(statsOwnedListings(), statsOwnedFigures())->build(statsSuper(), statsQuery(compare: false), $this->now);
 
     // Oncology is on the west clinic's listing (north) and the east clinic's (south)
-    expect(statsCalls($report['serviceLines']))->toBe(['Cardiology (North Health)' => 7, 'No service line (South Health)' => 100, 'Oncology (North Health)' => 3, 'Oncology (South Health)' => 200]);
+    expect(statsCalls($report['serviceLines']))->toBe(['Cardiology (North Health)' => 7, 'No service line (South Health)' => 100, 'Oncology (North Health)' => 3, 'Oncology (South Health)' => 200])
+        // The bar keeps one owner's group apart from another's of the same name
+        ->and(array_column($report['serviceLines'], 'id'))->toContain('north|Oncology', 'south|Oncology');
 });
 
 test('choosing one owner gives it a chart of its own listings only', function (): void {
@@ -490,7 +498,9 @@ test('listings with no owner known count as one owner', function (): void {
 
     expect($report['combined'])->toBeTrue()
         ->and(statsMeasure($report, 'calls')['total'])->toBe(307)
-        ->and(statsCalls($report['owners']))->toBe(['Listings' => 307]);
+        ->and(statsCalls($report['owners']))->toBe(['Listings' => 307])
+        // No owner to name, so no row carries an empty one
+        ->and(array_keys(statsCalls($report['clinics'])))->toBe(['East Clinic', 'West Clinic']);
 });
 
 test('the owner is read from the request and kept in the query', function (): void {
@@ -795,6 +805,16 @@ test('an export with the totals option gives one row per day and measure', funct
     ]);
 
     expect($rows)->toBe([['Date', 'Owner', 'Measure', 'Value'], ['2026-03-02', '', 'Calls', '5'], ['2026-03-05', '', 'Calls', '7'], ['2026-03-05', '', 'Website clicks', '1']]);
+});
+
+test('the totals list the owners of a day in order, each by its name as text', function (): void {
+    $row = static fn (string $owner): array => ['2026-03-05', 'Clinic', '', 'location', '', 'Calls', 1, $owner];
+
+    expect(PerformanceExport::rollup([$row('South Health'), $row('12'), $row('North Health')]))->toBe([
+        ['2026-03-05', '12', 'Calls', 1],
+        ['2026-03-05', 'North Health', 'Calls', 1],
+        ['2026-03-05', 'South Health', 'Calls', 1],
+    ]);
 });
 
 test('an export is named for its range, and for its totals', function (): void {
