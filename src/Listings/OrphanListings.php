@@ -156,7 +156,7 @@ final readonly class OrphanListings
                 $this->markClosed($code, $now);
                 $step = new SyncStep($item, $mode, new Outcome($item, $mode, Action::Close, 'Already closed on Google', listingName: $name), null, false);
             } elseif ($mode !== Mode::Live) {
-                $step = new SyncStep($item, $mode, new Outcome($item, $mode, Action::Close, 'Dry run, no write made: '.$row['cause'].' for '.self::DAYS.' days', listingName: $name), null, false);
+                $step = new SyncStep($item, $mode, new Outcome($item, $mode, Action::Close, 'Dry run, no write made'.$silos->capNote($row['silo']).': '.$row['cause'].' for '.self::DAYS.' days', listingName: $name), null, false);
             } else {
                 $step = $this->closeOne($item, $mode, $name, $row['cause'], $now, $closer);
             }

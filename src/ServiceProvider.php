@@ -23,8 +23,8 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Credentials;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\FieldMapper;
-use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\PerformanceGateway;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ReviewsGateway;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
@@ -335,14 +335,27 @@ class ServiceProvider extends AddonServiceProvider
             return new FileActivityLog(self::stateFile('activity.json'), [$credentials->clientId, $credentials->clientSecret, $credentials->refreshToken]);
         });
 
+        $this->app->bindIf(ProductionCheck::class, static function (): ProductionCheck {
+            $marker = Values::str(config('aether-listings-management.production_marker'));
+            // Read here and never in the configuration file, which a cached configuration would freeze. A file that is
+            // missing or cannot be read is null, which the check words as a reason
+            $content = is_file($marker) ? file_get_contents($marker) : false;
+
+            return ProductionCheck::of(
+                Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
+                Values::str(config('aether-listings-management.production_host')),
+                base_path(),
+                $marker,
+                $content === false ? null : $content,
+            );
+        });
+
         $this->app->bindIf(Silos::class, static function (Application $app): Silos {
+            $production = $app->make(ProductionCheck::class);
             $silos = Silos::fromConfig(
                 config('aether-listings-management.silos'),
                 config('aether-listings-management.modes'),
-                Mode::isProductionHost(
-                    Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
-                    Values::str(config('aether-listings-management.production_host')),
-                ),
+                $production->passes(),
             );
             $saved = $app->make(ModeStore::class)->all();
 
@@ -351,7 +364,7 @@ class ServiceProvider extends AddonServiceProvider
                 Log::error('Saved listing sync modes could not be read, so every silo is off.');
             }
 
-            return new Silos($silos->silos, $saved === null ? [] : array_replace($silos->modes, $saved), $silos->isProduction);
+            return new Silos($silos->silos, $saved === null ? [] : array_replace($silos->modes, $saved), $silos->isProduction, $production->reason);
         });
 
         $this->app->bindIf(ProviderEligibility::class, EveryProviderQualifies::class);

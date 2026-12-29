@@ -14,6 +14,7 @@ use Statamic\Facades\Entry as Entries;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
@@ -32,11 +33,12 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SyncStep;
 final class SyncListings extends Command
 {
     use RunsInPlease;
+    use WarnsOffProduction;
 
     /** The seconds the run holds the sync lock, should it be killed before releasing it. */
     public const int LOCK_SECONDS = 3600;
 
-    public function handle(ListingSyncRunner $runner, ListingSyncEntries $listings, Silos $silos): int
+    public function handle(ListingSyncRunner $runner, ListingSyncEntries $listings, Silos $silos, ProductionCheck $production): int
     {
         $ids = Values::arr($this->argument('entries'));
 
@@ -87,6 +89,10 @@ final class SyncListings extends Command
         }
 
         try {
+            if ($this->option('dry-run') !== true) {
+                $this->warnOffProduction($silos, $production);
+            }
+
             // Off the production host every live silo is a dry run, which is what a dry run asks for
             $steps = $runner->byHand($entries, $this->option('dry-run') ? new Silos($silos->silos, $silos->modes, false) : $silos, $silo);
             $failed = $this->report($steps) || $failed;

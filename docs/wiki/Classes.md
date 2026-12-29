@@ -11,7 +11,7 @@ Nothing in them reads Laravel's configuration or touches the network by itself: 
 | `ApiException` | A failed Google call. The message carries the HTTP status and Google's message only. |
 | `RateLimitedException` | A subclass of `ApiException` for HTTP 429, 500, 502, 503 or 504. Its `daily` property is true when Google refused creates for the rest of the day. |
 | `Silos` | The silos and their modes, read from configuration with `Silos::fromConfig()`. Answers which silo serves a brand, which account group holds a kind, which silo owns a group, and the mode a silo actually runs in. |
-| `Mode` | `off`, `dry-run` or `live`. `Mode::effective()` caps a live silo at a dry run off production, and `Mode::isProductionHost()` compares the current host with `production_host`. |
+| `Mode` | `off`, `dry-run` or `live`. `Mode::effective()` caps a live silo at a dry run off production, and `Mode::isProductionHost()` compares the current host with `production_host`. `ProductionCheck` adds the marker file and says why a run is not production; `Silos`, the commands, the Listings Sync page and the dashboard widget name that reason where a live silo runs as a dry run. |
 | `Kind` | `provider` or `location`. |
 | `EntryData` | One entry's values as plain data for the mapper: slug, title, absolute URL, field values and a child location's parent. |
 | `FieldMapper` | Turns entries into `SyncItem`s. See [Listing fields](Listing-fields.md). |

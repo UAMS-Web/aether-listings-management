@@ -14,6 +14,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ApiException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingCloser;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingIndex;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ActivityLog;
@@ -31,6 +32,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\OrphanRecords;
 final class OrphanListingsCommand extends Command
 {
     use RunsInPlease;
+    use WarnsOffProduction;
 
     /**
      * The seconds the run holds the sync lock, should it be killed before releasing it.
@@ -40,7 +42,7 @@ final class OrphanListingsCommand extends Command
     // @pest-mutate-ignore: DecrementInteger, IncrementInteger
     public const int LOCK_SECONDS = 3600;
 
-    public function handle(OrphanListings $orphans, OrphanRecords $records, Client $google, Silos $silos, ListingCloser $closer, ActivityLog $log): int
+    public function handle(OrphanListings $orphans, OrphanRecords $records, Client $google, Silos $silos, ProductionCheck $production, ListingCloser $closer, ActivityLog $log): int
     {
         if (! $records->readable()) {
             $this->error('The orphan records could not be read, so nothing was checked.');
@@ -64,6 +66,10 @@ final class OrphanListingsCommand extends Command
 
             if ($this->option('report') === true) {
                 return self::SUCCESS;
+            }
+
+            if ($this->option('dry-run') !== true) {
+                $this->warnOffProduction($silos, $production);
             }
 
             // Off the production host every live silo is a dry run, which is what a dry run asks for

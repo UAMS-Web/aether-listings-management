@@ -31,6 +31,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Kind;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Outcome;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Transport;
@@ -78,6 +79,7 @@ beforeEach(function (): void {
 /**
  * @return array{
  *     status: array{state: string, label: string, detail: string},
+ *     productionFix: string,
  *     quota: array{today: int, budget: int, resets: string, days: list<array{day: string, created: int}>},
  *     queue: ?array<array-key, mixed>,
  *     outcomes: array<string, int>,
@@ -139,7 +141,7 @@ it('puts the widget on the dashboard for a user with the permission, asking Goog
 
     expect($component['name'] ?? null)->toBe('listings-management-sync-widget')
         ->and([$props['settingsUrl'], $props['logUrl']])->toBe([cp_route('listings-management.settings'), cp_route('listings-management.activity')])
-        ->and(array_keys($props))->toBe(['status', 'quota', 'queue', 'outcomes', 'unreadable', 'settingsUrl', 'logUrl'])
+        ->and(array_keys($props))->toBe(['status', 'productionFix', 'quota', 'queue', 'outcomes', 'unreadable', 'settingsUrl', 'logUrl'])
         ->and($google->requests)->toBe([]);
 });
 
@@ -164,6 +166,10 @@ it('picks one status', function (Closure $set, string $state, string $label, str
     'a job being run' => [static fn () => widgetJob(0, reserved: now()->getTimestamp()), 'running', 'Running'],
     'every silo off, with nothing queued' => [static fn () => app(ModeStore::class)->save(['uams' => 'off', 'partner' => 'off']), 'off', 'Off'],
     'no silo live' => [static fn () => app(ModeStore::class)->save(['uams' => 'dry-run']), 'dry-run', 'Dry run'],
+    'a live silo off production' => [
+        static fn () => config()->set('aether-listings-management.production_host', ''),
+        'dry-run', 'Dry run', 'BUSINESS_PROFILE_PRODUCTION_HOST is not set',
+    ],
     'a refused run' => [static fn () => app(SyncBackoff::class)->record(now()->getTimestamp() + 60), 'backed-off', 'Backed off until Mar 10, 12:01 PM CDT'],
     'a wait that ends now' => [static fn () => Cache::put('gbp-listings:backed-off-until', now()->getTimestamp()), 'idle', 'Idle'],
     'a queue that cannot be read' => [static fn () => Schema::drop('jobs'), 'idle', 'Idle'],
@@ -171,6 +177,18 @@ it('picks one status', function (Closure $set, string $state, string $label, str
         static fn () => app(CreateQuotaStore::class)->pauseUntil(CreateQuota::nextReset(now()->getTimestamp())),
         'paused', 'Creates paused until Mar 11, 2:00 AM CDT (resets at Pacific midnight)', '14 hours left',
     ],
+]);
+
+it('gives the line to set only where a silo set to live is held back', function (string $mode, bool $held): void {
+    config()->set('aether-listings-management.modes.uams', $mode);
+    // The host is right and the marker is not set, as on a live site just updated
+    config()->set('aether-listings-management.production_marker', '');
+
+    expect(app(ProductionCheck::class)->fix)->not->toBe('')
+        ->and(widgetData()['productionFix'])->toBe($held ? app(ProductionCheck::class)->fix : '');
+})->with([
+    'a live silo' => ['live', true],
+    'a silo asked to run dry' => ['dry-run', false],
 ]);
 
 it('writes the time left in hours and minutes', function (): void {

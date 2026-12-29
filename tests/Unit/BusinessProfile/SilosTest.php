@@ -139,3 +139,17 @@ it('finds all the silos claiming a shared group in either order', function (bool
         ->and($silos->owners(''))->toBe([])
         ->and($silos->owners('accounts/99'))->toBe([]);
 })->with([false, true]);
+
+it('says why a silo set to live is capped, and only that one', function (): void {
+    $silo = ['brand' => null, 'title_brand' => '', 'location_prefix' => null, 'accounts' => ['provider' => 'accounts/1', 'location' => 'accounts/2']];
+    $silos = new Silos([7 => $silo, 'dry' => $silo, 'none' => $silo], [7 => 'live', 'dry' => 'dry-run'], false, 'a reason');
+
+    expect($silos->capNote('7'))->toBe(' (a reason)')
+        ->and([$silos->capNote('dry'), $silos->capNote('none'), $silos->capNote(null)])->toBe(['', '', ''])
+        ->and($silos->capReason())->toBe('a reason')
+        // No silo is set to live, so nothing is capped
+        ->and(new Silos(['dry' => $silo], ['dry' => 'dry-run'], false, 'a reason')->capReason())->toBe('')
+        // A dry run that was asked for has no reason to give
+        ->and(new Silos([7 => $silo], [7 => 'live'], false)->capNote('7'))->toBe('')
+        ->and(new Silos([7 => $silo], [7 => 'live'], false)->capReason())->toBe('');
+});

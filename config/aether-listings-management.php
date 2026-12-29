@@ -105,6 +105,18 @@ return [
     'production_host' => env('BUSINESS_PROFILE_PRODUCTION_HOST', ''),
 
     /*
+    | The path of the marker file a live silo needs: a file outside the site's
+    | folder whose first line is the folder the live site is in, or one above it.
+    | The host above is read from the application's URL, which a copy of the site
+    | can carry over; a copied environment file names the marker but does not
+    | carry it, and a copy in another folder finds a marker that names this one.
+    | Every server that runs the site, its queue worker or its scheduler needs the
+    | file. Empty means no site is production. The Listings Sync page shows the
+    | line to put in it.
+    */
+    'production_marker' => env('BUSINESS_PROFILE_PRODUCTION_MARKER', ''),
+
+    /*
     | The silos: one brand's pair of Google account groups each, one for
     | provider listings and one for location listings. `brand` is the slug of
     | the brand organization a location chooses, or null for the default brand

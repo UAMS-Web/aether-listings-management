@@ -24,9 +24,9 @@ One entry per outcome reason, as it appears in the activity log: the message, it
 
 The silo's mode is `live` and the log holds `Dry run, no write made` or `Dry run, no listing created`, with `mode` set to `dry-run`.
 
-**Cause:** the run is not on the production host. A live silo runs as a dry run anywhere but the host in `production_host`, and an empty `production_host` means no host is production.
+**Cause:** the run is not on the production site. A live silo writes only where the host in `APP_URL` is the one in `production_host` and the file named by `production_marker` names the site's folder. An empty `production_host` means no host is production, and an empty `production_marker` means no site is. The outcome's reason, the commands, the Listings Sync page and the dashboard widget say which of these failed.
 
-**Fix:** set `BUSINESS_PROFILE_PRODUCTION_HOST` on the production site to its host name. The comparison ignores letter case but not the host's spelling. A staging site is meant to stay a dry run.
+**Fix:** set `BUSINESS_PROFILE_PRODUCTION_HOST` on the production site to its host name. The comparison ignores letter case but not the host's spelling. Then write the site's folder as the first line of a file outside that folder, set `BUSINESS_PROFILE_PRODUCTION_MARKER` to the path of the file, and refresh the configuration cache. The Listings Sync page shows the line to write. A staging site, or a copy of the live one, is meant to stay a dry run.
 
 ## Silo is off
 
