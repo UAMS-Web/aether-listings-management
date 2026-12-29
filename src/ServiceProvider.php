@@ -286,7 +286,7 @@ class ServiceProvider extends AddonServiceProvider
      */
     private function bootPerformancePages(): void
     {
-        $this->app->bindIf(ListingDirectory::class, static fn (Application $app): ListingDirectory => new EntryListingDirectory(ContentSettings::fromConfig(config('aether-listings-management.content'))));
+        $this->app->bindIf(ListingDirectory::class, static fn (Application $app): ListingDirectory => new EntryListingDirectory(ContentSettings::fromConfig(config('aether-listings-management.content')), $app->make(Silos::class)));
 
         $this->registerCpRoutes(static function (): void {
             Route::middleware('can:view performance metrics')->prefix('listings-management')->name('listings-management.')->group(static function (): void {

@@ -28,6 +28,7 @@ final readonly class PerformanceQuery
      * @param  string  $provider  A provider entry id, or empty for every provider.
      * @param  string  $serviceLine  A service line name, `PerformanceReport::NO_LINE`, or empty for every one.
      * @param  string  $type  `location`, `provider`, or empty for both.
+     * @param  string  $owner  An owner, as `ListingInfo::$owner` names it, or empty for every owner the user may see.
      */
     public function __construct(
         public string $from,
@@ -40,6 +41,7 @@ final readonly class PerformanceQuery
         public string $provider = '',
         public string $serviceLine = '',
         public string $type = '',
+        public string $owner = '',
     ) {}
 
     /**
@@ -70,6 +72,7 @@ final readonly class PerformanceQuery
             Values::str($request->query('provider')),
             Values::str($request->query('service_line')),
             in_array($type, ['location', 'provider'], true) ? $type : '',
+            Values::str($request->query('owner')),
         );
     }
 
@@ -94,7 +97,8 @@ final readonly class PerformanceQuery
      */
     public function keeps(ListingInfo $listing): bool
     {
-        return ($this->clinic === '' || $listing->locationEntryId === $this->clinic)
+        return ($this->owner === '' || $listing->owner === $this->owner)
+            && ($this->clinic === '' || $listing->locationEntryId === $this->clinic)
             && ($this->provider === '' || $listing->providerEntryId === $this->provider)
             && ($this->type === '' || $listing->isProvider() === ($this->type === 'provider'))
             && ($this->serviceLine === '' || ($this->serviceLine === PerformanceReport::NO_LINE ? $listing->serviceLines === [] : in_array($this->serviceLine, $listing->serviceLines, true)));
@@ -115,6 +119,7 @@ final readonly class PerformanceQuery
             'provider' => $this->provider,
             'service_line' => $this->serviceLine,
             'type' => $this->type,
+            'owner' => $this->owner,
         ], static fn (string $value): bool => $value !== '');
     }
 

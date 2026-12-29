@@ -94,13 +94,19 @@ function change(total, previous) {
 
 const format = (value) => (value === null ? 'Not final' : new Intl.NumberFormat().format(value))
 
+// A total never adds the listings of two owners, so with several owners each row below counts one owner's listings
+const perOwner = computed(() => !props.report?.combined)
+const ownerNote = computed(() => (perOwner.value ? ' A row counts the listings of one owner, and the owner is named in it.' : ''))
+
 const rollupTables = computed(() => [
-    { key: 'clinics', heading: 'By clinic', note: 'A clinic counts its location listing and its providers’ listings there.', rows: props.report?.clinics ?? [] },
-    { key: 'serviceLines', heading: 'By service line', note: 'A listing counts in every service line it has, so these rows overlap and do not add up to the total.', rows: props.report?.serviceLines ?? [] },
+    ...(perOwner.value ? [{ key: 'owners', heading: 'By owner', note: 'Each owner’s listings, totalled on their own. Owners are never added together.', rows: props.report?.owners ?? [] }] : []),
+    { key: 'clinics', heading: 'By clinic', note: `A clinic counts its location listing and its providers’ listings there.${ownerNote.value}`, rows: props.report?.clinics ?? [] },
+    { key: 'serviceLines', heading: 'By service line', note: `A listing counts in every service line it has, so these rows overlap and do not add up to the total of its owner.${ownerNote.value}`, rows: props.report?.serviceLines ?? [] },
     { key: 'locations', heading: 'By listing', note: 'Each listing on its own.', rows: props.report?.locations ?? [] },
 ])
 
-const measureLabels = computed(() => (props.report?.measures ?? []).map((measure) => ({ key: measure.key, label: measure.label })))
+const measureLabels = computed(() => props.report?.measureColumns ?? [])
+
 </script>
 
 <template>
@@ -126,6 +132,7 @@ const measureLabels = computed(() => (props.report?.measures ?? []).map((measure
                 <input type="checkbox" :checked="filters.compare" @change="apply({ compare: $event.target.checked })" />
                 Compare with the previous period of the same length
             </label>
+            <Select v-if="report.options.owners.length > 1" :model-value="filters.owner || EVERY" :options="options(report.options.owners, 'Every owner')" class="w-56" aria-label="Owner" @update:model-value="(value) => choose('owner', value)" />
             <Select :model-value="filters.clinic || EVERY" :options="options(report.options.clinics, 'Every clinic')" class="w-56" aria-label="Clinic" @update:model-value="(value) => choose('clinic', value)" />
             <Select :model-value="filters.provider || EVERY" :options="options(report.options.providers, 'Every provider')" class="w-56" aria-label="Provider" @update:model-value="(value) => choose('provider', value)" />
             <Select :model-value="filters.service_line || EVERY" :options="options(report.options.serviceLines, 'Every service line')" class="w-56" aria-label="Service line" @update:model-value="(value) => choose('service_line', value)" />
@@ -136,7 +143,9 @@ const measureLabels = computed(() => (props.report?.measures ?? []).map((measure
         <Text :text="`Google settles each day's figures over about ${lagDays} days. Days newer than ${report.finalThrough} are not final: they are marked, left out of the totals, and not drawn as zero.`" class="mb-2" />
         <Text v-if="report.unread" :text="`${report.unread} listings have not been read from Google yet and show no figures.`" class="mb-2" />
         <Text v-for="(line, index) in report.coverage.summary" :key="`coverage-${index}`" :text="line" class="mb-2" />
-        <Text text="Every figure is the sum of listing-level values. A person who sees two listings counts twice, so impressions are listing impressions and not people." class="mb-4" />
+        <Text text="Every figure is the sum of listing-level values over the listings of one owner. A person who sees two listings counts twice, so impressions are listing impressions and not people." class="mb-2" />
+        <Alert v-if="perOwner" variant="warning" class="mb-4" text="These listings belong to more than one owner, so no figure adds them together and no chart is drawn. Each owner has its own total below. Choose an owner to see its chart." />
+        <Text v-else :text="`Totals count the ${report.listings} listings shown, which all belong to one owner.`" class="mb-4" />
 
         <Panel v-for="chart in charts" :key="chart.key" :heading="chart.label" :subheading="chart.description" class="mb-4">
             <figure>
