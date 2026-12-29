@@ -40,11 +40,11 @@ it('refuses a copy that kept the production host', function (?string $content, s
 
     // The host is right, so this may be the live site after an update: say what to set
     expect([$check->passes(), $check->reason])->toBe([false, $reason])
-        ->and($check->fix)->toBe('If this is the live site, put the line /home/site in a file outside the site\'s folder, set BUSINESS_PROFILE_PRODUCTION_MARKER in its environment file to the path of that file, then refresh the configuration cache.');
+        ->and($check->fix)->toBe("If this is the live site, put the line /home/site in a file outside the site's folder, set BUSINESS_PROFILE_PRODUCTION_MARKER in its environment file to the path of that file, then refresh the configuration cache.");
 })->with([
     'no marker set' => [null, ' ', 'BUSINESS_PROFILE_PRODUCTION_MARKER is not set'],
     'no file there' => [null, '/home/marker', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not exist or cannot be read'],
-    'a marker inside the folder' => ['/home/site', '/home/site/storage/marker', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site\'s folder'],
+    'a marker inside the folder' => ['/home/site', '/home/site/storage/marker', "the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site's folder"],
     'another folder on the same server' => ['/home/live', '/home/marker', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not name this folder'],
     'a folder whose name only starts the same' => ['/home/sit', '/home/marker', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not name this folder'],
     'a folder below this one' => ['/home/site/public', '/home/marker', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not name this folder'],
