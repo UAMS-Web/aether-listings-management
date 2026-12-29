@@ -1,7 +1,7 @@
 name: CI chain
 
-# cspell:ignore vitest vite mktemp esac isready
-# vitest and vite are the names of inputs and of the tools they switch on, mktemp is the command a step runs and isready is part of the name pg_isready, so none can be reworded.
+# cspell:ignore vitest vite mktemp esac isready EBADENGINE swiftshader
+# vitest and vite are the names of inputs and of the tools they switch on, mktemp is the command a step runs, isready is part of the name pg_isready, EBADENGINE is npm's error code and swiftshader is part of the Chromium switch --enable-unsafe-swiftshader, so none can be reworded.
 
 # Template: .claude/skills/code-quality/templates/ci-reusable.yml in UAMS-Web/uams-claude-skills,
 # published as .github/workflows/ci.yml in UAMS-Web/uams-ci-workflows (UAMS-Web/uams-claude-skills#485).
@@ -64,6 +64,11 @@ name: CI chain
 # `composer stan` and `composer test`, so a change in a newer `statamic/cms` release fails here before a host finds it. A caller that
 # requires the dev-only `uams-web/patches-statamic-cms` has it dropped first, since a host never installs it; a caller that does not is left as it is.
 #
+# `compatibility-highest-advisory` makes that job non-blocking, off unless the caller sets it (UAMS-Web/uams-claude-skills#1333, #1339). With both inputs on, the
+# job carries `continue-on-error`, so it reads `success` to `result` and to a caller's job that calls this workflow, while its failing step stays red in the
+# log and a `::warning::` names the resolved `statamic/cms`. A caller that holds `statamic/cms` below the newest release can use the job as an early warning
+# without losing `Chain result` or its own aggregate as a required check. With the input unset a failing leg fails the chain as before.
+#
 # `js-mutation` is another optional job, off unless the caller sets `js-mutation: true` (UAMS-Web/uams-claude-skills#1313). It runs StrykerJS
 # with its Vitest runner over the caller's JavaScript source: the files under `js-mutation-paths` (default `src`) that a pull request or a
 # push changes, or every one of them on any other event. The caller keeps its own `stryker.config.*` and installs StrykerJS as dev
@@ -115,7 +120,7 @@ name: CI chain
 # skill's check-mutate-ignore-breadth.php, which counts the mutants each annotation removes with the installed plugin and
 # fails on one that removes none or too many, outside the caller's `tests/mutate-ignore-breadth.baseline.json`. It reads
 # the same `mutate-ignore-paths`, takes `mutate-ignore-breadth-timeout-minutes` (default 60), and passes with a notice
-# for a caller that does not have the script.
+# only for callers without the script, the Pest skill, a sync entry for the script or a breadth baseline.
 #
 # What the `mutate` job mutates depends on the caller's event (UAMS-Web/uams-claude-skills#532). A pull request and
 # a push mutate only the PHP files under `mutate-paths` that the commit adds, changes or renames, so a run costs what
@@ -305,7 +310,7 @@ on:
         type: boolean
         default: false
       mutate-changed-coverage-command:
-        description: On a pull request or a push, collect coverage only from the test files that cover the changed files, in place of running the whole suite first (UAMS-Web/uams-ci-workflows#162). The command runs with --configuration naming a copy of phpunit.xml whose only suite lists the chosen test files, and writes a PHP coverage report to the path in MUTATE_COVERAGE_OUT, such as vendor/bin/pest --coverage-php="$MUTATE_COVERAGE_OUT". The files are chosen from the report of the base branch's latest full pass, which has to set this input and mutate-shared-coverage to keep one, plus the test files the change touches. A run with no such report, with a test in the report it cannot find, with no test to run, whose chosen tests fail or whose coverage reaches no line of a changed file runs its own initial suite and says so. Empty, the default, changes nothing.
+        description: On a pull request or a push, collect coverage only from the test files that cover the changed files, in place of running the whole suite first (UAMS-Web/uams-ci-workflows#162). The command runs with --configuration naming a copy of phpunit.xml whose only suite lists the chosen test files, and writes a PHP coverage report to the path in MUTATE_COVERAGE_OUT, such as vendor/bin/pest --coverage-php="$MUTATE_COVERAGE_OUT". The files are chosen from the report of the base branch's latest full pass, which has to set this input and mutate-shared-coverage to keep one, plus the test files the change touches, plus the test files changed between the commit the report was built on and the change's base (UAMS-Web/uams-ci-workflows#243). A run with no such report, whose cache entry names no commit, whose report commit is not in the checkout and cannot be fetched, with a test in the report it cannot find, with no test to run, whose chosen tests fail or whose coverage reaches no line of a changed file runs its own initial suite and says so. Empty, the default, changes nothing.
         type: string
         default: ''
       mutate-changed-report-uncovered:
@@ -372,6 +377,10 @@ on:
         description: Run the compatibility-highest job, which raises statamic/cms and its dependencies to the newest versions the caller's constraint allows in the runner, then runs composer stan and composer test (UAMS-Web/uams-claude-skills#1306). A caller that requires the dev-only uams-web/patches-statamic-cms has it dropped first. Off by default, so no caller changes until it asks.
         type: boolean
         default: false
+      compatibility-highest-advisory:
+        description: Make the compatibility-highest job advisory (UAMS-Web/uams-claude-skills#1333, #1339). With compatibility-highest also true, the job carries continue-on-error, so a failing leg stays red in its log, with the resolved statamic/cms version, and a warning annotation names it, but the job reads success to the Chain result job and to a caller's job that calls this workflow. A cancelled leg still fails Chain result. Off by default, so a failing leg fails the chain unless the caller asks.
+        type: boolean
+        default: false
       js-mutation:
         description: Run the js-mutation job, which mutates the caller's JavaScript source with StrykerJS and its Vitest runner, over the files a pull request or push changes or, on any other event, every file under js-mutation-paths (UAMS-Web/uams-claude-skills#1313). The caller keeps its own stryker.config.* and installs StrykerJS as dev dependencies. Off by default, so no caller changes until it asks.
         type: boolean
@@ -397,9 +406,13 @@ on:
         type: string
         default: ''
       pest-command:
-        description: The command the pest job runs (UAMS-Web/uams-claude-skills#607). The default, composer test, runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given and those two checks are skipped, because no report is written.
+        description: The command the pest job runs (UAMS-Web/uams-claude-skills#607). The default, composer test, runs with a JUnit report and the skip-baseline and slowest-class checks that read it; any other command runs as given, and those two checks are skipped unless pest-report names the report the command writes.
         type: string
         default: composer test
+      pest-report:
+        description: The path of the JUnit report a custom pest-command writes, such as junit.xml or build/pest.xml (UAMS-Web/uams-ci-workflows#250). Set, the skip-baseline and slowest-class checks run on that report after the command, and the job fails when the command wrote no report or an empty one. Empty, the default, skips both checks for a custom command. Ignored with the default pest-command, which writes junit.xml itself.
+        type: string
+        default: ''
       pest-postgres-image:
         description: A postgres image, such as postgres:17, that the pest job starts as a database service on 127.0.0.1 port 5432 (UAMS-Web/uams-claude-skills#1007). The default, empty, starts no service. The service is Linux only, so a pest job that also asks for a Windows or macOS leg fails there. Only the pest job gets it; the changed-tests and mutate jobs have no database, and a suite that needs one for them keeps those jobs in the caller (decided on UAMS-Web/uams-claude-skills#1042; the header comment says why).
         type: string
@@ -972,8 +985,9 @@ jobs:
         if: inputs.pest-command == 'composer test'
         run: composer test -- --log-junit=junit.xml
 
-      # A `pest-command` other than the default runs as given. It writes no report, so the two checks
-      # below are skipped with it (UAMS-Web/uams-claude-skills#607). An empty command is a configuration
+      # A `pest-command` other than the default runs as given. It writes no report of its own accord, so the
+      # two checks below are skipped with it (UAMS-Web/uams-claude-skills#607) unless `pest-report` names the
+      # report the command writes (UAMS-Web/uams-ci-workflows#250). An empty command is a configuration
       # error and fails, never a silent pass.
       - name: Pest (custom command)
         if: inputs.pest-command != 'composer test'
@@ -984,12 +998,24 @@ jobs:
           if [ -z "$COMMAND" ]; then echo "::error::pest-command is empty"; exit 1; fi
           bash -c "$COMMAND"
 
+      # With `pest-report` set, the custom command has to have written that report: a missing or empty file
+      # fails the job here, so the checks below never read nothing and pass. The report is copied to
+      # `junit.xml`, where both checks read it.
+      - name: Pest report
+        if: ${{ !cancelled() && inputs.pest-command != 'composer test' && inputs.pest-report != '' }}
+        shell: bash
+        env:
+          REPORT: ${{ inputs.pest-report }}
+        run: |
+          if [ ! -s "$REPORT" ]; then echo "::error::pest-report names $REPORT, which the command did not write or left empty"; exit 1; fi
+          if [ "$REPORT" != junit.xml ]; then cp "$REPORT" junit.xml; fi
+
       # Fails when more tests were skipped than tests/skip-baseline.json records. On a pull request it also fails
       # on a band the change adds or edits without an owner and review date (UAMS-Web/uams-claude-skills#1322): the
       # base commit is fetched and passed as --base, and the checkout is the pull request's merge commit, so the
       # diff from the base is the change alone. A push or a scheduled run passes no --base and judges no owner.
       - name: Skip baseline
-        if: ${{ !cancelled() && inputs.pest-command == 'composer test' }}
+        if: ${{ !cancelled() && (inputs.pest-command == 'composer test' || inputs.pest-report != '') }}
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -1005,7 +1031,7 @@ jobs:
       # The share check is skipped, and the step says so, when the summed class time is under the
       # share-floor-seconds input; the 900-second backstop is checked either way.
       - name: Slowest class
-        if: ${{ !cancelled() && inputs.pest-command == 'composer test' }}
+        if: ${{ !cancelled() && (inputs.pest-command == 'composer test' || inputs.pest-report != '') }}
         run: php .claude/skills/pest-testing/scripts/check-slowest-class.php --report=junit.xml --share-ceiling=25 --ceiling=900 --share-floor=${{ inputs.share-floor-seconds }}
 
   encoding-guard:
@@ -1287,6 +1313,8 @@ jobs:
     name: Compatibility highest statamic/cms (${{ matrix.os }})
     if: inputs.compatibility-highest
     needs: [rector, phpstan]
+    # Under `compatibility-highest-advisory` a failing leg reads `success` to `result` and to a caller's job that calls this workflow (UAMS-Web/uams-claude-skills#1339), as `mutate-advisory` does for a failing shard.
+    continue-on-error: ${{ inputs.compatibility-highest-advisory }}
     # Legs: Linux only. The guard step reads `composer.json` and `patches.json` with `php -r`, and the job answers one question about the newest release, which one platform settles.
     runs-on: ${{ matrix.os }}
     strategy:
@@ -1358,6 +1386,13 @@ jobs:
 
       - run: composer stan
       - run: composer test
+
+      # Runs only when a step above failed under the advisory input, so the failure leaves an annotation beside the version it happened on.
+      - name: Report the advisory failure
+        if: ${{ failure() && inputs.compatibility-highest-advisory }}
+        run: |
+          version=$(composer show statamic/cms 2>/dev/null | grep -E '^versions' || echo "versions : unresolved")
+          echo "::warning::compatibility-highest failed against statamic/cms ($version); it is advisory, so the chain does not count it"
 
   js-mutation:
     name: JavaScript mutation (${{ matrix.os }})

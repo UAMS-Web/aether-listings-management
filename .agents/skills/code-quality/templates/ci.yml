@@ -26,6 +26,8 @@ name: CI
 #   own classification. A leg beyond Linux gets its reason in a comment beside the input. The optional jobs (`encoding-guard`, `vitest`,
 #   `vite-build`, `mutation-smoke`) are off until their input is `true`, and each runs the command
 #   its `-command` input names. The reusable workflow's own header lists every input and its default.
+# - A public repository switches on `guard`, and a public WordPress plugin or theme `phpcs` too (#1309);
+#   a private repository takes neither until remote CI is on for it.
 # - A WordPress plugin switches on `floor-lint`, `download-archive` and `phpcs` and may set `pest-command`
 #   (the commented example under `with:` below). Its WordPress integration matrix is not in the chain: keep it
 #   here as a plain job beside the call, and list it in the `needs:` of `CI`.
@@ -46,7 +48,7 @@ name: CI
 # rename `CI`, and do not rename the `checks` job without changing `needs:` below.
 #
 # Private repositories pay for runner minutes. A repository that gates its Actions jobs on a
-# `RUN_REMOTE_CI` variable adds `if: vars.RUN_REMOTE_CI == 'true'` to the `checks` job, and `CI`
+# `RUN_REMOTE_CI` variable adds `if: vars.RUN_REMOTE_CI != 'false'` to the `checks` job, and `CI`
 # stays without the gate only in a repository that does not keep the switch (UAMS-Web/uams-claude-skills#289).
 # With the switch off a gated `CI` lets a pull request merge without any job having run, and a
 # `CI` without the gate fails every pull request. Neither is a gate: require `CI` only in a
@@ -102,7 +104,12 @@ jobs:
     #   pest-command: composer test:unit
     #   global-test-symbols: false   # only where the pest-testing skill is not delivered (#612)
     #
-    # Optional repository checks (UAMS-Web/uams-claude-skills#620), for any repository that wants them:
+    # Default for a public repository (UAMS-Web/uams-claude-skills#1309): `guard: true` in every public
+    # repository, and `phpcs: true` as well in every public WordPress plugin or theme. A private repository
+    # takes neither until remote CI is on for it; a repository that departs from this records why in its
+    # own decision log. The code-quality skill names what the phpcs job needs and the first-run rule.
+    #
+    # Optional repository checks (UAMS-Web/uams-claude-skills#620), `guard` on by default in a public repository:
     #   guard: true
     #   guard-patterns: 'sentinel-key\.php$'   # extra ERE patterns, space or newline separated
     #   guard-exclude: tests/Fixtures/Imports/spreadsheet-import.csv   # exact tracked paths to skip (#1207)
