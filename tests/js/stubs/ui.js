@@ -68,3 +68,8 @@ export const Heading = defineComponent({
 });
 
 export const Subheading = defineComponent({ setup: (_, { slots }) => () => h('p', body(slots)) });
+
+export const Widget = defineComponent({
+    props: ['title', 'icon'],
+    setup: (props, { slots }) => () => h('section', { 'aria-label': props.title }, [h('h2', props.title), slots.actions?.(), slots.default?.()]),
+});

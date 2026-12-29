@@ -60,6 +60,7 @@ The add-on registers a `listing_sync` dashboard widget. To place it on the dashb
 The widget appears when `sync.enabled` is on and the user has the `manage listing sync` permission. It shows:
 
 - **One status:** `Off` (every silo off), `Backed off until <time>` (the worker still has a retry for a queued run Google refused), `Creates paused until <time>` (Google refused a create for the day, or the budget is spent), `Dry run` (no silo is live), `Running` or `Idle`, in that order of precedence.
+- **What to set**, under the status, where a silo set to **Live** runs as a dry run because the run is not production and this may be the live site: the line to write in the marker file.
 - **Creates sent by this site** today against `create_budget`, and on each of the last seven Pacific days. Google reports no remaining quota to this integration, so the Google Cloud console is the authority.
 - **The queue:** the sync jobs ready now and delayed, and a count for each of the next 24 hours. It is read from a `database` or single-server `redis` queue; on any other driver it says the queue cannot be counted.
 - **The last 24 hours:** how many log entries are creates, updates, reviews or errors, so a listing logged more than once counts each time, each linking to the log filtered to that action. A dry run counts what it would have done.

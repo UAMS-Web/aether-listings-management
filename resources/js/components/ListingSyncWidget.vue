@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { Link } from '@statamic/cms/inertia'
 import { Alert, Text, Widget } from '@statamic/cms/ui'
 
-const props = defineProps(['status', 'quota', 'queue', 'outcomes', 'unreadable', 'settingsUrl', 'logUrl'])
+const props = defineProps(['status', 'productionFix', 'quota', 'queue', 'outcomes', 'unreadable', 'settingsUrl', 'logUrl'])
 
 const labels = { create: 'Created', update: 'Updated', review: 'Review', error: 'Error' }
 const busiestDay = computed(() => Math.max(1, ...props.quota.days.map((day) => day.created)))
@@ -24,6 +24,8 @@ const bar = (share) => ({ height: `${share * 100}%`, background: 'currentColor',
 
         <div class="space-y-4 p-4">
             <p class="font-semibold">{{ status.label }}<span v-if="status.detail"> ({{ status.detail }})</span></p>
+
+            <Text v-if="productionFix" :text="productionFix" />
 
             <Alert v-if="unreadable" variant="error" text="The activity log could not be read, so no outcome is counted." />
 
