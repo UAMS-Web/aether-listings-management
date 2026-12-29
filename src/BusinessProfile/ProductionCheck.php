@@ -79,7 +79,7 @@ final readonly class ProductionCheck
      */
     private static function names(string $content, string $folder): bool
     {
-        $named = self::path(strtok(trim($content), "\r\n") ?: '');
+        $named = self::path((string) strtok(trim($content), "\r\n"));
 
         return $named !== '' && str_starts_with($folder.'/', $named.'/');
     }
