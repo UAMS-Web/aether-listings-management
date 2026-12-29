@@ -277,6 +277,16 @@ it('reports a dry-run update and create, and writes nothing', function (array $m
     'a live silo off production' => [['main' => 'live'], false],
 ]);
 
+it('says why a live silo is capped, after what the dry run did not do', function (): void {
+    $transport = new FakeTransport;
+    $sync = new Sync(new Client(new Credentials('id', 'secret', 'refresh'), $transport), new Silos(SYNC_TEST_SILOS, ['main' => 'live'], false, 'a reason'), new ListingIndex([syncListing()]));
+
+    [$update, $create] = $sync->run([syncItem(fields: syncFields('New')), syncItem(code: 'new-clinic')]);
+
+    expect($update->reason)->toBe('Dry run, no write made (a reason)')
+        ->and($create->reason)->toBe('Dry run, no listing created (a reason)');
+});
+
 it('writes only the attributes that differ, reading them only for an item that states some', function (): void {
     // A listing whose fields match and whose restroom attribute differs
     $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_ends_with($url, '/attributes')

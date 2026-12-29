@@ -339,7 +339,7 @@ class ServiceProvider extends AddonServiceProvider
             $marker = Values::str(config('aether-listings-management.production_marker'));
             // Read here and never in the configuration file, which a cached configuration would freeze. A file that is
             // missing or cannot be read is null, which the check words as a reason
-            $content = $marker !== '' && is_file($marker) ? file_get_contents($marker) : false;
+            $content = is_file($marker) ? file_get_contents($marker) : false;
 
             return ProductionCheck::of(
                 Values::str(parse_url(Values::str(config('app.url')), PHP_URL_HOST)),
