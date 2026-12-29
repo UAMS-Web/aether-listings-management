@@ -503,6 +503,23 @@ test('listings with no owner known count as one owner', function (): void {
         ->and(array_keys(statsCalls($report['clinics'])))->toBe(['East Clinic', 'West Clinic']);
 });
 
+test('an owner with no name adds none to its rows', function (): void {
+    $listings = array_map(static fn (ListingInfo $listing): ListingInfo => new ListingInfo(
+        $listing->listing,
+        $listing->locationEntryId,
+        $listing->providerEntryId,
+        $listing->clinic,
+        $listing->provider,
+        $listing->serviceLines,
+        $listing->readThrough,
+        $listing->owner,
+        $listing->owner === 'south' ? '' : $listing->ownerLabel,
+    ), statsOwnedListings());
+    $report = statsReport($listings, statsOwnedFigures())->build(statsSuper(), statsQuery(compare: false), $this->now);
+
+    expect(array_keys(statsCalls($report['clinics'])))->toBe(['East Clinic', 'West Clinic (North Health)']);
+});
+
 test('the owner is read from the request and kept in the query', function (): void {
     $query = PerformanceQuery::fromRequest(Request::create('/', 'GET', ['owner' => 'south', 'from' => '2026-03-01', 'to' => '2026-03-14']), $this->now);
 
