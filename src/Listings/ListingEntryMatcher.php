@@ -52,9 +52,25 @@ final readonly class ListingEntryMatcher
      */
     public function matchContent(string $account, string $storeCode): ?array
     {
+        $matches = $this->claims($account, $storeCode);
+
+        if (count($matches) !== 1 || $matches[0]['excluded']) {
+            return null;
+        }
+
+        return ['locationEntryId' => $matches[0]['locationEntryId'], 'providerEntryId' => $matches[0]['providerEntryId']];
+    }
+
+    /**
+     * Every published entry pair that claims a store code in this account, the excluded ones included.
+     *
+     * @return list<array{locationEntryId: non-empty-string, providerEntryId: ?string, excluded: bool}>
+     */
+    public function claims(string $account, string $storeCode): array
+    {
         $owners = $this->silos->owners($account);
         if (count($owners) !== 1) {
-            return null;
+            return [];
         }
         [$owner] = $owners;
 
@@ -108,11 +124,7 @@ final readonly class ListingEntryMatcher
             }
         }
 
-        if (count($matches) !== 1 || $matches[0]['excluded']) {
-            return null;
-        }
-
-        return ['locationEntryId' => $matches[0]['locationEntryId'], 'providerEntryId' => $matches[0]['providerEntryId']];
+        return $matches;
     }
 
     /** @param ?list<string> $slugs Null for every published entry.

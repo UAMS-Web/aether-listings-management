@@ -133,6 +133,16 @@ final readonly class ListingSyncEntries
             }
         }
 
+        // A duplicated entry holds its original's post ID. An unpublished copy must not take over the code of a
+        // published entry's listing, which would then be judged by the copy and closed
+        if ($entry->status() !== 'published') {
+            foreach ($rows as $code => $row) {
+                if (str_starts_with($code, FieldMapper::ID_CODE_PREFIX) && $this->matcher->claims($this->silos->account((string) $row['silo'], Kind::from($row['kind'])), $code) !== []) {
+                    unset($rows[$code]);
+                }
+            }
+        }
+
         return $rows;
     }
 

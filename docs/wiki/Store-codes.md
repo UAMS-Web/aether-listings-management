@@ -23,6 +23,10 @@ The post ID forms are the WordPress sync's, so the listing it made is found. A p
 
 The hashed form is made from the entry IDs, so it stays the same for as long as the entries exist, however their slugs change. No slug code begins with `id--`.
 
+Run the importer's `wordpress_source` backfill before a silo goes live. An imported entry without the field gets the hashed form, so the listing WordPress made is not found and a second one is created. A code that changes later, when the field is filled in, leaves that second listing open, and the orphan report does not show it.
+
+A duplicated entry copies the field, so it has the same code as its original. An unpublished copy is ignored for that code. While both are published, the add-on cannot tell which the listing belongs to and syncs neither.
+
 Google has not been tried with a code of either form.
 
 ## Limits

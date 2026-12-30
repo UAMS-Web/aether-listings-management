@@ -280,3 +280,17 @@ it('matches a listing that carries an ID code, and syncs the entry under that co
 
     expect(array_map(static fn (SyncItem $item): string => $item->storeCode, $items))->toBe(['id--p1039557-l1051275']);
 });
+
+it("keeps a draft copy of an imported entry from taking over its original's ID code", function (): void {
+    $source = static fn (int $post): array => ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => $post, 'type' => 'post']];
+    $long = str_repeat('l', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source(123));
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source(123), published: false);
+    $alone = ListingContent::entry('clinical_locations', str_repeat('m', 65), $source(456), published: false);
+    $entries = app(ListingSyncEntries::class);
+
+    expect(array_keys($entries->rows($original)))->toBe(['id--l123'])
+        ->and($entries->rows($copy))->toBe([])
+        // An unpublished entry no published one shares a code with is still traced
+        ->and(array_keys($entries->rows($alone)))->toBe(['id--l456']);
+});
