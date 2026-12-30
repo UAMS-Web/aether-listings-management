@@ -9,8 +9,10 @@ use Statamic\Structures\CollectionStructure;
 use Statamic\Structures\CollectionTree;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ListingIndex;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EntryReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
+use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
@@ -261,4 +263,20 @@ it('takes no entry of another collection for a location', function (): void {
     ListingContent::entry('pages', 'west');
 
     expect(app(ListingEntryMatcher::class)->matchContent('accounts/101', 'west'))->toBe(['locationEntryId' => 'clinical_locations-west', 'providerEntryId' => null]);
+});
+
+it('matches a listing that carries an ID code, and syncs the entry under that code', function (): void {
+    $location = str_repeat('l', 30);
+    $person = str_repeat('p', 40);
+    $source = static fn (int $post): array => ['site' => 'uamshealth.com', 'id' => $post, 'type' => 'post'];
+    ListingContent::entry('clinical_locations', $location, ['wordpress_source' => $source(1051275)]);
+    $provider = ListingContent::entry('people', $person, ['clinical_role_query' => true, 'wordpress_source' => $source(1039557), 'clinical_locations' => ['clinical_locations-'.$location]]);
+    inventory([['accounts/102', 'locations/1', 'id--p1039557-l1051275']]);
+
+    expect(entriesFor('accounts/102/locations/1'))->toBe(['locationEntryId' => 'clinical_locations-'.$location, 'providerEntryId' => 'people-'.$person]);
+
+    // The sync of the saved provider asks for the listing under the same code
+    $items = app(ListingSyncEntries::class)->items($provider);
+
+    expect(array_map(static fn (SyncItem $item): string => $item->storeCode, $items))->toBe(['id--p1039557-l1051275']);
 });

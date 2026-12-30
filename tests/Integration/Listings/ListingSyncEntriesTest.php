@@ -484,3 +484,38 @@ it('keeps the category id and the title of each term', function (): void {
     expect(data_get($item->fields, 'categories.primaryCategory.name'))->toBe('categories/gcid:medical_clinic')
         ->and($item->unresolvedCategories)->toBe(['No such category']);
 });
+
+it("keeps a draft copy of an imported entry from taking over its original's ID code", function (): void {
+    $source = static fn (int $post): array => ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => $post, 'type' => 'post']];
+    $long = str_repeat('l', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source(123));
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source(123), published: false);
+    $alone = ListingContent::entry('clinical_locations', str_repeat('m', 65), $source(456), published: false);
+    $entries = app(ListingSyncEntries::class);
+
+    expect(array_keys($entries->rows($original)))->toBe(['id--l123'])
+        ->and($entries->rows($copy))->toBe([])
+        // An unpublished entry no published one shares a code with is still traced
+        ->and(array_keys($entries->rows($alone)))->toBe(['id--l456']);
+});
+
+it('traces a draft location of no silo under its ID code', function (): void {
+    $draft = ListingContent::entry('clinical_locations', str_repeat('n', 65), [
+        'brand_organization_query' => true,
+        'wordpress_source' => ['site' => 'uamshealth.com', 'id' => 789, 'type' => 'post'],
+    ], published: false);
+
+    $rows = app(ListingSyncEntries::class)->rows($draft);
+
+    expect(array_keys($rows))->toBe(['id--l789'])
+        ->and($rows['id--l789']['silo'])->toBeNull();
+});
+
+it('still traces a draft entry whose slug code a published entry also makes', function (): void {
+    $parent = ListingContent::entry('clinical_locations', 'main');
+    $child = ListingContent::entry('clinical_locations', 'west');
+    locationTree([['entry' => $parent->id(), 'children' => [['entry' => $child->id()]]]]);
+    $draft = ListingContent::entry('clinical_locations', 'main_west', published: false);
+
+    expect(array_keys(app(ListingSyncEntries::class)->rows($draft)))->toBe(['main_west']);
+});

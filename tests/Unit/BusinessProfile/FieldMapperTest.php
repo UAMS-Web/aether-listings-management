@@ -97,15 +97,15 @@ function personEntry(array $values = []): EntryData
 it('makes a location store code its slug, or its parent slug and its own', function (): void {
     $parent = locationEntry('main-campus', 'Main Campus');
 
-    expect(FieldMapper::locationStoreCode(locationEntry()))->toBe('west-clinic')
-        ->and(FieldMapper::locationStoreCode(locationEntry('cardiology', 'Cardiology', parent: $parent)))->toBe('main-campus_cardiology');
+    expect(mapper()->locationStoreCode(locationEntry()))->toBe('west-clinic')
+        ->and(mapper()->locationStoreCode(locationEntry('cardiology', 'Cardiology', parent: $parent)))->toBe('main-campus_cardiology');
 });
 
 it('makes a provider store code the person slug and the location own slug, even for a child location', function (): void {
     $child = locationEntry('cardiology', 'Cardiology', parent: locationEntry('main-campus', 'Main Campus'));
 
-    expect(FieldMapper::providerStoreCode(personEntry(), locationEntry()))->toBe('jane-doe_west-clinic')
-        ->and(FieldMapper::providerStoreCode(personEntry(), $child))->toBe('jane-doe_cardiology');
+    expect(mapper()->providerStoreCode(personEntry(), locationEntry()))->toBe('jane-doe_west-clinic')
+        ->and(mapper()->providerStoreCode(personEntry(), $child))->toBe('jane-doe_cardiology');
 });
 
 it('maps a location to every field the sync owns', function (): void {
@@ -876,4 +876,105 @@ it("leaves the providers of a location without the mobile unit term to the toggl
     $items = mapper()->providerItems(personEntry(), [$clinic, $child], mapperSilos());
 
     expect(array_map(fn (SyncItem $item): bool => $item->excluded, $items))->toBe([false, false]);
+});
+
+/**
+ * A provider or location entry imported from a WordPress post.
+ */
+function importedEntry(string $slug, string $id, ?int $post, string $site = 'uamshealth.com', string $type = 'post', ?EntryData $parent = null): EntryData
+{
+    $values = $post === null ? [] : ['wordpress_source' => ['site' => $site, 'id' => $post, 'type' => $type]];
+
+    return new EntryData($slug, $slug, values: $values, parent: $parent, id: $id);
+}
+
+it('keeps a slug code of 64 characters, and builds a longer one from post IDs as WordPress does', function (): void {
+    $location = importedEntry(str_repeat('l', 30), 'location-1', 1051275);
+    $fits = importedEntry(str_repeat('p', 33), 'person-1', 1039557);
+    $long = importedEntry(str_repeat('p', 34), 'person-2', 1039557);
+
+    expect(mapper()->providerStoreCode($fits, $location))->toBe(str_repeat('p', 33).'_'.str_repeat('l', 30))
+        ->and(mapper()->providerStoreCode($long, $location))->toBe('id--p1039557-l1051275');
+
+    // A child location's code is over the limit with its parent's slug, and its own post ID is the one used
+    $child = importedEntry(str_repeat('c', 30), 'location-2', 7, parent: importedEntry(str_repeat('m', 34), 'location-3', 8));
+    $atLimit = importedEntry(str_repeat('c', 30), 'location-2', 7, parent: importedEntry(str_repeat('m', 33), 'location-3', 8));
+
+    expect(mapper()->locationStoreCode($child))->toBe('id--l7')
+        ->and(mapper()->locationStoreCode($atLimit))->toBe(str_repeat('m', 33).'_'.str_repeat('c', 30));
+});
+
+it("hashes the entry IDs when a post ID of the listings' WordPress site is missing", function (?int $post, string $site, string $type): void {
+    $location = importedEntry(str_repeat('l', 40), 'location-1', 1051275);
+    $person = importedEntry(str_repeat('p', 40), 'person-1', $post, $site, $type);
+    $code = mapper()->providerStoreCode($person, $location);
+    $lone = mapper()->locationStoreCode(importedEntry(str_repeat('l', 65), 'location-1', $post, $site, $type));
+
+    expect($code)->toMatch('/^id--h[0-9a-f]{32}$/')
+        ->and(mapper()->providerStoreCode(importedEntry(str_repeat('q', 40), 'person-1', $post, $site, $type), $location))->toBe($code)
+        ->and(mapper()->providerStoreCode(importedEntry(str_repeat('p', 40), 'person-2', $post, $site, $type), $location))->not->toBe($code)
+        ->and(mapper()->providerStoreCode($person, importedEntry(str_repeat('l', 40), 'location-2', 1051275)))->not->toBe($code)
+        ->and($lone)->toBe('id--h'.substr(hash('sha256', 'location:location-1'), 0, 32));
+})->with([
+    'no source' => [null, 'uamshealth.com', 'post'],
+    'another site' => [1039557, 'uamshealth.com/northwest', 'post'],
+    'a term' => [1039557, 'uamshealth.com', 'term'],
+    'no positive ID' => [0, 'uamshealth.com', 'post'],
+]);
+
+it('reads the post ID from the configured field and site, and from no other', function (): void {
+    $long = str_repeat('l', 65);
+    $renamed = new EntryData($long, $long, values: ['origin' => ['site' => 'uamshealth.com', 'id' => '12', 'type' => 'post']], id: 'location-1');
+
+    expect(mapper(['wordpress_source' => 'origin'])->locationStoreCode($renamed))->toBe('id--l12')
+        ->and(mapper(['wordpress_source' => null])->locationStoreCode(importedEntry($long, 'location-1', 12)))->toStartWith('id--h')
+        ->and(new FieldMapper(['location' => ['wordpress_source' => 'wordpress_source']])->locationStoreCode(importedEntry($long, 'location-1', 12)))->toStartWith('id--h');
+});
+
+it('never takes a slug code for an ID code', function (): void {
+    expect(mapper()->locationStoreCode(importedEntry('id--l5', 'location-1', 9)))->toBe('id--l9');
+});
+
+it('leaves a long code of an entry without any ID for review', function (): void {
+    $long = str_repeat('l', 65);
+    $known = new EntryData('west', 'West', id: 'entry-1');
+
+    // One ID of the two is not enough to build from
+    expect(mapper()->providerStoreCode(new EntryData($long, $long), $known))->toBe($long.'_west')
+        ->and(mapper()->providerStoreCode($known, new EntryData($long, $long)))->toBe('west_'.$long);
+
+    expect(mapper()->locationStoreCode(new EntryData($long, $long)))->toBe($long)
+        ->and(mapper()->providerStoreCode(new EntryData($long, $long), new EntryData('west', 'West')))->toBe($long.'_west');
+});
+
+it('sends the ID code in the website address too', function (): void {
+    $location = locationEntry(str_repeat('l', 65));
+    $location = new EntryData($location->slug, $location->title, $location->url, $location->values, id: 'location-1');
+
+    $item = mapper()->locationItem($location, mapperSilos());
+
+    expect($item->storeCode)->toStartWith('id--h')
+        ->and($item->fields['websiteUri'] ?? '')->toContain('utm_specs='.$item->storeCode);
+});
+
+it('hashes both entry IDs under fixed labels, so a code stays the same between releases', function (): void {
+    $long = str_repeat('p', 65);
+
+    expect(mapper()->providerStoreCode(importedEntry($long, 'person-1', null), importedEntry('west', 'location-1', null)))
+        ->toBe('id--h'.substr(hash('sha256', 'provider:person-1:location:location-1'), 0, 32));
+});
+
+it('takes post ID 1, and no post where no WordPress site is configured', function (): void {
+    $long = str_repeat('l', 65);
+    $mapper = new FieldMapper(['wordpress_site' => '', 'location' => ['wordpress_source' => 'wordpress_source']]);
+
+    expect(mapper()->locationStoreCode(importedEntry($long, 'location-1', 1)))->toBe('id--l1')
+        ->and($mapper->locationStoreCode(importedEntry($long, 'location-1', 1, '')))->toStartWith('id--h');
+});
+
+it('takes no post ID that is not a whole number', function (): void {
+    $long = str_repeat('l', 65);
+    $location = new EntryData($long, $long, values: ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => '12a', 'type' => 'post']], id: 'location-1');
+
+    expect(mapper()->locationStoreCode($location))->toStartWith('id--h');
 });

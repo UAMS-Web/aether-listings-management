@@ -24,6 +24,7 @@ final readonly class EntryData
      * @param  string  $url  The entry's absolute URL, or empty when it has none.
      * @param  array<array-key, mixed>  $values  Field handle => value.
      * @param  ?EntryData  $parent  A child location's parent location, or null.
+     * @param  string  $id  The entry's ID, or empty when it is not known.
      */
     public function __construct(
         public string $slug,
@@ -31,6 +32,7 @@ final readonly class EntryData
         public string $url = '',
         public array $values = [],
         public ?EntryData $parent = null,
+        public string $id = '',
     ) {}
 
     /**

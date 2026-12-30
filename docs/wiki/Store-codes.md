@@ -10,9 +10,28 @@ A listing's store code is the key the sync finds it by. The add-on has to produc
 
 The rules are the WordPress sync's, so listings it keeps today are found.
 
+## A code over the limit
+
+Google takes a store code of at most 64 characters. A longer slug code is replaced by one built from IDs, which is then also the `{store_code}` in the listing's website address and the code in the activity log.
+
+| Listing | Every entry in the code has a post ID | An entry has none |
+| --- | --- | --- |
+| Location | `id--l<location post ID>` | `id--h<32 characters>` |
+| Provider at a location | `id--p<provider post ID>-l<location post ID>` | `id--h<32 characters>` |
+
+The post ID forms are the WordPress sync's, so the listing it made is found. A post ID is read from the field `mapping.location.wordpress_source` and `mapping.provider.wordpress_source` name (`wordpress_source` by default), and counts only when it is a post on the site `mapping.wordpress_site` names (`uamshealth.com` by default). Another site's post IDs can repeat this one's, so an entry from another site gets the hashed form.
+
+The hashed form is made from the entry IDs, so it stays the same for as long as the entries exist, however their slugs change. No slug code begins with `id--`.
+
+Run the importer's `wordpress_source` backfill before a silo goes live. An imported entry without the field gets the hashed form, so the listing WordPress made is not found and a second one is created. A code that changes later, when the field is filled in, leaves that second listing open, and the orphan report does not show it.
+
+A duplicated entry copies the field, so it has the same code as its original. An unpublished copy is ignored for that code. While both are published, the add-on cannot tell which the listing belongs to and syncs neither.
+
+Google has not been tried with a code of either form.
+
 ## Limits
 
-Google takes a store code of at most 64 characters. A longer code goes to review with the reason `Store code <code> is <n> characters, over the 64 Google allows`, and nothing is sent, so a person shortens it first. Since v0.4.0.
+A code that is still over 64 characters, which only an entry without an ID can have, goes to review with the reason `Store code <code> is <n> characters, over the 64 Google allows`, and nothing is sent. Since v0.4.0.
 
 ## How a code is looked up
 
