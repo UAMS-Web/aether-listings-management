@@ -330,6 +330,7 @@ final readonly class ListingSyncEntries
             $website ?? Values::str($entry->absoluteUrl()),
             array_replace($values, $identity->values ?? []),
             $parentEntry instanceof Entry ? $this->data($parentEntry, Kind::Location) : null,
+            Values::str($entry->id()),
         );
     }
 

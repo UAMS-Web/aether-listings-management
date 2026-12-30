@@ -15,6 +15,10 @@ namespace UAMSWeb\Aether\People\ListingsManagement\BusinessProfile;
  * - A location's store code is its slug, or `{parent_slug}_{child_slug}` for a
  *   child. A provider's is `{person_slug}_{location_slug}`, with the location's
  *   own slug even when it is a child.
+ * - A code over Google's limit is built from IDs instead: `id--l{post}` or
+ *   `id--p{post}-l{post}` from the WordPress post IDs, as the WordPress sync
+ *   builds it (UAMS-Web/UAMSWP-Find-a-Doc#1496), else `id--h` and a hash of the
+ *   entry IDs (UAMS-Web/aether-listings-management#380).
  * - A provider gets one listing per location it practices at, titled
  *   `<brand> - <name> - <location>`, the brand being the location's silo's `title_brand`.
  * - A location's title prefix, description and attributes are read from its
@@ -58,25 +62,92 @@ final readonly class FieldMapper
      */
     public function __construct(private array $config, private ?string $today = null) {}
 
+    /** How every store code built from IDs begins. No slug holds two hyphens in a row. */
+    public const string ID_CODE_PREFIX = 'id--';
+
     /**
-     * A location's store code: its slug, or its parent's slug and its own joined by `_`.
+     * A location's store code: its slug, or its parent's slug and its own joined by `_`,
+     * or a code built from its ID when that is over Google's limit.
      *
      * @param  EntryData  $location  The location.
      */
-    public static function locationStoreCode(EntryData $location): string
+    public function locationStoreCode(EntryData $location): string
     {
-        return ($location->parent instanceof EntryData ? $location->parent->slug.'_' : '').$location->slug;
+        $code = ($location->parent instanceof EntryData ? $location->parent->slug.'_' : '').$location->slug;
+
+        if (self::isUsable($code)) {
+            return $code;
+        }
+
+        $post = $this->postId($location, 'location');
+
+        if ($post !== null) {
+            return self::ID_CODE_PREFIX.'l'.$post;
+        }
+
+        // Without an ID there is nothing to build from, so the long code goes to a person
+        return $location->id === '' ? $code : self::hashCode('location:'.$location->id);
     }
 
     /**
-     * A provider's store code at one location: the person's slug and the location's own slug joined by `_`.
+     * A provider's store code at one location: the person's slug and the location's own slug
+     * joined by `_`, or a code built from both IDs when that is over Google's limit.
      *
      * @param  EntryData  $person  The provider.
      * @param  EntryData  $location  One of the provider's locations.
      */
-    public static function providerStoreCode(EntryData $person, EntryData $location): string
+    public function providerStoreCode(EntryData $person, EntryData $location): string
     {
-        return $person->slug.'_'.$location->slug;
+        $code = $person->slug.'_'.$location->slug;
+
+        if (self::isUsable($code)) {
+            return $code;
+        }
+
+        $provider = $this->postId($person, 'provider');
+        $place = $this->postId($location, 'location');
+
+        if ($provider !== null && $place !== null) {
+            return self::ID_CODE_PREFIX.'p'.$provider.'-l'.$place;
+        }
+
+        return $person->id === '' || $location->id === '' ? $code : self::hashCode('provider:'.$person->id.':location:'.$location->id);
+    }
+
+    /**
+     * Whether a slug code can be used as it is: Google takes it, and it cannot be read as an ID code.
+     */
+    private static function isUsable(string $code): bool
+    {
+        return mb_strlen($code, 'UTF-8') <= Sync::STORE_CODE_LIMIT && ! str_starts_with($code, self::ID_CODE_PREFIX);
+    }
+
+    /**
+     * A code of fixed length made from entry IDs, in a form neither a slug nor a WordPress code has.
+     */
+    private static function hashCode(string $key): string
+    {
+        return self::ID_CODE_PREFIX.'h'.substr(hash('sha256', $key), 0, 32);
+    }
+
+    /**
+     * The entry's post ID on the WordPress site the listings came from, or null when it has none.
+     *
+     * A post ID is unique on one site only, so an ID from any other site is not used.
+     *
+     * @param  string  $kind  `location` or `provider`, whose handles name the field.
+     */
+    private function postId(EntryData $entry, string $kind): ?int
+    {
+        $source = Values::arr($entry->get($this->handles($kind)['wordpress_source'] ?? null));
+        $site = Values::str($this->config['wordpress_site'] ?? null);
+        $id = Values::str($source['id'] ?? null);
+
+        if ($site === '' || Values::str($source['site'] ?? null) !== $site || Values::str($source['type'] ?? null) !== 'post') {
+            return null;
+        }
+
+        return ctype_digit($id) && (int) $id > 0 ? (int) $id : null;
     }
 
     /**
@@ -154,12 +225,14 @@ final readonly class FieldMapper
 
         [$categories, $unresolved] = $this->categories($location->get($handles['categories'] ?? null), Kind::Location);
 
+        $storeCode = $this->locationStoreCode($location);
+
         return new SyncItem(
-            self::locationStoreCode($location),
+            $storeCode,
             Kind::Location,
             $this->silo($location, $silos),
             $this->locationExcluded($location),
-            $fields + $categories + $this->website($location, self::locationStoreCode($location), Kind::Location) + $this->hours($location),
+            $fields + $categories + $this->website($location, $storeCode, Kind::Location) + $this->hours($location),
             $this->attributes($source),
             $unresolved,
             $this->locationPhotos($location),
@@ -184,7 +257,7 @@ final readonly class FieldMapper
         $items = [];
 
         foreach ($locations as $location) {
-            $storeCode = self::providerStoreCode($person, $location);
+            $storeCode = $this->providerStoreCode($person, $location);
             $fields = [];
 
             if ($name !== '') {
