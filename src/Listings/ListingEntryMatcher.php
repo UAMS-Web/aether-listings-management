@@ -178,7 +178,7 @@ final readonly class ListingEntryMatcher
         $parentPage = $entry->parent();
         $parent = $parentPage instanceof Page ? $parentPage->entry() : null;
 
-        return self::identity($entry, $values, $parent instanceof Entry ? self::identity($parent, $this->mappedValues($parent, $exclude, $handles['wordpress_source'] ?? null)) : null);
+        return self::identity($entry, $values, $parent instanceof Entry ? self::identity($parent, $this->mappedValues($parent, $exclude)) : null);
     }
 
     /**

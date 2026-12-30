@@ -937,6 +937,11 @@ it('never takes a slug code for an ID code', function (): void {
 
 it('leaves a long code of an entry without any ID for review', function (): void {
     $long = str_repeat('l', 65);
+    $known = new EntryData('west', 'West', id: 'entry-1');
+
+    // One ID of the two is not enough to build from
+    expect(mapper()->providerStoreCode(new EntryData($long, $long), $known))->toBe($long.'_west')
+        ->and(mapper()->providerStoreCode($known, new EntryData($long, $long)))->toBe('west_'.$long);
 
     expect(mapper()->locationStoreCode(new EntryData($long, $long)))->toBe($long)
         ->and(mapper()->providerStoreCode(new EntryData($long, $long), new EntryData('west', 'West')))->toBe($long.'_west');
@@ -950,4 +955,19 @@ it('sends the ID code in the website address too', function (): void {
 
     expect($item->storeCode)->toStartWith('id--h')
         ->and($item->fields['websiteUri'] ?? '')->toContain('utm_specs='.$item->storeCode);
+});
+
+it('hashes both entry IDs under fixed labels, so a code stays the same between releases', function (): void {
+    $long = str_repeat('p', 65);
+
+    expect(mapper()->providerStoreCode(importedEntry($long, 'person-1', null), importedEntry('west', 'location-1', null)))
+        ->toBe('id--h'.substr(hash('sha256', 'provider:person-1:location:location-1'), 0, 32));
+});
+
+it('takes post ID 1, and no post where no WordPress site is configured', function (): void {
+    $long = str_repeat('l', 65);
+    $mapper = new FieldMapper(['wordpress_site' => '', 'location' => ['wordpress_source' => 'wordpress_source']]);
+
+    expect(mapper()->locationStoreCode(importedEntry($long, 'location-1', 1)))->toBe('id--l1')
+        ->and($mapper->locationStoreCode(importedEntry($long, 'location-1', 1, '')))->toStartWith('id--h');
 });
