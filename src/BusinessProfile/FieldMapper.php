@@ -147,9 +147,11 @@ final readonly class FieldMapper
             return null;
         }
 
-        $post = ctype_digit($id) ? (int) $id : 0;
+        if (! ctype_digit($id) || (int) $id === 0) {
+            return null;
+        }
 
-        return $post > 0 ? $post : null;
+        return (int) $id;
     }
 
     /**

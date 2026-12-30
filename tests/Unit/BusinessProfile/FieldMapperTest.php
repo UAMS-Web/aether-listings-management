@@ -971,3 +971,10 @@ it('takes post ID 1, and no post where no WordPress site is configured', functio
     expect(mapper()->locationStoreCode(importedEntry($long, 'location-1', 1)))->toBe('id--l1')
         ->and($mapper->locationStoreCode(importedEntry($long, 'location-1', 1, '')))->toStartWith('id--h');
 });
+
+it('takes no post ID that is not a whole number', function (): void {
+    $long = str_repeat('l', 65);
+    $location = new EntryData($long, $long, values: ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => '12a', 'type' => 'post']], id: 'location-1');
+
+    expect(mapper()->locationStoreCode($location))->toStartWith('id--h');
+});
