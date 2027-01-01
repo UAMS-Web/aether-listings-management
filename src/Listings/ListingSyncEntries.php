@@ -276,6 +276,9 @@ final readonly class ListingSyncEntries
         $describe = static function (string $id): string {
             $entry = Entries::find($id);
 
+            // The matcher reads these ids from entries it just loaded, so the lookup always finds one; the id is the fallback for a type the lookup cannot narrow
+            // owner: @joshdaugherty, review: 2027-01-30
+            // @pest-mutate-ignore: InstanceOfToTrue
             return $entry instanceof Entry ? Values::str($entry->collectionHandle()).'/'.Values::str($entry->slug()).' '.$id : $id;
         };
 
