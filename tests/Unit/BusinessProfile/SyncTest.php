@@ -1075,6 +1075,15 @@ it('sends a store code over 64 characters to review, naming it and its length, w
         ->and($store->created('2026-11-22'))->toBe(0);
 });
 
+it('sends an item with a review reason to review, naming it, with no call', function (): void {
+    $item = syncItem(code: 'id--l123')->withReviewReason('Store code id--l123 is claimed by 2 published entries');
+    $run = runSync([$item], [syncListing(code: 'id--l123')]);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Review)
+        ->and($run['outcomes'][0]->reason)->toBe('Store code id--l123 is claimed by 2 published entries')
+        ->and($run['transport']->requests)->toBe([]);
+});
+
 it('sends a store code of exactly 64 characters, counted in characters rather than bytes', function (string $code): void {
     $run = runSync([syncItem(code: $code)]);
 

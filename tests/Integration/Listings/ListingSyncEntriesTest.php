@@ -19,6 +19,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Photo;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SpecialHours;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
@@ -518,4 +519,42 @@ it('still traces a draft entry whose slug code a published entry also makes', fu
     $draft = ListingContent::entry('clinical_locations', 'main_west', published: false);
 
     expect(array_keys(app(ListingSyncEntries::class)->rows($draft)))->toBe(['main_west']);
+});
+
+it('sends two published entries that claim one ID code to review, naming both', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 123, 'type' => 'post']];
+    $long = str_repeat('l', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source);
+
+    foreach ([$original, $copy] as $entry) {
+        $items = listingItems($entry);
+        $location = collect($items)->firstWhere('storeCode', 'id--l123');
+        $reason = $location instanceof SyncItem ? (string) $location->reviewReason : '';
+
+        expect($location)->toBeInstanceOf(SyncItem::class)
+            ->and($reason)->toContain('Store code id--l123 is claimed by 2 published entries')
+            ->and($reason)->toContain('clinical_locations/'.$long.' '.Values::str($original->id()))
+            ->and($reason)->toContain('clinical_locations/'.$long.'-1 '.Values::str($copy->id()))
+            ->and($reason)->toContain('Clear the wordpress_source field on the copy');
+    }
+});
+
+it('syncs a single entry of an ID code as before, and a copy that is unpublished leaves it alone', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 456, 'type' => 'post']];
+    $long = str_repeat('m', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    ListingContent::entry('clinical_locations', $long.'-1', $source, published: false);
+
+    $items = listingItems($original);
+
+    expect(array_column($items, 'storeCode'))->toContain('id--l456')
+        ->and(collect($items)->firstWhere('storeCode', 'id--l456')?->reviewReason)->toBeNull();
+});
+
+it('reports no conflict for two published entries whose slug codes differ', function (): void {
+    $one = ListingContent::entry('clinical_locations', 'east');
+    ListingContent::entry('clinical_locations', 'west');
+
+    expect(collect(listingItems($one))->pluck('reviewReason')->filter()->all())->toBe([]);
 });
