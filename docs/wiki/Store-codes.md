@@ -25,7 +25,9 @@ The hashed form is made from the entry IDs, so it stays the same for as long as 
 
 Run the importer's `wordpress_source` backfill before a silo goes live. An imported entry without the field gets the hashed form, so the listing WordPress made is not found and a second one is created. A code that changes later, when the field is filled in, leaves that second listing open, and the orphan report does not show it.
 
-A duplicated entry copies the field, so it has the same code as its original. An unpublished copy is ignored for that code. While both are published, the add-on cannot tell which the listing belongs to and syncs neither.
+A duplicated entry copies the field, so it has the same code as its original. An unpublished copy is ignored for that code. While both are published, the add-on cannot tell which the listing belongs to and syncs neither. Each of the two entries' runs reports a review outcome, `Store code <code> is claimed by <n> published entries (<entries>), so the listing is not synced`, and the reason names every claimant by collection, slug and entry ID (`clinical_locations/<slug> <id>`), with the location it is at for a provider.
+
+To resolve it, decide which entry the listing belongs to. Clear the `wordpress_source` field on the copy, which gives it a hashed code of its own, or unpublish the copy so it is ignored for the code. The next sync then finds one claimant and updates the listing as before.
 
 Google has not been tried with a code of either form.
 
