@@ -22,6 +22,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncRunner;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\FakeTransport;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\TemporaryPaths;
 
 /**
  * One saved entry run through the listing sync.
@@ -350,7 +351,7 @@ function clinicWithListingCover(): string
 {
     config()->set('filesystems.disks.listing_photos', [
         'driver' => 'local',
-        'root' => sys_get_temp_dir().'/'.uniqid('listing-photos-', true),
+        'root' => TemporaryPaths::make('listing-photos'),
         'url' => 'https://images.example.test',
     ]);
     $container = new AssetContainer;

@@ -28,7 +28,7 @@ final class ListingContent
      */
     public static function marker(string $content): string
     {
-        $path = sys_get_temp_dir().'/alm-marker-'.bin2hex(random_bytes(8));
+        $path = TemporaryPaths::make('alm-marker');
         file_put_contents($path, $content);
 
         return $path;
