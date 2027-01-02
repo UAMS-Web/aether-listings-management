@@ -28,6 +28,7 @@ use UAMSWeb\Aether\People\ListingsManagement\Listings\SpecialHoursSource;
 use UAMSWeb\Aether\People\ListingsManagement\Notifications\ReviewListingLookup;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
 use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\ListingContent;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\TemporaryPaths;
 
 /**
  * The listings a saved entry asks for.
@@ -295,7 +296,7 @@ it('falls back to the stored category names where nothing augments', function ()
 
 it('reads photos as the public addresses of their assets', function (): void {
     // Only addresses are read, so the disk needs no files
-    config()->set('filesystems.disks.photos', ['driver' => 'local', 'root' => sys_get_temp_dir().'/'.uniqid('photos-', true), 'url' => 'https://cdn.example.test']);
+    config()->set('filesystems.disks.photos', ['driver' => 'local', 'root' => TemporaryPaths::make('photos'), 'url' => 'https://cdn.example.test']);
     $container = new AssetContainer;
     $container->handle('photos');
     $container->disk('photos');
@@ -440,7 +441,7 @@ it('reads a computed short name', function (): void {
 });
 
 it('reads the cover, the other photos and the wayfinding photo from their assets', function (): void {
-    config()->set('filesystems.disks.photos', ['driver' => 'local', 'root' => sys_get_temp_dir().'/'.uniqid('photos-', true), 'url' => 'https://cdn.example.test']);
+    config()->set('filesystems.disks.photos', ['driver' => 'local', 'root' => TemporaryPaths::make('photos'), 'url' => 'https://cdn.example.test']);
     $container = new AssetContainer;
     $container->handle('photos');
     $container->disk('photos');
