@@ -89,8 +89,9 @@ final readonly class ListingSyncEntries
             $location = Entries::find($id);
             if ($location instanceof Entry && $location->collectionHandle() === $this->content->locations && $location->status() === 'published') {
                 $item = $this->providerItem($entry, $location, true);
-                if ($item instanceof SyncItem && $this->matches($item, $location, $entry)) {
-                    $items[] = $item;
+                $resolved = $item instanceof SyncItem ? $this->resolved($item, $location, $entry) : null;
+                if ($resolved instanceof SyncItem) {
+                    $items[] = $resolved;
                 }
             }
         }
@@ -129,6 +130,16 @@ final readonly class ListingSyncEntries
                     if ($item instanceof SyncItem) {
                         $rows[$item->storeCode] = $this->row($item, $location, $entry);
                     }
+                }
+            }
+        }
+
+        // A duplicated entry holds its original's post ID. An unpublished copy must not take over the code of a
+        // published entry's listing, which would then be judged by the copy and closed
+        if ($entry->status() !== 'published') {
+            foreach ($rows as $code => $row) {
+                if (str_starts_with($code, FieldMapper::ID_CODE_PREFIX) && $this->matcher->claims($this->silos->account((string) $row['silo'], Kind::from($row['kind'])), $code) !== []) {
+                    unset($rows[$code]);
                 }
             }
         }
@@ -190,15 +201,21 @@ final readonly class ListingSyncEntries
      */
     private function locationListings(Entry $entry): array
     {
-        $items = [$this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos)];
+        $items = [];
+        $location = $this->resolved($this->mapper->locationItem($this->data($entry, Kind::Location), $this->silos), $entry);
+        if ($location instanceof SyncItem) {
+            $items[] = $location;
+        }
+
         foreach ($this->providersAt(Values::str($entry->id())) as $provider) {
             $item = $this->providerItem($provider, $entry, true);
-            if ($item instanceof SyncItem && $this->matches($item, $entry, $provider)) {
-                $items[] = $item;
+            $resolved = $item instanceof SyncItem ? $this->resolved($item, $entry, $provider) : null;
+            if ($resolved instanceof SyncItem) {
+                $items[] = $resolved;
             }
         }
 
-        return array_filter($items, fn (SyncItem $item): bool => $item->kind === Kind::Provider || $this->matches($item, $entry));
+        return $items;
     }
 
     /**
@@ -226,6 +243,46 @@ final readonly class ListingSyncEntries
         }
 
         return $children;
+    }
+
+    /**
+     * The item as the sync takes it: as it is where one published entry claims its code, marked for review where
+     * several claim an ID-based one, and none where no entry does or the item is excluded.
+     */
+    private function resolved(SyncItem $item, Entry $location, ?Entry $person = null): ?SyncItem
+    {
+        if ($this->matches($item, $location, $person)) {
+            return $item;
+        }
+
+        if ($item->excluded || $item->silo === null || ! str_starts_with($item->storeCode, FieldMapper::ID_CODE_PREFIX)) {
+            return null;
+        }
+
+        // A duplicated entry holds its original's post ID, so both make the code and the listing has no single owner
+        $claims = $this->matcher->claims($this->silos->account($item->silo, $item->kind), $item->storeCode);
+        if (count($claims) < 2) {
+            return null;
+        }
+
+        $names = array_map(fn (array $claim): string => $this->claimant($claim['locationEntryId'], $claim['providerEntryId']), $claims);
+
+        return $item->withReviewReason('Store code '.$item->storeCode.' is claimed by '.count($claims).' published entries ('.implode(', ', $names).'), so the listing is not synced. Clear the wordpress_source field on the copy, or unpublish it');
+    }
+
+    /** Name an entry that claims a code by its collection, slug and ID, and the location it is at for a provider. */
+    private function claimant(string $location, ?string $provider): string
+    {
+        $describe = static function (string $id): string {
+            $entry = Entries::find($id);
+
+            // The matcher reads these ids from entries it just loaded, so the lookup always finds one; the id is the fallback for a type the lookup cannot narrow
+            // owner: @joshdaugherty, review: 2027-01-30
+            // @pest-mutate-ignore: InstanceOfToTrue
+            return $entry instanceof Entry ? Values::str($entry->collectionHandle()).'/'.Values::str($entry->slug()).' '.$id : $id;
+        };
+
+        return $provider === null ? $describe($location) : $describe($provider).' at '.$describe($location);
     }
 
     private function matches(SyncItem $item, Entry $location, ?Entry $person = null): bool
@@ -330,6 +387,7 @@ final readonly class ListingSyncEntries
             $website ?? Values::str($entry->absoluteUrl()),
             array_replace($values, $identity->values ?? []),
             $parentEntry instanceof Entry ? $this->data($parentEntry, Kind::Location) : null,
+            Values::str($entry->id()),
         );
     }
 

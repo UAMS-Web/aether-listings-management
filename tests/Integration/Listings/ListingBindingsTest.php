@@ -141,20 +141,20 @@ it('runs a live silo as a dry run for a copy that kept the URL, the host and the
     'with a marker that names another folder' => ['/home/another-site', 'the file BUSINESS_PROFILE_PRODUCTION_MARKER names does not name this folder'],
 ]);
 
-it('runs a live silo as a dry run while the marker is inside the site\'s folder', function (): void {
+it("runs a live silo as a dry run while the marker is inside the site's folder", function (): void {
     $inside = base_path('alm-marker-'.bin2hex(random_bytes(4)));
     file_put_contents($inside, base_path());
     config()->set('aether-listings-management.production_marker', $inside);
 
     try {
         expect(app(Silos::class)->mode('uams'))->toBe(Mode::DryRun)
-            ->and(app(Silos::class)->notProduction)->toBe('the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site\'s folder');
+            ->and(app(Silos::class)->notProduction)->toBe("the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site's folder");
     } finally {
         unlink($inside);
     }
 });
 
-it('writes as live where the marker names the site\'s folder', function (): void {
+it("writes as live where the marker names the site's folder", function (): void {
     expect(app(Silos::class)->mode('uams'))->toBe(Mode::Live)
         ->and(app(Silos::class)->notProduction)->toBe('');
 });

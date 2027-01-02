@@ -55,6 +55,7 @@ export const WORKFLOWS = [
     ['check-untyped-issues.yml', 'writing-issues'],
     ['check-commit-session-links.yml', 'writing-pull-requests'],
     ['check-pr-em-dashes.yml', 'writing-pull-requests'],
+    ['release-bump.yml', 'writing-release-notes'],
 ]
 
 /**

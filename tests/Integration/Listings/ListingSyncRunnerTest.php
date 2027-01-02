@@ -13,6 +13,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Client;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\HttpResponse;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\RateLimitedException;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\FileListingRecords;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingRecords;
@@ -663,4 +664,58 @@ it('stops the run rather than treat unreadable records as empty', function (): v
 
     expect(static fn (): array => keptListing('gbp-listings:settled:x'))->toThrow(RuntimeException::class)
         ->and(static fn (): array => keptPhotos('gbp-listings:photos:x'))->toThrow(RuntimeException::class);
+});
+
+it('keeps the records of other listings and each sent photo address once, and only addresses', function (): void {
+    $records = app(ListingRecords::class);
+    $records->keepListing('gbp-listings:settled:a', ['listing' => 'locations/1']);
+    $records->keepListing('gbp-listings:settled:b', ['listing' => 'locations/2']);
+    Cache::forever('gbp-listings:photos:a', [5, 'https://old.example.test/a.png', 'https://old.example.test/a.png', 'https://old.example.test/b.png']);
+
+    expect(keptListing('gbp-listings:settled:a'))->toBe(['listing' => 'locations/1'])
+        ->and(keptListing('gbp-listings:settled:b'))->toBe(['listing' => 'locations/2'])
+        ->and(keptPhotos('gbp-listings:photos:a'))->toBe(['https://old.example.test/a.png', 'https://old.example.test/b.png']);
+});
+
+it('takes the kept name over an older one the cache still holds', function (): void {
+    ListingContent::entry('clinical_locations', 'west');
+    $google = ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old title']]]);
+    app(ListingRecords::class)->keepListing(settledKey('accounts/101', 'west'), ['listing' => 'locations/1']);
+    Cache::forever(settledKey('accounts/101', 'west'), ['fingerprint' => 'earlier', 'listing' => 'locations/8', 'awaiting_inventory' => true]);
+
+    runListings('clinical_locations-west');
+
+    expect(ListingContent::sent($google, 'PATCH', '/locations/1'))->toHaveCount(1);
+});
+
+it('drops an older record from the cache once a run by hand has written the listing', function (): void {
+    $entry = ListingContent::entry('clinical_locations', 'west');
+    ListingContent::listings(['accounts/101' => [['name' => 'locations/1', 'storeCode' => 'west', 'title' => 'Old title']]]);
+    Cache::forever(settledKey('accounts/101', 'west'), ['listing' => 'locations/1']);
+
+    iterator_to_array(app(ListingSyncRunner::class)->byHand([$entry], app(Silos::class), null));
+
+    expect(Cache::has(settledKey('accounts/101', 'west')))->toBeFalse()
+        ->and(keptListing(settledKey('accounts/101', 'west')))->toBe(['listing' => 'locations/1']);
+});
+
+it('writes a sent photo address once when the listing already has it', function (): void {
+    config()->set('aether-listings-management.mapping.logo', 'https://uamshealth.com/logo.png');
+    ListingContent::entry('clinical_locations', 'west', ListingContent::address());
+    $key = 'gbp-listings:photos:'.hash('sha256', 'locations/9');
+    app(ListingRecords::class)->keepPhotos($key, ['https://uamshealth.com/logo.png']);
+    ListingContent::google(static fn (string $method, string $path): HttpResponse => match (true) {
+        $path === '/v1/accounts' => ListingContent::accounts('accounts/101'),
+        str_ends_with($path, '/media') && $method === 'GET' => FakeTransport::json(['mediaItems' => []]),
+        str_ends_with($path, '/media') => FakeTransport::json(['name' => 'media/1']),
+        $path === '/v1/accounts/101/locations' && $method === 'POST' => FakeTransport::json(['name' => 'locations/9']),
+        $path === '/v1/accounts/101/locations' => FakeTransport::json(['locations' => []]),
+        default => FakeTransport::json(['name' => 'locations/9', 'attributes' => []]),
+    });
+
+    runListings('clinical_locations-west');
+
+    // The file itself, because reading through the records leaves a repeat out
+    $written = json_decode((string) file_get_contents(Values::str(config('aether-listings-management.state_path')).'/listings.json'), true);
+    expect(data_get($written, 'photos.'.$key))->toBe(['https://uamshealth.com/logo.png']);
 });

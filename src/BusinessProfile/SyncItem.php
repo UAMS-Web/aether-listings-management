@@ -20,6 +20,7 @@ final readonly class SyncItem
      * @param  list<Photo>  $photos  The photos the content asks for: the logo, the cover and the others, in order.
      * @param  array<string, list<string>>  $photosSent  Listing resource name => the photo addresses already sent to that listing.
      * @param  ?string  $skipReason  Why the content cannot be sent as it stands, or null when it can; a reason makes the sync skip the item and say so.
+     * @param  ?string  $reviewReason  Why a person has to look at the item before anything is sent, or null; a reason makes the sync send it to review with that reason.
      */
     public function __construct(
         public string $storeCode,
@@ -34,6 +35,7 @@ final readonly class SyncItem
         public array $photos = [],
         public array $photosSent = [],
         public ?string $skipReason = null,
+        public ?string $reviewReason = null,
     ) {}
 
     /**
@@ -46,7 +48,17 @@ final readonly class SyncItem
         $fields = $this->fields;
         unset($fields[$field]);
 
-        return new self($this->storeCode, $this->kind, $this->silo, $this->excluded, $fields, $this->attributes, $this->unresolvedCategories, $this->photos, $this->photosSent, $this->skipReason);
+        return new self($this->storeCode, $this->kind, $this->silo, $this->excluded, $fields, $this->attributes, $this->unresolvedCategories, $this->photos, $this->photosSent, $this->skipReason, $this->reviewReason);
+    }
+
+    /**
+     * This item marked for a person to look at, so the sync sends nothing for it.
+     *
+     * @param  string  $reason  Why, naming what the person has to look at.
+     */
+    public function withReviewReason(string $reason): self
+    {
+        return new self($this->storeCode, $this->kind, $this->silo, $this->excluded, $this->fields, $this->attributes, $this->unresolvedCategories, $this->photos, $this->photosSent, $this->skipReason, $reason);
     }
 
     /**

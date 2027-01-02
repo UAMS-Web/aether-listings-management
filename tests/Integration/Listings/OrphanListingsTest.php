@@ -384,6 +384,20 @@ it('logs the planned closure of a dry run and writes nothing', function (): void
         ->and(app(ActivityLog::class)->recent()[0])->toMatchArray(['action' => 'close', 'mode' => 'dry-run']);
 });
 
+it('says why a planned closure is capped, ahead of its cause', function (): void {
+    config()->set('aether-listings-management.production_host', 'other.example.test');
+    orphanRegister(orphanJane());
+    orphanPublish(orphanJane(), false);
+    orphanGoogle();
+    $orphans = app(OrphanListings::class);
+    $orphans->check(1000, orphanShown());
+
+    $steps = orphanCloseDue(1000 + 14 * DAY, $orphans->check(1000 + 14 * DAY, orphanShown()), orphanShown());
+    $reason = 'Dry run, no write made (the host in APP_URL is not the one in BUSINESS_PROFILE_PRODUCTION_HOST): unpublished for 14 days';
+
+    expect(orphanReasons($steps))->toBe([$reason, $reason]);
+});
+
 it('leaves a listing of a silo that is off alone', function (): void {
     config()->set('aether-listings-management.modes.uams', 'off');
     orphanRegister(orphanJane());

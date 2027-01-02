@@ -161,7 +161,12 @@ return [
     */
     'mapping' => [
 
+        // The WordPress site the existing listings were made from, as `wordpress_source.site` names it.
+        // Its post IDs build the store code of a listing whose slug code is over Google's limit.
+        'wordpress_site' => 'uamshealth.com',
+
         'location' => [
+            'wordpress_source' => 'wordpress_source',
             'street' => 'resolved_street_address',
             'facility' => 'resolved_facility_name',
             'facility_level' => 'resolved_facility_level',
@@ -210,6 +215,7 @@ return [
         ],
 
         'provider' => [
+            'wordpress_source' => 'wordpress_source',
             'name' => 'full_name_with_credentials',
             'short_name' => 'display_name_short_with_prefix',
             'clinical_title' => 'clinical_title',

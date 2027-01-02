@@ -91,8 +91,7 @@ For a public form (a Statamic form, a search, a sign-up), the task is a visitor 
    failed.
 5. **Run the wrong-name control** on one field, as above.
 
-Visible keyboard focus and contrast are part of the same floor and are checked separately: contrast
-with the `wcag-contrast` skill, which computes the ratio rather than judging it by eye.
+Visible keyboard focus and contrast are part of the same floor and are checked separately.
 
 ## Where it runs
 

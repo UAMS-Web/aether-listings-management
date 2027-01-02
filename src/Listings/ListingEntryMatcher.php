@@ -52,9 +52,25 @@ final readonly class ListingEntryMatcher
      */
     public function matchContent(string $account, string $storeCode): ?array
     {
+        $matches = $this->claims($account, $storeCode);
+
+        if (count($matches) !== 1 || $matches[0]['excluded']) {
+            return null;
+        }
+
+        return ['locationEntryId' => $matches[0]['locationEntryId'], 'providerEntryId' => $matches[0]['providerEntryId']];
+    }
+
+    /**
+     * Every published entry pair that claims a store code in this account, the excluded ones included.
+     *
+     * @return list<array{locationEntryId: non-empty-string, providerEntryId: ?string, excluded: bool}>
+     */
+    public function claims(string $account, string $storeCode): array
+    {
         $owners = $this->silos->owners($account);
         if (count($owners) !== 1) {
-            return null;
+            return [];
         }
         [$owner] = $owners;
 
@@ -66,6 +82,12 @@ final readonly class ListingEntryMatcher
         foreach (array_keys($pieces) as $split) {
             $providerSlugs[] = implode('_', array_slice($pieces, 0, $split));
             $locationSlugs[] = implode('_', array_slice($pieces, $split));
+        }
+
+        // A code built from IDs holds no slug, so every published entry is a candidate
+        if (str_starts_with($storeCode, FieldMapper::ID_CODE_PREFIX)) {
+            $locationSlugs = null;
+            $providerSlugs = null;
         }
 
         $locations = $this->publishedEntries($this->content->locations, $locationSlugs);
@@ -80,7 +102,7 @@ final readonly class ListingEntryMatcher
 
             $id = self::idOf($entry);
 
-            if ($this->silos->account($owner, Kind::Location) === $account && FieldMapper::locationStoreCode($data) === $storeCode) {
+            if ($this->silos->account($owner, Kind::Location) === $account && $this->mapper->locationStoreCode($data) === $storeCode) {
                 $matches[] = ['locationEntryId' => $id, 'providerEntryId' => null, 'excluded' => $this->mapper->locationExcluded($data)];
             }
 
@@ -89,8 +111,8 @@ final readonly class ListingEntryMatcher
             }
 
             foreach ($providers as $provider) {
-                $person = self::identity($provider, $this->mappedValues($provider, $providerMapping['exclude'] ?? null));
-                if (FieldMapper::providerStoreCode($person, $data) !== $storeCode || ! in_array($id, Values::arr($provider->get($this->content->providerLocations)), true)) {
+                $person = self::identity($provider, $this->mappedValues($provider, $providerMapping['exclude'] ?? null, $providerMapping['wordpress_source'] ?? null));
+                if ($this->mapper->providerStoreCode($person, $data) !== $storeCode || ! in_array($id, Values::arr($provider->get($this->content->providerLocations)), true)) {
                     continue;
                 }
 
@@ -102,17 +124,13 @@ final readonly class ListingEntryMatcher
             }
         }
 
-        if (count($matches) !== 1 || $matches[0]['excluded']) {
-            return null;
-        }
-
-        return ['locationEntryId' => $matches[0]['locationEntryId'], 'providerEntryId' => $matches[0]['providerEntryId']];
+        return $matches;
     }
 
-    /** @param list<string> $slugs
+    /** @param ?list<string> $slugs Null for every published entry.
      * @return list<Entry>
      */
-    private function publishedEntries(string $collection, array $slugs): array
+    private function publishedEntries(string $collection, ?array $slugs): array
     {
         $entries = [];
         /** @var EntryQueryBuilder $query */
@@ -120,7 +138,10 @@ final readonly class ListingEntryMatcher
         $query->where('collection', $collection);
         // Only narrows the query: the store code comparison decides which entries match
         // @pest-mutate-ignore: RemoveMethodCall
-        $query->whereIn('slug', $slugs);
+        if ($slugs !== null) {
+            $query->whereIn('slug', $slugs);
+        }
+
         $query->whereStatus('published');
 
         $result = $query->get();
@@ -143,7 +164,7 @@ final readonly class ListingEntryMatcher
     {
         $handles = Values::arr($this->mapping['location'] ?? null);
         $exclude = $handles['exclude'] ?? null;
-        $values = $this->mappedValues($entry, $exclude, $handles['exclude_providers'] ?? null, $handles['brand_query'] ?? null, $handles['types'] ?? null);
+        $values = $this->mappedValues($entry, $exclude, $handles['exclude_providers'] ?? null, $handles['brand_query'] ?? null, $handles['types'] ?? null, $handles['wordpress_source'] ?? null);
         $brandField = Values::str($handles['brand'] ?? null);
         // A blank handle reads nothing, so entering here would change nothing
         // @pest-mutate-ignore: EmptyStringToNotEmpty
@@ -187,7 +208,7 @@ final readonly class ListingEntryMatcher
     {
         // Matching reads no title
         // @pest-mutate-ignore: EmptyStringToNotEmpty
-        return new EntryData(Values::str($entry->slug()), '', values: $values, parent: $parent);
+        return new EntryData(Values::str($entry->slug()), '', values: $values, parent: $parent, id: self::idOf($entry));
     }
 
     /** @return array<string, mixed> */

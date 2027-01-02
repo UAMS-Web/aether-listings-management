@@ -1,0 +1,87 @@
+name: Release bump
+
+# Moves every consumer of this Composer package to a release the moment it is published
+# (UAMS-Web/uams-claude-skills#1312). The reusable workflow `release-bump.yml` in
+# UAMS-Web/uams-ci-workflows waits for Packagist to list the release, finds every non-archived
+# repository of the organization whose default-branch `composer.json` requires the package, and
+# files an issue and opens a pull request in each. It never merges.
+#
+# Template: .claude/skills/writing-release-notes/templates/release-bump.yml
+# in UAMS-Web/uams-claude-skills, written to .github/workflows/release-bump.yml in each add-on and
+# `patches-*` package repository by the sync, which rewrites it when the template changes. The
+# template owns the whole copy, this header included. The synced-files skill's
+# check-workflow-copies.mjs fails when the copy differs from the template.
+#
+# A release published as a pre-release files nothing: the `package` job is skipped for one, and the
+# call needs it. The package name is read from this repository's `composer.json`, so a repository
+# whose name differs from its package name (`audio-pronunciation-playback` is
+# `uams-web/audio-pronunciation-playback`) needs no input, and a `composer.json` with no `name` fails
+# the job rather than bumping the wrong package.
+#
+# `uses:` names the commit a release tag points to, with the tag in a comment, never a branch or the
+# tag itself: a tag can be moved to other code and a commit cannot (UAMS-Web/uams-claude-skills#1033).
+# Read a tag's commit with `git ls-remote <repository> 'refs/tags/vX.Y.Z' 'refs/tags/vX.Y.Z^{}'`: the
+# `^{}` line when the tag is annotated, the only line when it is not.
+#
+# `secrets: inherit` passes the organization secret that holds the GitHub App's private key, and the
+# reusable workflow reads the organization variable that holds its Client ID, so no key is named here.
+# A repository that must not carry this caller sets `"shipSeeds": false` on its manifest entry in
+# UAMS-Web/uams-claude-skills (see the `cutting-releases` rule).
+#
+# The call and the job are gated on `vars.RUN_REMOTE_CI != 'false'`.
+#
+# A manual dispatch is always a dry run (UAMS-Web/uams-claude-skills#1376). It takes the tag of an
+# existing release, passes `dry-run: true` to the reusable workflow, prints the plan, and files
+# nothing, so the caller can be exercised without publishing a release. The only way to bump
+# consumers is to publish a release.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: The tag of an existing release to plan for. Nothing is filed.
+        type: string
+        required: true
+
+# Nothing at the workflow level; the App token the called workflow mints does the writing.
+permissions: {}
+
+jobs:
+  package:
+    name: Read the package name
+    if: >-
+      vars.RUN_REMOTE_CI != 'false'
+      && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.read.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: read
+        name: Read the name from composer.json
+        run: |
+          name=$(jq -r '.name // empty' composer.json)
+          if [ -z "$name" ]; then
+            echo "composer.json has no name" >&2
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+  release-bump:
+    needs: [package]
+    if: vars.RUN_REMOTE_CI != 'false'
+    permissions:
+      contents: read
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/release-bump.yml@f3297abb1ce229ec77feb315c2c70fee135fda77 # v0.39.6
+    secrets: inherit
+    with:
+      package: ${{ needs.package.outputs.name }}
+      release-tag: ${{ inputs.release-tag }}
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}

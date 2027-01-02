@@ -19,6 +19,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Photo;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SpecialHours;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\SyncItem;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\EveryProviderQualifies;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingEntryMatcher;
 use UAMSWeb\Aether\People\ListingsManagement\Listings\ListingSyncEntries;
@@ -483,4 +484,145 @@ it('keeps the category id and the title of each term', function (): void {
 
     expect(data_get($item->fields, 'categories.primaryCategory.name'))->toBe('categories/gcid:medical_clinic')
         ->and($item->unresolvedCategories)->toBe(['No such category']);
+});
+
+it("keeps a draft copy of an imported entry from taking over its original's ID code", function (): void {
+    $source = static fn (int $post): array => ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => $post, 'type' => 'post']];
+    $long = str_repeat('l', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source(123));
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source(123), published: false);
+    $alone = ListingContent::entry('clinical_locations', str_repeat('m', 65), $source(456), published: false);
+    $entries = app(ListingSyncEntries::class);
+
+    expect(array_keys($entries->rows($original)))->toBe(['id--l123'])
+        ->and($entries->rows($copy))->toBe([])
+        // An unpublished entry no published one shares a code with is still traced
+        ->and(array_keys($entries->rows($alone)))->toBe(['id--l456']);
+});
+
+it('traces a draft location of no silo under its ID code', function (): void {
+    $draft = ListingContent::entry('clinical_locations', str_repeat('n', 65), [
+        'brand_organization_query' => true,
+        'wordpress_source' => ['site' => 'uamshealth.com', 'id' => 789, 'type' => 'post'],
+    ], published: false);
+
+    $rows = app(ListingSyncEntries::class)->rows($draft);
+
+    expect(array_keys($rows))->toBe(['id--l789'])
+        ->and($rows['id--l789']['silo'])->toBeNull();
+});
+
+it('still traces a draft entry whose slug code a published entry also makes', function (): void {
+    $parent = ListingContent::entry('clinical_locations', 'main');
+    $child = ListingContent::entry('clinical_locations', 'west');
+    locationTree([['entry' => $parent->id(), 'children' => [['entry' => $child->id()]]]]);
+    $draft = ListingContent::entry('clinical_locations', 'main_west', published: false);
+
+    expect(array_keys(app(ListingSyncEntries::class)->rows($draft)))->toBe(['main_west']);
+});
+
+it('sends two published entries that claim one ID code to review, naming both', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 123, 'type' => 'post']];
+    $long = str_repeat('l', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source);
+
+    foreach ([$original, $copy] as $entry) {
+        $items = listingItems($entry);
+        $location = collect($items)->firstWhere('storeCode', 'id--l123');
+        $reason = $location instanceof SyncItem ? (string) $location->reviewReason : '';
+
+        expect($location)->toBeInstanceOf(SyncItem::class)
+            ->and($reason)->toContain('Store code id--l123 is claimed by 2 published entries')
+            ->and($reason)->toContain('clinical_locations/'.$long.' '.Values::str($original->id()))
+            ->and($reason)->toContain('clinical_locations/'.$long.'-1 '.Values::str($copy->id()))
+            ->and($reason)->toContain('Clear the wordpress_source field on the copy');
+    }
+});
+
+it('syncs a single entry of an ID code as before, and a copy that is unpublished leaves it alone', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 456, 'type' => 'post']];
+    $long = str_repeat('m', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    ListingContent::entry('clinical_locations', $long.'-1', $source, published: false);
+
+    $items = listingItems($original);
+
+    expect(array_column($items, 'storeCode'))->toContain('id--l456')
+        ->and(collect($items)->firstWhere('storeCode', 'id--l456')?->reviewReason)->toBeNull();
+});
+
+it('reports no conflict for two published entries whose slug codes differ', function (): void {
+    $one = ListingContent::entry('clinical_locations', 'east');
+    ListingContent::entry('clinical_locations', 'west');
+
+    expect(collect(listingItems($one))->pluck('reviewReason')->filter()->all())->toBe([]);
+});
+
+it('words the review reason with the count and each claimant in order, for a location', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 321, 'type' => 'post']];
+    $long = str_repeat('k', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source);
+
+    $location = collect(listingItems($original))->firstWhere('storeCode', 'id--l321');
+
+    expect($location?->reviewReason)->toBe('Store code id--l321 is claimed by 2 published entries (clinical_locations/'.$long.' '.Values::str($original->id()).', clinical_locations/'.$long.'-1 '.Values::str($copy->id()).'), so the listing is not synced. Clear the wordpress_source field on the copy, or unpublish it');
+});
+
+it('names the provider and the location of each claimant of a provider code', function (): void {
+    $place = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 900, 'type' => 'post']];
+    $person = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 800, 'type' => 'post']];
+    $location = ListingContent::entry('clinical_locations', str_repeat('q', 40), $place);
+    $fields = ['clinical_role_query' => true, 'clinical_locations' => [Values::str($location->id())]];
+    $jane = ListingContent::entry('people', str_repeat('j', 40), $person + $fields);
+    $copy = ListingContent::entry('people', str_repeat('j', 40).'-1', $person + $fields);
+
+    $provider = collect(listingItems($location))->firstWhere('storeCode', 'id--p800-l900');
+    $reason = $provider instanceof SyncItem ? (string) $provider->reviewReason : '';
+
+    expect($reason)->toContain('people/'.str_repeat('j', 40).' '.Values::str($jane->id()).' at clinical_locations/'.str_repeat('q', 40).' '.Values::str($location->id()))
+        ->and($reason)->toContain('people/'.str_repeat('j', 40).'-1 '.Values::str($copy->id()).' at clinical_locations/');
+});
+
+it('reports no conflict for an unpublished copy, whose code one published entry holds', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 654, 'type' => 'post']];
+    $long = str_repeat('o', 65);
+    ListingContent::entry('clinical_locations', $long, $source);
+    $copy = ListingContent::entry('clinical_locations', $long.'-1', $source, published: false);
+
+    expect(collect(listingItems($copy))->pluck('reviewReason')->filter()->all())->toBe([]);
+});
+
+it('reports no conflict for an excluded location whose ID code two entries claim', function (): void {
+    $source = ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 987, 'type' => 'post'], 'google_business_profile_exclude_query' => true];
+    $long = str_repeat('e', 65);
+    $original = ListingContent::entry('clinical_locations', $long, $source);
+    ListingContent::entry('clinical_locations', $long.'-1', $source);
+
+    expect(collect(listingItems($original))->pluck('reviewReason')->filter()->all())->toBe([]);
+});
+
+it('leaves out, with no review, a provider of an ID code whom the site does not list', function (): void {
+    $location = ListingContent::entry('clinical_locations', str_repeat('r', 40), ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 910, 'type' => 'post']]);
+    ListingContent::entry('people', str_repeat('s', 40), [
+        'wordpress_source' => ['site' => 'uamshealth.com', 'id' => 810, 'type' => 'post'],
+        'clinical_role_query' => false,
+        'clinical_locations' => [Values::str($location->id())],
+    ]);
+
+    $codes = array_column(listingItems($location), 'storeCode');
+
+    expect($codes)->toBe([str_repeat('r', 40)])
+        ->and(collect(listingItems($location))->pluck('reviewReason')->filter()->all())->toBe([]);
+});
+
+it('leaves out, with no review, an ID code whose account two silos claim', function (): void {
+    config()->set('aether-listings-management.silos', [
+        'uams' => ['brand' => null, 'accounts' => ['location' => 'accounts/101', 'provider' => 'accounts/102']],
+        'partner' => ['brand' => 'partner', 'accounts' => ['location' => 'accounts/101', 'provider' => 'accounts/202']],
+    ]);
+    $location = ListingContent::entry('clinical_locations', str_repeat('u', 65), ['wordpress_source' => ['site' => 'uamshealth.com', 'id' => 911, 'type' => 'post']]);
+
+    expect(listingItems($location))->toBe([]);
 });

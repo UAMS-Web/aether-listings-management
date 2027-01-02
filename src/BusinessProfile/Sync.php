@@ -101,6 +101,11 @@ final class Sync
             return new Outcome($item, $mode, Action::Skip, $item->skipReason);
         }
 
+        // Content that needs a person before anything is sent is the outcome too
+        if ($item->reviewReason !== null) {
+            return new Outcome($item, $mode, Action::Review, $item->reviewReason);
+        }
+
         // Google refuses a store code over its limit, so a person shortens it before anything is sent
         $length = mb_strlen($item->storeCode, 'UTF-8');
         if ($length > self::STORE_CODE_LIMIT) {

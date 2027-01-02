@@ -187,6 +187,8 @@ final readonly class ListingSyncRunner
 
         foreach ($pending as [$item, $account, $mode, $key, $fingerprint, $entryId]) {
             // The name and the wait are kept where a cache clear does not reach them. The fingerprint is not: losing it only costs a check with Google
+            // array_intersect_key reads only the keys, so the value given for one changes nothing
+            // @pest-mutate-ignore: TrueToFalse
             $state = [...$this->kept->listing($key), ...array_intersect_key(Values::arr(Cache::get($key)), ['fingerprint' => true])];
             $listings = $index->find($item->storeCode);
             $name = Values::str($listings[0]['listing']['name'] ?? null);

@@ -277,6 +277,16 @@ it('reports a dry-run update and create, and writes nothing', function (array $m
     'a live silo off production' => [['main' => 'live'], false],
 ]);
 
+it('says why a live silo is capped, after what the dry run did not do', function (): void {
+    $transport = new FakeTransport;
+    $sync = new Sync(new Client(new Credentials('id', 'secret', 'refresh'), $transport), new Silos(SYNC_TEST_SILOS, ['main' => 'live'], false, 'a reason'), new ListingIndex([syncListing()]));
+
+    [$update, $create] = $sync->run([syncItem(fields: syncFields('New')), syncItem(code: 'new-clinic')]);
+
+    expect($update->reason)->toBe('Dry run, no write made (a reason)')
+        ->and($create->reason)->toBe('Dry run, no listing created (a reason)');
+});
+
 it('writes only the attributes that differ, reading them only for an item that states some', function (): void {
     // A listing whose fields match and whose restroom attribute differs
     $router = fn (string $method, string $url): ?HttpResponse => $method === 'GET' && str_ends_with($url, '/attributes')
@@ -1063,6 +1073,15 @@ it('sends a store code over 64 characters to review, naming it and its length, w
         ->and($run['outcomes'][1]->action)->toBe(Action::Review)
         ->and($run['transport']->requests)->toBe([])
         ->and($store->created('2026-11-22'))->toBe(0);
+});
+
+it('sends an item with a review reason to review, naming it, with no call', function (): void {
+    $item = syncItem(code: 'id--l123')->withReviewReason('Store code id--l123 is claimed by 2 published entries');
+    $run = runSync([$item], [syncListing(code: 'id--l123')]);
+
+    expect($run['outcomes'][0]->action)->toBe(Action::Review)
+        ->and($run['outcomes'][0]->reason)->toBe('Store code id--l123 is claimed by 2 published entries')
+        ->and($run['transport']->requests)->toBe([]);
 });
 
 it('sends a store code of exactly 64 characters, counted in characters rather than bytes', function (string $code): void {

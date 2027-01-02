@@ -244,7 +244,10 @@ it('gives way to the answer to the write when the read back is rate limited, aft
 });
 
 it('starts no further page of the read back once its time is spent', function (int $elapsed, int $pages): void {
+    // The read-back's budget is counted in whole seconds from its start, so a clock left running lets a slow runner
+    // start it a second after `$now` and turn the exact-time case into three pages
     $now = Date::now();
+    Date::setTestNow($now);
     $page = 0;
     $router = static function (string $method) use (&$page, $now, $elapsed): ?HttpResponse {
         if ($method === 'GET') {

@@ -10,6 +10,7 @@ use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Action;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuota;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\CreateQuotaStore;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Mode;
+use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\ProductionCheck;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Silos;
 use UAMSWeb\Aether\People\ListingsManagement\BusinessProfile\Values;
 use UAMSWeb\Aether\People\ListingsManagement\Laravel\QueuedSyncJobs;
@@ -32,11 +33,13 @@ final readonly class SyncOverview
         private ActivityLog $log,
         private QueuedSyncJobs $jobs,
         private SyncBackoff $backoff,
+        private ProductionCheck $production,
     ) {}
 
     /**
      * @return array{
      *     status: array{state: string, label: string, detail: string},
+     *     productionFix: string,
      *     quota: array{today: int, budget: int, resets: string, days: list<array{day: string, created: int}>},
      *     queue: ?array{ready: int, delayed: int, atReset: int, hours: list<array{hour: string, jobs: int}>},
      *     outcomes: array<string, int>,
@@ -62,6 +65,8 @@ final readonly class SyncOverview
 
         return [
             'status' => $this->status($now, $resume, (bool) ($jobs['running'] ?? false)),
+            // What the live site has to set, only where a silo set to live is held back
+            'productionFix' => $this->silos->capReason() === '' ? '' : $this->production->fix,
             'quota' => [
                 'today' => $this->quotaStore->created(CreateQuota::day($now)),
                 'budget' => $quota->budget(),

@@ -51,7 +51,7 @@ final readonly class ProductionCheck
 
         $folder = self::path($folder);
         $marker = self::path($marker);
-        $fix = sprintf('If this is the live site, put the line %s in a file outside the site\'s folder, set BUSINESS_PROFILE_PRODUCTION_MARKER in its environment file to the path of that file, then refresh the configuration cache.', $folder);
+        $fix = sprintf("If this is the live site, put the line %s in a file outside the site's folder, set BUSINESS_PROFILE_PRODUCTION_MARKER in its environment file to the path of that file, then refresh the configuration cache.", $folder);
 
         if ($marker === '') {
             return new self('BUSINESS_PROFILE_PRODUCTION_MARKER is not set', $fix);
@@ -59,7 +59,7 @@ final readonly class ProductionCheck
 
         // A marker inside the folder is copied with it, so it would tell a copy from nothing
         if (str_starts_with($marker.'/', $folder.'/')) {
-            return new self('the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site\'s folder', $fix);
+            return new self("the file BUSINESS_PROFILE_PRODUCTION_MARKER names is inside the site's folder", $fix);
         }
 
         if ($content === null) {
@@ -79,7 +79,7 @@ final readonly class ProductionCheck
      */
     private static function names(string $content, string $folder): bool
     {
-        $named = self::path(strtok(trim($content), "\r\n") ?: '');
+        $named = self::path((string) strtok(trim($content), "\r\n"));
 
         return $named !== '' && str_starts_with($folder.'/', $named.'/');
     }
