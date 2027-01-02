@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Statamic\Facades\CP\Nav;
 use Statamic\Testing\AddonTestCase;
 use UAMSWeb\Aether\People\ListingsManagement\ServiceProvider;
+use UAMSWeb\Aether\People\ListingsManagement\Tests\Support\TemporaryPaths;
 
 /**
  * Base class for the Integration suite: boots a minimal Statamic through
@@ -38,9 +39,22 @@ abstract class TestCase extends AddonTestCase
             Artisan::call('db:wipe');
         }
 
-        config()->set('aether-listings-management.state_path', sys_get_temp_dir().'/alm-state-'.bin2hex(random_bytes(8)));
+        config()->set('aether-listings-management.state_path', TemporaryPaths::make('alm-state'));
         // Statamic's test case stands a mock in for the navigation, which a second boot extends
         Nav::shouldReceive('extend');
+    }
+
+    /**
+     * Remove the temporary files and directories the test wrote, whether it passed or failed.
+     */
+    #[\Override]
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            TemporaryPaths::removeAll();
+        }
     }
 
     /**
