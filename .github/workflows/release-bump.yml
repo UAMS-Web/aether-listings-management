@@ -79,7 +79,7 @@ jobs:
     if: vars.RUN_REMOTE_CI != 'false'
     permissions:
       contents: read
-    uses: UAMS-Web/uams-ci-workflows/.github/workflows/release-bump.yml@f3297abb1ce229ec77feb315c2c70fee135fda77 # v0.39.6
+    uses: UAMS-Web/uams-ci-workflows/.github/workflows/release-bump.yml@76f1724845afb95ef84697f1c74cb7cd6d3c2169 # v0.41.0
     secrets: inherit
     with:
       package: ${{ needs.package.outputs.name }}
